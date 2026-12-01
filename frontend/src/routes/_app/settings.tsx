@@ -14,7 +14,7 @@ import {
 } from "@/lib/queries";
 import type { WorkspaceSettings, AISettings, NotificationSettings, ApiKey, WebhookEndpoint, WebhookDelivery, WidgetKey, Invitation, TeamMember } from "@/lib/api/client";
 
-export const Route = createFileRoute("/settings")({
+export const Route = createFileRoute("/_app/settings")({
   head: () => ({
     meta: [
       { title: "Settings — AI SupportOps Hub" },
