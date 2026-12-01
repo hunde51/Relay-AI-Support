@@ -10,7 +10,14 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
+import { Route as PublicRouteImport } from './routes/_public'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as PublicIndexRouteImport } from './routes/_public/index'
+import { Route as PublicTermsRouteImport } from './routes/_public/terms'
+import { Route as PublicPrivacyRouteImport } from './routes/_public/privacy'
+import { Route as PublicPricingRouteImport } from './routes/_public/pricing'
+import { Route as PublicContactRouteImport } from './routes/_public/contact'
+import { Route as PublicAboutRouteImport } from './routes/_public/about'
 import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppKnowledgeBaseRouteImport } from './routes/_app/knowledge-base'
@@ -25,9 +32,43 @@ const AcceptInviteRoute = AcceptInviteRouteImport.update({
   path: '/accept-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PublicRoute = PublicRouteImport.update({
+  id: '/_public',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppRoute = AppRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
+} as any)
+const PublicIndexRoute = PublicIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PublicRoute,
+} as any)
+const PublicTermsRoute = PublicTermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => PublicRoute,
+} as any)
+const PublicPrivacyRoute = PublicPrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => PublicRoute,
+} as any)
+const PublicPricingRoute = PublicPricingRouteImport.update({
+  id: '/pricing',
+  path: '/pricing',
+  getParentRoute: () => PublicRoute,
+} as any)
+const PublicContactRoute = PublicContactRouteImport.update({
+  id: '/contact',
+  path: '/contact',
+  getParentRoute: () => PublicRoute,
+} as any)
+const PublicAboutRoute = PublicAboutRouteImport.update({
+  id: '/about',
+  path: '/about',
+  getParentRoute: () => PublicRoute,
 } as any)
 const AppTicketsRoute = AppTicketsRouteImport.update({
   id: '/tickets',
@@ -71,7 +112,7 @@ const AppCustomersIdRoute = AppCustomersIdRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof AppRouteWithChildren
+  '/': typeof PublicIndexRoute
   '/accept-invite': typeof AcceptInviteRoute
   '/ai-insights': typeof AppAiInsightsRoute
   '/customers': typeof AppCustomersRouteWithChildren
@@ -79,11 +120,16 @@ export interface FileRoutesByFullPath {
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
   '/tickets': typeof AppTicketsRouteWithChildren
+  '/about': typeof PublicAboutRoute
+  '/contact': typeof PublicContactRoute
+  '/pricing': typeof PublicPricingRoute
+  '/privacy': typeof PublicPrivacyRoute
+  '/terms': typeof PublicTermsRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof AppRouteWithChildren
+  '/': typeof PublicIndexRoute
   '/accept-invite': typeof AcceptInviteRoute
   '/ai-insights': typeof AppAiInsightsRoute
   '/customers': typeof AppCustomersRouteWithChildren
@@ -91,12 +137,18 @@ export interface FileRoutesByTo {
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
   '/tickets': typeof AppTicketsRouteWithChildren
+  '/about': typeof PublicAboutRoute
+  '/contact': typeof PublicContactRoute
+  '/pricing': typeof PublicPricingRoute
+  '/privacy': typeof PublicPrivacyRoute
+  '/terms': typeof PublicTermsRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/_public': typeof PublicRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
   '/_app/ai-insights': typeof AppAiInsightsRoute
   '/_app/customers': typeof AppCustomersRouteWithChildren
@@ -104,6 +156,12 @@ export interface FileRoutesById {
   '/_app/knowledge-base': typeof AppKnowledgeBaseRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/tickets': typeof AppTicketsRouteWithChildren
+  '/_public/about': typeof PublicAboutRoute
+  '/_public/contact': typeof PublicContactRoute
+  '/_public/pricing': typeof PublicPricingRoute
+  '/_public/privacy': typeof PublicPrivacyRoute
+  '/_public/terms': typeof PublicTermsRoute
+  '/_public/': typeof PublicIndexRoute
   '/_app/customers/$id': typeof AppCustomersIdRoute
   '/_app/tickets/$id': typeof AppTicketsIdRoute
 }
@@ -118,6 +176,11 @@ export interface FileRouteTypes {
     | '/knowledge-base'
     | '/settings'
     | '/tickets'
+    | '/about'
+    | '/contact'
+    | '/pricing'
+    | '/privacy'
+    | '/terms'
     | '/customers/$id'
     | '/tickets/$id'
   fileRoutesByTo: FileRoutesByTo
@@ -130,11 +193,17 @@ export interface FileRouteTypes {
     | '/knowledge-base'
     | '/settings'
     | '/tickets'
+    | '/about'
+    | '/contact'
+    | '/pricing'
+    | '/privacy'
+    | '/terms'
     | '/customers/$id'
     | '/tickets/$id'
   id:
     | '__root__'
     | '/_app'
+    | '/_public'
     | '/accept-invite'
     | '/_app/ai-insights'
     | '/_app/customers'
@@ -142,12 +211,19 @@ export interface FileRouteTypes {
     | '/_app/knowledge-base'
     | '/_app/settings'
     | '/_app/tickets'
+    | '/_public/about'
+    | '/_public/contact'
+    | '/_public/pricing'
+    | '/_public/privacy'
+    | '/_public/terms'
+    | '/_public/'
     | '/_app/customers/$id'
     | '/_app/tickets/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  PublicRoute: typeof PublicRouteWithChildren
   AcceptInviteRoute: typeof AcceptInviteRoute
 }
 
@@ -160,12 +236,61 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcceptInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_public': {
+      id: '/_public'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof PublicRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app': {
       id: '/_app'
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_public/': {
+      id: '/_public/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof PublicIndexRouteImport
+      parentRoute: typeof PublicRoute
+    }
+    '/_public/terms': {
+      id: '/_public/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof PublicTermsRouteImport
+      parentRoute: typeof PublicRoute
+    }
+    '/_public/privacy': {
+      id: '/_public/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PublicPrivacyRouteImport
+      parentRoute: typeof PublicRoute
+    }
+    '/_public/pricing': {
+      id: '/_public/pricing'
+      path: '/pricing'
+      fullPath: '/pricing'
+      preLoaderRoute: typeof PublicPricingRouteImport
+      parentRoute: typeof PublicRoute
+    }
+    '/_public/contact': {
+      id: '/_public/contact'
+      path: '/contact'
+      fullPath: '/contact'
+      preLoaderRoute: typeof PublicContactRouteImport
+      parentRoute: typeof PublicRoute
+    }
+    '/_public/about': {
+      id: '/_public/about'
+      path: '/about'
+      fullPath: '/about'
+      preLoaderRoute: typeof PublicAboutRouteImport
+      parentRoute: typeof PublicRoute
     }
     '/_app/tickets': {
       id: '/_app/tickets'
@@ -270,8 +395,30 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface PublicRouteChildren {
+  PublicAboutRoute: typeof PublicAboutRoute
+  PublicContactRoute: typeof PublicContactRoute
+  PublicPricingRoute: typeof PublicPricingRoute
+  PublicPrivacyRoute: typeof PublicPrivacyRoute
+  PublicTermsRoute: typeof PublicTermsRoute
+  PublicIndexRoute: typeof PublicIndexRoute
+}
+
+const PublicRouteChildren: PublicRouteChildren = {
+  PublicAboutRoute: PublicAboutRoute,
+  PublicContactRoute: PublicContactRoute,
+  PublicPricingRoute: PublicPricingRoute,
+  PublicPrivacyRoute: PublicPrivacyRoute,
+  PublicTermsRoute: PublicTermsRoute,
+  PublicIndexRoute: PublicIndexRoute,
+}
+
+const PublicRouteWithChildren =
+  PublicRoute._addFileChildren(PublicRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  PublicRoute: PublicRouteWithChildren,
   AcceptInviteRoute: AcceptInviteRoute,
 }
 export const routeTree = rootRouteImport
