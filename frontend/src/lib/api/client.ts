@@ -14,6 +14,33 @@ export class ApiError extends Error {
   }
 }
 
+export function getApiErrorMessage(err: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (err instanceof ApiError) {
+    const body = err.body as Record<string, unknown> | null;
+    if (body && typeof body === "object") {
+      if (typeof body.detail === "string") return body.detail;
+      if (body.detail && typeof body.detail === "object") {
+        const detailObj = body.detail as Record<string, unknown>;
+        if (typeof detailObj.message === "string") return detailObj.message;
+      }
+      if (Array.isArray(body.detail) && body.detail.length > 0) {
+        const first = body.detail[0] as Record<string, unknown>;
+        if (typeof first?.msg === "string") return first.msg;
+      }
+      if (typeof body.error === "string") return body.error;
+      if (typeof body.message === "string") return body.message;
+    }
+    return `Request failed (${err.status}).`;
+  }
+  if (err instanceof Error && err.message) {
+    if (err.message.toLowerCase().includes("failed to fetch")) {
+      return "Unable to reach the RelayAI server. Check your connection and try again.";
+    }
+    return err.message;
+  }
+  return fallback;
+}
+
 async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers as HeadersInit);
   const token = typeof window !== "undefined" ? (localStorage.getItem("VITE_CURRENT_USER_TOKEN") ?? import.meta.env.VITE_CURRENT_USER_TOKEN) : import.meta.env.VITE_CURRENT_USER_TOKEN;
@@ -249,7 +276,66 @@ export type InviteAcceptResponse = {
   role: string;
 };
 
+export type SignupRequest = {
+  org_name: string;
+  admin_email: string;
+  admin_name: string;
+  password: string;
+};
+
+export type SignupResponse = {
+  organization_id: string;
+  user_id: string;
+  access_token: string;
+  token_type: string;
+  role?: string;
+};
+
+export type LoginRequest = {
+  email: string;
+  password: string;
+};
+
+export type LoginResponse = {
+  access_token: string;
+  token_type: string;
+  user_id: string;
+  organization_id: string;
+  role: string;
+};
+
 export const api = {
+  auth: {
+    signup: (data: SignupRequest): Promise<SignupResponse> =>
+      request<SignupResponse>(`${BASE}/organizations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    login: (data: LoginRequest): Promise<LoginResponse> =>
+      request<LoginResponse>(`${BASE}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    forgotPassword: (data: { email: string }): Promise<{ message: string }> =>
+      request<{ message: string }>(`${BASE}/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    validateResetToken: (token: string): Promise<{ valid: boolean; message: string }> =>
+      request<{ valid: boolean; message: string }>(
+        `${BASE}/auth/reset-password/validate?token=${encodeURIComponent(token)}`,
+      ),
+    resetPassword: (data: { token: string; new_password: string }): Promise<{ message: string }> =>
+      request<{ message: string }>(`${BASE}/auth/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+  },
+
   tickets: {
     list: (params?: {
       status?: TicketStatus;

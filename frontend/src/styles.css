@@ -53,6 +53,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root {
@@ -158,5 +159,72 @@
   }
   .safe-area-right {
     padding-right: env(safe-area-inset-right, 0px);
+  }
+}
+
+/* Public website warm neutral theme — scoped to .public-theme so the
+   authenticated dashboard remains unaffected. */
+.public-theme {
+  --background: #F7F6F2;
+  --foreground: #191919;
+  --elevated: #FFFFFF;
+  --card: #FFFFFF;
+  --card-foreground: #191919;
+  --popover: #FFFFFF;
+  --popover-foreground: #191919;
+  --primary: #9C3D32;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EFECE5;
+  --secondary-foreground: #191919;
+  --muted: #EFECE5;
+  --muted-foreground: #696969;
+  --accent: #EFECE5;
+  --accent-foreground: #191919;
+  --destructive: #B42318;
+  --destructive-foreground: #FFFFFF;
+  --success: #23865B;
+  --success-foreground: #FFFFFF;
+  --border: #E6E3DD;
+  --input: #D8D4CC;
+  --ring: #9C3D32;
+  background-color: #F7F6F2;
+  color: #191919;
+  font-family: var(--font-sans);
+}
+
+.public-card-lift {
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+.public-card-lift:hover {
+  transform: translateY(-3px);
+  border-color: #CFCAC0;
+  box-shadow: 0 10px 24px -16px rgba(25, 25, 25, 0.16);
+}
+
+@keyframes flow-travel {
+  0% {
+    transform: translateY(0);
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0.25;
+  }
+}
+
+.public-flow-indicator {
+  animation: flow-travel 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .public-theme *,
+  .public-card-lift,
+  .public-flow-indicator {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    transform: none !important;
   }
 }
