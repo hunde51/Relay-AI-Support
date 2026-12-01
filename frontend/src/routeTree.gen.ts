@@ -20,6 +20,7 @@ import { Route as PublicPrivacyRouteImport } from './routes/_public/privacy'
 import { Route as PublicPricingRouteImport } from './routes/_public/pricing'
 import { Route as PublicLoginRouteImport } from './routes/_public/login'
 import { Route as PublicForgotPasswordRouteImport } from './routes/_public/forgot-password'
+import { Route as PublicDocsRouteImport } from './routes/_public/docs'
 import { Route as PublicContactRouteImport } from './routes/_public/contact'
 import { Route as PublicAboutRouteImport } from './routes/_public/about'
 import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
@@ -28,6 +29,12 @@ import { Route as AppKnowledgeBaseRouteImport } from './routes/_app/knowledge-ba
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppCustomersRouteImport } from './routes/_app/customers'
 import { Route as AppAiInsightsRouteImport } from './routes/_app/ai-insights'
+import { Route as PublicDocsIndexRouteImport } from './routes/_public/docs/index'
+import { Route as PublicDocsSecurityRouteImport } from './routes/_public/docs/security'
+import { Route as PublicDocsQuickstartRouteImport } from './routes/_public/docs/quickstart'
+import { Route as PublicDocsErrorsRouteImport } from './routes/_public/docs/errors'
+import { Route as PublicDocsAuthenticationRouteImport } from './routes/_public/docs/authentication'
+import { Route as PublicDocsApiReferenceRouteImport } from './routes/_public/docs/api-reference'
 import { Route as AppTicketsIdRouteImport } from './routes/_app/tickets.$id'
 import { Route as AppCustomersIdRouteImport } from './routes/_app/customers.$id'
 
@@ -84,6 +91,11 @@ const PublicForgotPasswordRoute = PublicForgotPasswordRouteImport.update({
   path: '/forgot-password',
   getParentRoute: () => PublicRoute,
 } as any)
+const PublicDocsRoute = PublicDocsRouteImport.update({
+  id: '/docs',
+  path: '/docs',
+  getParentRoute: () => PublicRoute,
+} as any)
 const PublicContactRoute = PublicContactRouteImport.update({
   id: '/contact',
   path: '/contact',
@@ -124,6 +136,37 @@ const AppAiInsightsRoute = AppAiInsightsRouteImport.update({
   path: '/ai-insights',
   getParentRoute: () => AppRoute,
 } as any)
+const PublicDocsIndexRoute = PublicDocsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PublicDocsRoute,
+} as any)
+const PublicDocsSecurityRoute = PublicDocsSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => PublicDocsRoute,
+} as any)
+const PublicDocsQuickstartRoute = PublicDocsQuickstartRouteImport.update({
+  id: '/quickstart',
+  path: '/quickstart',
+  getParentRoute: () => PublicDocsRoute,
+} as any)
+const PublicDocsErrorsRoute = PublicDocsErrorsRouteImport.update({
+  id: '/errors',
+  path: '/errors',
+  getParentRoute: () => PublicDocsRoute,
+} as any)
+const PublicDocsAuthenticationRoute =
+  PublicDocsAuthenticationRouteImport.update({
+    id: '/authentication',
+    path: '/authentication',
+    getParentRoute: () => PublicDocsRoute,
+  } as any)
+const PublicDocsApiReferenceRoute = PublicDocsApiReferenceRouteImport.update({
+  id: '/api-reference',
+  path: '/api-reference',
+  getParentRoute: () => PublicDocsRoute,
+} as any)
 const AppTicketsIdRoute = AppTicketsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
@@ -146,6 +189,7 @@ export interface FileRoutesByFullPath {
   '/tickets': typeof AppTicketsRouteWithChildren
   '/about': typeof PublicAboutRoute
   '/contact': typeof PublicContactRoute
+  '/docs': typeof PublicDocsRouteWithChildren
   '/forgot-password': typeof PublicForgotPasswordRoute
   '/login': typeof PublicLoginRoute
   '/pricing': typeof PublicPricingRoute
@@ -155,6 +199,12 @@ export interface FileRoutesByFullPath {
   '/terms': typeof PublicTermsRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
+  '/docs/api-reference': typeof PublicDocsApiReferenceRoute
+  '/docs/authentication': typeof PublicDocsAuthenticationRoute
+  '/docs/errors': typeof PublicDocsErrorsRoute
+  '/docs/quickstart': typeof PublicDocsQuickstartRoute
+  '/docs/security': typeof PublicDocsSecurityRoute
+  '/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
@@ -176,6 +226,12 @@ export interface FileRoutesByTo {
   '/terms': typeof PublicTermsRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
+  '/docs/api-reference': typeof PublicDocsApiReferenceRoute
+  '/docs/authentication': typeof PublicDocsAuthenticationRoute
+  '/docs/errors': typeof PublicDocsErrorsRoute
+  '/docs/quickstart': typeof PublicDocsQuickstartRoute
+  '/docs/security': typeof PublicDocsSecurityRoute
+  '/docs': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -190,6 +246,7 @@ export interface FileRoutesById {
   '/_app/tickets': typeof AppTicketsRouteWithChildren
   '/_public/about': typeof PublicAboutRoute
   '/_public/contact': typeof PublicContactRoute
+  '/_public/docs': typeof PublicDocsRouteWithChildren
   '/_public/forgot-password': typeof PublicForgotPasswordRoute
   '/_public/login': typeof PublicLoginRoute
   '/_public/pricing': typeof PublicPricingRoute
@@ -200,6 +257,12 @@ export interface FileRoutesById {
   '/_public/': typeof PublicIndexRoute
   '/_app/customers/$id': typeof AppCustomersIdRoute
   '/_app/tickets/$id': typeof AppTicketsIdRoute
+  '/_public/docs/api-reference': typeof PublicDocsApiReferenceRoute
+  '/_public/docs/authentication': typeof PublicDocsAuthenticationRoute
+  '/_public/docs/errors': typeof PublicDocsErrorsRoute
+  '/_public/docs/quickstart': typeof PublicDocsQuickstartRoute
+  '/_public/docs/security': typeof PublicDocsSecurityRoute
+  '/_public/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -214,6 +277,7 @@ export interface FileRouteTypes {
     | '/tickets'
     | '/about'
     | '/contact'
+    | '/docs'
     | '/forgot-password'
     | '/login'
     | '/pricing'
@@ -223,6 +287,12 @@ export interface FileRouteTypes {
     | '/terms'
     | '/customers/$id'
     | '/tickets/$id'
+    | '/docs/api-reference'
+    | '/docs/authentication'
+    | '/docs/errors'
+    | '/docs/quickstart'
+    | '/docs/security'
+    | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -244,6 +314,12 @@ export interface FileRouteTypes {
     | '/terms'
     | '/customers/$id'
     | '/tickets/$id'
+    | '/docs/api-reference'
+    | '/docs/authentication'
+    | '/docs/errors'
+    | '/docs/quickstart'
+    | '/docs/security'
+    | '/docs'
   id:
     | '__root__'
     | '/_app'
@@ -257,6 +333,7 @@ export interface FileRouteTypes {
     | '/_app/tickets'
     | '/_public/about'
     | '/_public/contact'
+    | '/_public/docs'
     | '/_public/forgot-password'
     | '/_public/login'
     | '/_public/pricing'
@@ -267,6 +344,12 @@ export interface FileRouteTypes {
     | '/_public/'
     | '/_app/customers/$id'
     | '/_app/tickets/$id'
+    | '/_public/docs/api-reference'
+    | '/_public/docs/authentication'
+    | '/_public/docs/errors'
+    | '/_public/docs/quickstart'
+    | '/_public/docs/security'
+    | '/_public/docs/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -354,6 +437,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicForgotPasswordRouteImport
       parentRoute: typeof PublicRoute
     }
+    '/_public/docs': {
+      id: '/_public/docs'
+      path: '/docs'
+      fullPath: '/docs'
+      preLoaderRoute: typeof PublicDocsRouteImport
+      parentRoute: typeof PublicRoute
+    }
     '/_public/contact': {
       id: '/_public/contact'
       path: '/contact'
@@ -409,6 +499,48 @@ declare module '@tanstack/react-router' {
       fullPath: '/ai-insights'
       preLoaderRoute: typeof AppAiInsightsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/_public/docs/': {
+      id: '/_public/docs/'
+      path: '/'
+      fullPath: '/docs/'
+      preLoaderRoute: typeof PublicDocsIndexRouteImport
+      parentRoute: typeof PublicDocsRoute
+    }
+    '/_public/docs/security': {
+      id: '/_public/docs/security'
+      path: '/security'
+      fullPath: '/docs/security'
+      preLoaderRoute: typeof PublicDocsSecurityRouteImport
+      parentRoute: typeof PublicDocsRoute
+    }
+    '/_public/docs/quickstart': {
+      id: '/_public/docs/quickstart'
+      path: '/quickstart'
+      fullPath: '/docs/quickstart'
+      preLoaderRoute: typeof PublicDocsQuickstartRouteImport
+      parentRoute: typeof PublicDocsRoute
+    }
+    '/_public/docs/errors': {
+      id: '/_public/docs/errors'
+      path: '/errors'
+      fullPath: '/docs/errors'
+      preLoaderRoute: typeof PublicDocsErrorsRouteImport
+      parentRoute: typeof PublicDocsRoute
+    }
+    '/_public/docs/authentication': {
+      id: '/_public/docs/authentication'
+      path: '/authentication'
+      fullPath: '/docs/authentication'
+      preLoaderRoute: typeof PublicDocsAuthenticationRouteImport
+      parentRoute: typeof PublicDocsRoute
+    }
+    '/_public/docs/api-reference': {
+      id: '/_public/docs/api-reference'
+      path: '/api-reference'
+      fullPath: '/docs/api-reference'
+      preLoaderRoute: typeof PublicDocsApiReferenceRouteImport
+      parentRoute: typeof PublicDocsRoute
     }
     '/_app/tickets/$id': {
       id: '/_app/tickets/$id'
@@ -471,9 +603,32 @@ const AppRouteChildren: AppRouteChildren = {
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface PublicDocsRouteChildren {
+  PublicDocsApiReferenceRoute: typeof PublicDocsApiReferenceRoute
+  PublicDocsAuthenticationRoute: typeof PublicDocsAuthenticationRoute
+  PublicDocsErrorsRoute: typeof PublicDocsErrorsRoute
+  PublicDocsQuickstartRoute: typeof PublicDocsQuickstartRoute
+  PublicDocsSecurityRoute: typeof PublicDocsSecurityRoute
+  PublicDocsIndexRoute: typeof PublicDocsIndexRoute
+}
+
+const PublicDocsRouteChildren: PublicDocsRouteChildren = {
+  PublicDocsApiReferenceRoute: PublicDocsApiReferenceRoute,
+  PublicDocsAuthenticationRoute: PublicDocsAuthenticationRoute,
+  PublicDocsErrorsRoute: PublicDocsErrorsRoute,
+  PublicDocsQuickstartRoute: PublicDocsQuickstartRoute,
+  PublicDocsSecurityRoute: PublicDocsSecurityRoute,
+  PublicDocsIndexRoute: PublicDocsIndexRoute,
+}
+
+const PublicDocsRouteWithChildren = PublicDocsRoute._addFileChildren(
+  PublicDocsRouteChildren,
+)
+
 interface PublicRouteChildren {
   PublicAboutRoute: typeof PublicAboutRoute
   PublicContactRoute: typeof PublicContactRoute
+  PublicDocsRoute: typeof PublicDocsRouteWithChildren
   PublicForgotPasswordRoute: typeof PublicForgotPasswordRoute
   PublicLoginRoute: typeof PublicLoginRoute
   PublicPricingRoute: typeof PublicPricingRoute
@@ -487,6 +642,7 @@ interface PublicRouteChildren {
 const PublicRouteChildren: PublicRouteChildren = {
   PublicAboutRoute: PublicAboutRoute,
   PublicContactRoute: PublicContactRoute,
+  PublicDocsRoute: PublicDocsRouteWithChildren,
   PublicForgotPasswordRoute: PublicForgotPasswordRoute,
   PublicLoginRoute: PublicLoginRoute,
   PublicPricingRoute: PublicPricingRoute,
