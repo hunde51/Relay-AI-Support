@@ -63,7 +63,8 @@ export function PublicNavbar() {
         <nav aria-label="Main navigation" className="hidden md:flex items-center gap-7">
           {NAV_ITEMS.map((item) => {
             const active =
-              item.matchPrefix && (pathname === item.matchPrefix || pathname.startsWith(item.matchPrefix + "/"));
+              item.matchPrefix &&
+              (pathname === item.matchPrefix || pathname.startsWith(item.matchPrefix + "/"));
             if (item.to) {
               return (
                 <Link

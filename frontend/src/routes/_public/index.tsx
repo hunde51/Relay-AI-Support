@@ -67,21 +67,24 @@ const HOW_IT_WORKS = [
   {
     step: "01",
     title: "Connect",
-    description: "Integrate RelayAI into your application's backend using our versioned API and scoped keys.",
+    description:
+      "Integrate RelayAI into your application's backend using our versioned API and scoped keys.",
     previewLabel: "Header",
     previewCode: "X-API-Key: relay_live_9a4f...",
   },
   {
     step: "02",
     title: "Configure",
-    description: "Upload your company's documents, set approval thresholds, and register webhook endpoints.",
+    description:
+      "Upload your company's documents, set approval thresholds, and register webhook endpoints.",
     previewLabel: "Knowledge",
     previewCode: "billing_policy.pdf · chunked & indexed",
   },
   {
     step: "03",
     title: "Build",
-    description: "Route support requests from your own product UI and handle structured responses and events.",
+    description:
+      "Route support requests from your own product UI and handle structured responses and events.",
     previewLabel: "Webhook",
     previewCode: "X-RelayAI-Event: ticket.resolved",
   },
@@ -140,8 +143,8 @@ function PublicHomePage() {
               Intelligent support, built into your product.
             </h1>
             <p className="max-w-xl text-base leading-relaxed text-[#696969]">
-              Connect your application to RelayAI and build intelligent customer support
-              experiences using your company&apos;s own knowledge.
+              Connect your application to RelayAI and build intelligent customer support experiences
+              using your company&apos;s own knowledge.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
@@ -175,8 +178,8 @@ function PublicHomePage() {
               One API. Your application. Smarter support.
             </h2>
             <p className="text-sm leading-relaxed text-[#696969] sm:text-base">
-              RelayAI connects your application with intelligent support capabilities powered by your
-              company&apos;s knowledge—without forcing your end users out of your product.
+              RelayAI connects your application with intelligent support capabilities powered by
+              your company&apos;s knowledge—without forcing your end users out of your product.
             </p>
             <ul className="space-y-2.5 pt-2 text-sm text-[#191919]">
               <li className="flex items-start gap-2.5">
@@ -203,7 +206,8 @@ function PublicHomePage() {
               Everything you need to build intelligent support.
             </h2>
             <p className="text-sm text-[#696969] sm:text-base">
-              Core building blocks for backend support intake, knowledge indexing, and controlled AI workflows.
+              Core building blocks for backend support intake, knowledge indexing, and controlled AI
+              workflows.
             </p>
           </div>
 
@@ -240,7 +244,8 @@ function PublicHomePage() {
               Built for developers. Easy to integrate.
             </h2>
             <p className="text-sm text-[#696969] sm:text-base">
-              Start integrating RelayAI into your backend with clear documentation and familiar HTTP workflows.
+              Start integrating RelayAI into your backend with clear documentation and familiar HTTP
+              workflows.
             </p>
           </div>
           <DeveloperExperienceSection />
@@ -302,7 +307,10 @@ function PublicHomePage() {
             {BENEFITS.map((b) => {
               const Icon = b.icon;
               return (
-                <div key={b.title} className="space-y-2 rounded-xl border border-[#E6E3DD] bg-white p-5">
+                <div
+                  key={b.title}
+                  className="space-y-2 rounded-xl border border-[#E6E3DD] bg-white p-5"
+                >
                   <Icon className="h-4 w-4 text-[#9C3D32]" aria-hidden="true" />
                   <h3 className="text-sm font-semibold text-[#191919]">{b.title}</h3>
                   <p className="text-sm leading-relaxed text-[#696969]">{b.description}</p>
@@ -322,7 +330,8 @@ function PublicHomePage() {
                 Transparent plan tiers.
               </h2>
               <p className="text-sm text-[#696969] sm:text-base">
-                Configured platform quotas per organization. Public billing rates are configurable and not yet finalized.
+                Configured platform quotas per organization. Public billing rates are configurable
+                and not yet finalized.
               </p>
             </div>
             <Link
@@ -395,7 +404,8 @@ function PublicHomePage() {
             Build intelligent support into your application.
           </h2>
           <p className="text-sm text-[#696969] sm:text-base">
-            Start building with RelayAI and bring intelligent support capabilities into your product.
+            Start building with RelayAI and bring intelligent support capabilities into your
+            product.
           </p>
           <div className="pt-1">
             <Link

@@ -25,7 +25,8 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs",
     group: "Overview",
     title: "Introduction",
-    summary: "How RelayAI works as API-first support infrastructure, and which endpoints are live vs. planned.",
+    summary:
+      "How RelayAI works as API-first support infrastructure, and which endpoints are live vs. planned.",
     keywords: ["overview", "architecture", "v1", "capabilities", "planned"],
     headings: [
       { id: "what-relayai-provides", label: "What RelayAI provides" },
@@ -39,7 +40,8 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs/quickstart",
     group: "Guides",
     title: "Quickstart",
-    summary: "Create an organization, obtain an API key, and send your first POST /v1/tickets request.",
+    summary:
+      "Create an organization, obtain an API key, and send your first POST /v1/tickets request.",
     keywords: ["signup", "api key", "first request", "curl", "python", "javascript"],
     headings: [
       { id: "create-account", label: "1. Create an organization" },
@@ -53,8 +55,17 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs/authentication",
     group: "Guides",
     title: "Authentication",
-    summary: "Authenticate backend requests using X-API-Key, scoped permissions, rotation, and dashboard JWTs.",
-    keywords: ["x-api-key", "bearer", "scopes", "tickets:write", "tickets:read", "rotate", "revoke"],
+    summary:
+      "Authenticate backend requests using X-API-Key, scoped permissions, rotation, and dashboard JWTs.",
+    keywords: [
+      "x-api-key",
+      "bearer",
+      "scopes",
+      "tickets:write",
+      "tickets:read",
+      "rotate",
+      "revoke",
+    ],
     headings: [
       { id: "api-key-header", label: "X-API-Key authentication" },
       { id: "scopes", label: "Key scopes" },
@@ -67,8 +78,17 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs/api-reference",
     group: "Reference",
     title: "API Reference",
-    summary: "Exact request and response schemas for POST /v1/tickets, GET /v1/tickets/{ticket_id}, and planned endpoints.",
-    keywords: ["openapi", "post /v1/tickets", "get /v1/tickets", "schema", "priority", "category", "webhooks"],
+    summary:
+      "Exact request and response schemas for POST /v1/tickets, GET /v1/tickets/{ticket_id}, and planned endpoints.",
+    keywords: [
+      "openapi",
+      "post /v1/tickets",
+      "get /v1/tickets",
+      "schema",
+      "priority",
+      "category",
+      "webhooks",
+    ],
     headings: [
       { id: "base-url", label: "Base URL and headers" },
       { id: "create-ticket", label: "POST /v1/tickets" },
@@ -82,7 +102,8 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs/errors",
     group: "Reference",
     title: "Errors",
-    summary: "HTTP status codes, FastAPI validation payloads, plan limit errors, and retry handling.",
+    summary:
+      "HTTP status codes, FastAPI validation payloads, plan limit errors, and retry handling.",
     keywords: ["401", "402", "403", "404", "422", "429", "detail", "validation"],
     headings: [
       { id: "error-formats", label: "Error payload shapes" },
@@ -96,7 +117,8 @@ export const DOC_PAGES: DocPageMeta[] = [
     to: "/docs/security",
     group: "Reference",
     title: "Security",
-    summary: "Implemented credential hashing, company-level tenant isolation, and HMAC webhook verification.",
+    summary:
+      "Implemented credential hashing, company-level tenant isolation, and HMAC webhook verification.",
     keywords: ["sha-256", "bcrypt", "tenant isolation", "hmac", "x-relayai-signature", "secrets"],
     headings: [
       { id: "credential-handling", label: "API key & password storage" },
