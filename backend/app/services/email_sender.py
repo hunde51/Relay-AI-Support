@@ -48,6 +48,68 @@ def send_email(to: str, subject: str, html_body: str) -> bool:
         return False
 
 
+def is_email_configured() -> bool:
+    """Return True when SMTP delivery is configured."""
+    return bool(getattr(settings, "SMTP_HOST", ""))
+
+
+def send_password_reset_email(to: str, reset_link: str) -> bool:
+    """Send a password reset email via configured SMTP.
+
+    Never logs the reset token or reset link. Returns False if SMTP is not
+    configured or delivery fails.
+    """
+    smtp_host = getattr(settings, "SMTP_HOST", "")
+    if not smtp_host:
+        return False
+
+    smtp_port = getattr(settings, "SMTP_PORT", 587)
+    smtp_user = getattr(settings, "SMTP_USER", "")
+    smtp_password = getattr(settings, "SMTP_PASSWORD", "")
+    email_from = getattr(settings, "EMAIL_FROM", "noreply@relayai.io")
+
+    subject = "Reset your RelayAI password"
+    html_body = f"""
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #191919;">
+  <div style="border: 1px solid #e6e3dd; border-radius: 10px; padding: 32px; background: #ffffff;">
+    <h1 style="font-size: 20px; margin: 0 0 12px;">Reset your password</h1>
+    <p style="color: #696969; font-size: 14px; line-height: 1.6;">
+      We received a request to reset your RelayAI account password. Use the link below within 30 minutes to choose a new password.
+    </p>
+    <a href="{reset_link}"
+       style="display: inline-block; margin-top: 16px; padding: 11px 20px;
+              background-color: #9C3D32; color: #fff; text-decoration: none;
+              border-radius: 6px; font-size: 14px; font-weight: 500;">
+      Reset password
+    </a>
+    <p style="color: #696969; font-size: 12px; margin-top: 24px;">
+      If you did not request a password reset, you can safely ignore this message.
+    </p>
+  </div>
+</body>
+</html>"""
+
+    msg = MIMEText(html_body, "html")
+    msg["Subject"] = subject
+    msg["From"] = email_from
+    msg["To"] = to
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            server.starttls()
+            if smtp_user:
+                server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+        logger.info("Password reset email dispatched")
+        return True
+    except Exception:
+        logger.error("Failed to dispatch password reset email")
+        return False
+
+
 def send_invitation_email(
     to: str,
     org_name: str,

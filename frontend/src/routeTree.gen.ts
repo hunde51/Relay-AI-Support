@@ -9,95 +9,103 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as TicketsRouteImport } from './routes/tickets'
-import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as KnowledgeBaseRouteImport } from './routes/knowledge-base'
-import { Route as CustomersRouteImport } from './routes/customers'
-import { Route as AiInsightsRouteImport } from './routes/ai-insights'
 import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as TicketsIdRouteImport } from './routes/tickets.$id'
-import { Route as CustomersIdRouteImport } from './routes/customers.$id'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppKnowledgeBaseRouteImport } from './routes/_app/knowledge-base'
+import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
+import { Route as AppCustomersRouteImport } from './routes/_app/customers'
+import { Route as AppAiInsightsRouteImport } from './routes/_app/ai-insights'
+import { Route as AppTicketsIdRouteImport } from './routes/_app/tickets.$id'
+import { Route as AppCustomersIdRouteImport } from './routes/_app/customers.$id'
 
-const TicketsRoute = TicketsRouteImport.update({
-  id: '/tickets',
-  path: '/tickets',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const KnowledgeBaseRoute = KnowledgeBaseRouteImport.update({
-  id: '/knowledge-base',
-  path: '/knowledge-base',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const CustomersRoute = CustomersRouteImport.update({
-  id: '/customers',
-  path: '/customers',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AiInsightsRoute = AiInsightsRouteImport.update({
-  id: '/ai-insights',
-  path: '/ai-insights',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AcceptInviteRoute = AcceptInviteRouteImport.update({
   id: '/accept-invite',
   path: '/accept-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TicketsIdRoute = TicketsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => TicketsRoute,
+const AppTicketsRoute = AppTicketsRouteImport.update({
+  id: '/tickets',
+  path: '/tickets',
+  getParentRoute: () => AppRoute,
 } as any)
-const CustomersIdRoute = CustomersIdRouteImport.update({
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppKnowledgeBaseRoute = AppKnowledgeBaseRouteImport.update({
+  id: '/knowledge-base',
+  path: '/knowledge-base',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppDashboardRoute = AppDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCustomersRoute = AppCustomersRouteImport.update({
+  id: '/customers',
+  path: '/customers',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAiInsightsRoute = AppAiInsightsRouteImport.update({
+  id: '/ai-insights',
+  path: '/ai-insights',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTicketsIdRoute = AppTicketsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
-  getParentRoute: () => CustomersRoute,
+  getParentRoute: () => AppTicketsRoute,
+} as any)
+const AppCustomersIdRoute = AppCustomersIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => AppCustomersRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof AppRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
-  '/ai-insights': typeof AiInsightsRoute
-  '/customers': typeof CustomersRouteWithChildren
-  '/knowledge-base': typeof KnowledgeBaseRoute
-  '/settings': typeof SettingsRoute
-  '/tickets': typeof TicketsRouteWithChildren
-  '/customers/$id': typeof CustomersIdRoute
-  '/tickets/$id': typeof TicketsIdRoute
+  '/ai-insights': typeof AppAiInsightsRoute
+  '/customers': typeof AppCustomersRouteWithChildren
+  '/dashboard': typeof AppDashboardRoute
+  '/knowledge-base': typeof AppKnowledgeBaseRoute
+  '/settings': typeof AppSettingsRoute
+  '/tickets': typeof AppTicketsRouteWithChildren
+  '/customers/$id': typeof AppCustomersIdRoute
+  '/tickets/$id': typeof AppTicketsIdRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
+  '/': typeof AppRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
-  '/ai-insights': typeof AiInsightsRoute
-  '/customers': typeof CustomersRouteWithChildren
-  '/knowledge-base': typeof KnowledgeBaseRoute
-  '/settings': typeof SettingsRoute
-  '/tickets': typeof TicketsRouteWithChildren
-  '/customers/$id': typeof CustomersIdRoute
-  '/tickets/$id': typeof TicketsIdRoute
+  '/ai-insights': typeof AppAiInsightsRoute
+  '/customers': typeof AppCustomersRouteWithChildren
+  '/dashboard': typeof AppDashboardRoute
+  '/knowledge-base': typeof AppKnowledgeBaseRoute
+  '/settings': typeof AppSettingsRoute
+  '/tickets': typeof AppTicketsRouteWithChildren
+  '/customers/$id': typeof AppCustomersIdRoute
+  '/tickets/$id': typeof AppTicketsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_app': typeof AppRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
-  '/ai-insights': typeof AiInsightsRoute
-  '/customers': typeof CustomersRouteWithChildren
-  '/knowledge-base': typeof KnowledgeBaseRoute
-  '/settings': typeof SettingsRoute
-  '/tickets': typeof TicketsRouteWithChildren
-  '/customers/$id': typeof CustomersIdRoute
-  '/tickets/$id': typeof TicketsIdRoute
+  '/_app/ai-insights': typeof AppAiInsightsRoute
+  '/_app/customers': typeof AppCustomersRouteWithChildren
+  '/_app/dashboard': typeof AppDashboardRoute
+  '/_app/knowledge-base': typeof AppKnowledgeBaseRoute
+  '/_app/settings': typeof AppSettingsRoute
+  '/_app/tickets': typeof AppTicketsRouteWithChildren
+  '/_app/customers/$id': typeof AppCustomersIdRoute
+  '/_app/tickets/$id': typeof AppTicketsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -106,6 +114,7 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/ai-insights'
     | '/customers'
+    | '/dashboard'
     | '/knowledge-base'
     | '/settings'
     | '/tickets'
@@ -117,6 +126,7 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/ai-insights'
     | '/customers'
+    | '/dashboard'
     | '/knowledge-base'
     | '/settings'
     | '/tickets'
@@ -124,64 +134,25 @@ export interface FileRouteTypes {
     | '/tickets/$id'
   id:
     | '__root__'
-    | '/'
+    | '/_app'
     | '/accept-invite'
-    | '/ai-insights'
-    | '/customers'
-    | '/knowledge-base'
-    | '/settings'
-    | '/tickets'
-    | '/customers/$id'
-    | '/tickets/$id'
+    | '/_app/ai-insights'
+    | '/_app/customers'
+    | '/_app/dashboard'
+    | '/_app/knowledge-base'
+    | '/_app/settings'
+    | '/_app/tickets'
+    | '/_app/customers/$id'
+    | '/_app/tickets/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  AppRoute: typeof AppRouteWithChildren
   AcceptInviteRoute: typeof AcceptInviteRoute
-  AiInsightsRoute: typeof AiInsightsRoute
-  CustomersRoute: typeof CustomersRouteWithChildren
-  KnowledgeBaseRoute: typeof KnowledgeBaseRoute
-  SettingsRoute: typeof SettingsRoute
-  TicketsRoute: typeof TicketsRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/tickets': {
-      id: '/tickets'
-      path: '/tickets'
-      fullPath: '/tickets'
-      preLoaderRoute: typeof TicketsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/knowledge-base': {
-      id: '/knowledge-base'
-      path: '/knowledge-base'
-      fullPath: '/knowledge-base'
-      preLoaderRoute: typeof KnowledgeBaseRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/customers': {
-      id: '/customers'
-      path: '/customers'
-      fullPath: '/customers'
-      preLoaderRoute: typeof CustomersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ai-insights': {
-      id: '/ai-insights'
-      path: '/ai-insights'
-      fullPath: '/ai-insights'
-      preLoaderRoute: typeof AiInsightsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/accept-invite': {
       id: '/accept-invite'
       path: '/accept-invite'
@@ -189,61 +160,119 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AcceptInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
+    '/_app': {
+      id: '/_app'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/tickets/$id': {
-      id: '/tickets/$id'
+    '/_app/tickets': {
+      id: '/_app/tickets'
+      path: '/tickets'
+      fullPath: '/tickets'
+      preLoaderRoute: typeof AppTicketsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/knowledge-base': {
+      id: '/_app/knowledge-base'
+      path: '/knowledge-base'
+      fullPath: '/knowledge-base'
+      preLoaderRoute: typeof AppKnowledgeBaseRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/dashboard': {
+      id: '/_app/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof AppDashboardRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/customers': {
+      id: '/_app/customers'
+      path: '/customers'
+      fullPath: '/customers'
+      preLoaderRoute: typeof AppCustomersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/ai-insights': {
+      id: '/_app/ai-insights'
+      path: '/ai-insights'
+      fullPath: '/ai-insights'
+      preLoaderRoute: typeof AppAiInsightsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tickets/$id': {
+      id: '/_app/tickets/$id'
       path: '/$id'
       fullPath: '/tickets/$id'
-      preLoaderRoute: typeof TicketsIdRouteImport
-      parentRoute: typeof TicketsRoute
+      preLoaderRoute: typeof AppTicketsIdRouteImport
+      parentRoute: typeof AppTicketsRoute
     }
-    '/customers/$id': {
-      id: '/customers/$id'
+    '/_app/customers/$id': {
+      id: '/_app/customers/$id'
       path: '/$id'
       fullPath: '/customers/$id'
-      preLoaderRoute: typeof CustomersIdRouteImport
-      parentRoute: typeof CustomersRoute
+      preLoaderRoute: typeof AppCustomersIdRouteImport
+      parentRoute: typeof AppCustomersRoute
     }
   }
 }
 
-interface CustomersRouteChildren {
-  CustomersIdRoute: typeof CustomersIdRoute
+interface AppCustomersRouteChildren {
+  AppCustomersIdRoute: typeof AppCustomersIdRoute
 }
 
-const CustomersRouteChildren: CustomersRouteChildren = {
-  CustomersIdRoute: CustomersIdRoute,
+const AppCustomersRouteChildren: AppCustomersRouteChildren = {
+  AppCustomersIdRoute: AppCustomersIdRoute,
 }
 
-const CustomersRouteWithChildren = CustomersRoute._addFileChildren(
-  CustomersRouteChildren,
+const AppCustomersRouteWithChildren = AppCustomersRoute._addFileChildren(
+  AppCustomersRouteChildren,
 )
 
-interface TicketsRouteChildren {
-  TicketsIdRoute: typeof TicketsIdRoute
+interface AppTicketsRouteChildren {
+  AppTicketsIdRoute: typeof AppTicketsIdRoute
 }
 
-const TicketsRouteChildren: TicketsRouteChildren = {
-  TicketsIdRoute: TicketsIdRoute,
+const AppTicketsRouteChildren: AppTicketsRouteChildren = {
+  AppTicketsIdRoute: AppTicketsIdRoute,
 }
 
-const TicketsRouteWithChildren =
-  TicketsRoute._addFileChildren(TicketsRouteChildren)
+const AppTicketsRouteWithChildren = AppTicketsRoute._addFileChildren(
+  AppTicketsRouteChildren,
+)
+
+interface AppRouteChildren {
+  AppAiInsightsRoute: typeof AppAiInsightsRoute
+  AppCustomersRoute: typeof AppCustomersRouteWithChildren
+  AppDashboardRoute: typeof AppDashboardRoute
+  AppKnowledgeBaseRoute: typeof AppKnowledgeBaseRoute
+  AppSettingsRoute: typeof AppSettingsRoute
+  AppTicketsRoute: typeof AppTicketsRouteWithChildren
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppAiInsightsRoute: AppAiInsightsRoute,
+  AppCustomersRoute: AppCustomersRouteWithChildren,
+  AppDashboardRoute: AppDashboardRoute,
+  AppKnowledgeBaseRoute: AppKnowledgeBaseRoute,
+  AppSettingsRoute: AppSettingsRoute,
+  AppTicketsRoute: AppTicketsRouteWithChildren,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  AppRoute: AppRouteWithChildren,
   AcceptInviteRoute: AcceptInviteRoute,
-  AiInsightsRoute: AiInsightsRoute,
-  CustomersRoute: CustomersRouteWithChildren,
-  KnowledgeBaseRoute: KnowledgeBaseRoute,
-  SettingsRoute: SettingsRoute,
-  TicketsRoute: TicketsRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
