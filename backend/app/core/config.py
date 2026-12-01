@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     EMAIL_FROM: str = "noreply@relayai.io"
     APP_BASE_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = "http://localhost:5173"
+    ENVIRONMENT: str = "development"
 
     # Email integration
     EMAIL_ENCRYPTION_KEY: str = ""
@@ -71,6 +73,8 @@ except Exception as e:
         SMTP_PASSWORD = ""
         EMAIL_FROM = "noreply@relayai.io"
         APP_BASE_URL = "http://localhost:8000"
+        FRONTEND_URL = "http://localhost:5173"
+        ENVIRONMENT = "development"
         EMAIL_ENCRYPTION_KEY = ""
         GMAIL_CLIENT_ID = ""
         GMAIL_CLIENT_SECRET = ""

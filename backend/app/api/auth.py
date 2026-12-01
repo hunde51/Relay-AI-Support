@@ -1,13 +1,18 @@
-from fastapi import APIRouter, HTTPException, Request, Depends
+from fastapi import APIRouter, HTTPException, Request, Depends, Query
 from pydantic import BaseModel, EmailStr
 from datetime import datetime, timedelta, timezone
 import base64
+import hashlib
 import re
+import secrets
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.db.database import get_db
+from app.models.base import utc_now
 from app.models.org import OrganizationORM, UserORM, OrganizationSettingsORM, NotificationSettingsORM
+from app.models.password_reset import PasswordResetTokenORM
+from app.services.email_sender import is_email_configured, send_password_reset_email
 import jwt
 from passlib.context import CryptContext
 
@@ -63,6 +68,8 @@ class DevTokenRequest(BaseModel):
 
 @router.post("/auth/token", response_model=TokenResponse)
 def issue_token(req: DevTokenRequest):
+    if getattr(settings, "ENVIRONMENT", "development").lower() == "production":
+        raise HTTPException(status_code=404, detail="Not found")
     token = _make_jwt(req.user_id, req.organization_id, req.role)
     return {"access_token": token, "token_type": "bearer",
             "user_id": req.user_id, "organization_id": req.organization_id, "role": req.role}
@@ -100,6 +107,7 @@ class SignupResponse(BaseModel):
     user_id: str
     access_token: str
     token_type: str = "bearer"
+    role: str = "admin"
 
 
 def _slugify(name: str) -> str:
@@ -137,4 +145,132 @@ async def signup(req: SignupRequest, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=500, detail="Organization creation failed")
 
     token = _make_jwt(user.id, org.id, "admin")
-    return {"organization_id": org.id, "user_id": user.id, "access_token": token, "token_type": "bearer"}
+    return {
+        "organization_id": org.id,
+        "user_id": user.id,
+        "access_token": token,
+        "token_type": "bearer",
+        "role": "admin",
+    }
+
+
+# ── Password recovery ─────────────────────────────────────────────────────────
+
+RESET_TOKEN_TTL_MINUTES = 30
+_GENERIC_FORGOT_MSG = "If an account exists for that email, a password reset link has been sent."
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+
+
+class ResetValidateResponse(BaseModel):
+    valid: bool
+    message: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+class ResetPasswordResponse(BaseModel):
+    message: str
+
+
+def _hash_reset_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode()).hexdigest()
+
+
+async def _find_valid_reset_token(db: AsyncSession, raw_token: str) -> PasswordResetTokenORM | None:
+    if not raw_token:
+        return None
+    token_hash = _hash_reset_token(raw_token)
+    result = await db.execute(
+        select(PasswordResetTokenORM).where(PasswordResetTokenORM.token_hash == token_hash)
+    )
+    record = result.scalar_one_or_none()
+    if not record or record.used_at is not None:
+        return None
+    if record.expires_at <= utc_now():
+        return None
+    return record
+
+
+@router.post("/auth/forgot-password", response_model=ForgotPasswordResponse)
+async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+    if not is_email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Password reset email delivery is not configured on this server.",
+        )
+
+    result = await db.execute(
+        select(UserORM).where(UserORM.email == str(req.email), UserORM.is_active == True)  # noqa: E712
+    )
+    user = result.scalar_one_or_none()
+
+    if user:
+        now = utc_now()
+        # Invalidate prior unused tokens for this user
+        prior_res = await db.execute(
+            select(PasswordResetTokenORM).where(
+                PasswordResetTokenORM.user_id == user.id,
+                PasswordResetTokenORM.used_at.is_(None),
+            )
+        )
+        for prior in prior_res.scalars().all():
+            prior.used_at = now
+
+        raw_token = secrets.token_urlsafe(32)
+        reset_record = PasswordResetTokenORM(
+            user_id=user.id,
+            token_hash=_hash_reset_token(raw_token),
+            expires_at=now + timedelta(minutes=RESET_TOKEN_TTL_MINUTES),
+        )
+        db.add(reset_record)
+        await db.commit()
+
+        base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+        reset_link = f"{base_url}/reset-password?token={raw_token}"
+        send_password_reset_email(str(req.email), reset_link)
+
+    return ForgotPasswordResponse(message=_GENERIC_FORGOT_MSG)
+
+
+@router.get("/auth/reset-password/validate", response_model=ResetValidateResponse)
+async def validate_reset_token(
+    token: str = Query(..., min_length=1),
+    db: AsyncSession = Depends(get_db),
+):
+    record = await _find_valid_reset_token(db, token)
+    if not record:
+        return ResetValidateResponse(valid=False, message="This password reset link is invalid or has expired.")
+    return ResetValidateResponse(valid=True, message="Reset token is valid.")
+
+
+@router.post("/auth/reset-password", response_model=ResetPasswordResponse)
+async def reset_password(req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+    if len(req.new_password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
+
+    record = await _find_valid_reset_token(db, req.token)
+    if not record:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token.")
+
+    user_result = await db.execute(
+        select(UserORM).where(UserORM.id == record.user_id, UserORM.is_active == True)  # noqa: E712
+    )
+    user = user_result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=400, detail="Account is unavailable.")
+
+    user.password_hash = _hash_password(req.new_password)
+    record.used_at = utc_now()
+    await db.commit()
+
+    return ResetPasswordResponse(message="Your password has been updated. You can now sign in.")
