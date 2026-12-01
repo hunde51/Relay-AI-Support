@@ -5,7 +5,10 @@ export const Route = createFileRoute("/_public/docs/errors")({
   head: () => ({
     meta: [
       { title: "Errors — RelayAI Docs" },
-      { name: "description", content: "HTTP status codes and error payload formats returned by RelayAI." },
+      {
+        name: "description",
+        content: "HTTP status codes and error payload formats returned by RelayAI.",
+      },
     ],
   }),
   component: ErrorsDocsPage,
@@ -28,9 +31,9 @@ function ErrorsDocsPage() {
         <h2 className="text-xl font-semibold text-[#191919]">Error payload shapes</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
           Authentication, permission, and resource errors return a{" "}
-          <code className="font-mono text-xs">detail</code> string. Request validation errors
-          (422) return FastAPI&apos;s structured validation list. Plan limit rejections (402)
-          return a structured <code className="font-mono text-xs">detail</code> object.
+          <code className="font-mono text-xs">detail</code> string. Request validation errors (422)
+          return FastAPI&apos;s structured validation list. Plan limit rejections (402) return a
+          structured <code className="font-mono text-xs">detail</code> object.
         </p>
         <CodeBlock
           title="Example Error Payloads"
@@ -70,15 +73,22 @@ function ErrorsDocsPage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">401</td>
-                <td className="px-4 py-2.5">Missing, invalid, expired, or revoked <code className="font-mono text-xs">X-API-Key</code> or bearer token.</td>
+                <td className="px-4 py-2.5">
+                  Missing, invalid, expired, or revoked{" "}
+                  <code className="font-mono text-xs">X-API-Key</code> or bearer token.
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">402</td>
-                <td className="px-4 py-2.5">Organization reached its monthly ticket or knowledge document plan limit.</td>
+                <td className="px-4 py-2.5">
+                  Organization reached its monthly ticket or knowledge document plan limit.
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">403</td>
-                <td className="px-4 py-2.5">API key lacks required scope or attempted cross-organization access.</td>
+                <td className="px-4 py-2.5">
+                  API key lacks required scope or attempted cross-organization access.
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">404</td>
@@ -90,11 +100,17 @@ function ErrorsDocsPage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">429</td>
-                <td className="px-4 py-2.5">Per-organization rate limit exceeded (<code className="font-mono text-xs">rate_limit_exceeded</code>).</td>
+                <td className="px-4 py-2.5">
+                  Per-organization rate limit exceeded (
+                  <code className="font-mono text-xs">rate_limit_exceeded</code>).
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#191919]">500 / 503</td>
-                <td className="px-4 py-2.5">Server error or unconfigured external dependency (e.g. SMTP not configured on reset).</td>
+                <td className="px-4 py-2.5">
+                  Server error or unconfigured external dependency (e.g. SMTP not configured on
+                  reset).
+                </td>
               </tr>
             </tbody>
           </table>

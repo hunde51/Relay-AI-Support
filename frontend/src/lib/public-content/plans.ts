@@ -47,7 +47,8 @@ export const PUBLIC_PLANS: PublicPlan[] = [
     name: "Pro",
     priceLabel: "Configurable (pricing not yet published)",
     targetAudience: "Growing SaaS applications with production support volume",
-    description: "Higher monthly ticket capacity, faster API throughput, and expanded knowledge storage.",
+    description:
+      "Higher monthly ticket capacity, faster API throughput, and expanded knowledge storage.",
     highlighted: true,
     limits: {
       monthlyTickets: "5,000 tickets / month",

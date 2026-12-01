@@ -77,7 +77,9 @@ function DocsIndexPage() {
             <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
               <tr>
                 <td className="px-4 py-3">External ticket creation &amp; lookup</td>
-                <td className="px-4 py-3 font-mono text-xs">POST /v1/tickets, GET /v1/tickets/{"{id}"}</td>
+                <td className="px-4 py-3 font-mono text-xs">
+                  POST /v1/tickets, GET /v1/tickets/{"{id}"}
+                </td>
                 <td className="px-4 py-3">
                   <span className="rounded-full bg-[#23865B]/10 px-2 py-0.5 text-xs font-medium text-[#23865B]">
                     Available
@@ -86,7 +88,9 @@ function DocsIndexPage() {
               </tr>
               <tr>
                 <td className="px-4 py-3">Scoped API keys &amp; rotation</td>
-                <td className="px-4 py-3 font-mono text-xs">X-API-Key (tickets:write, tickets:read)</td>
+                <td className="px-4 py-3 font-mono text-xs">
+                  X-API-Key (tickets:write, tickets:read)
+                </td>
                 <td className="px-4 py-3">
                   <span className="rounded-full bg-[#23865B]/10 px-2 py-0.5 text-xs font-medium text-[#23865B]">
                     Available

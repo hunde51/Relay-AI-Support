@@ -87,7 +87,10 @@ function PricingPage() {
                 <ul className="space-y-2 text-sm text-[#696969]">
                   {plan.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#23865B]" aria-hidden="true" />
+                      <Check
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[#23865B]"
+                        aria-hidden="true"
+                      />
                       <span>{feat}</span>
                     </li>
                   ))}

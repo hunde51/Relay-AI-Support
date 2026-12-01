@@ -31,8 +31,8 @@ function AuthenticationDocsPage() {
           Pass your secret key in the <code className="font-mono text-xs">X-API-Key</code> HTTP
           header. Keys follow the format{" "}
           <code className="font-mono text-xs">relay_&lt;8hex&gt;_&lt;secret&gt;</code>. When a
-          request arrives, RelayAI looks up active keys by prefix, verifies the SHA-256 hash,
-          checks optional expiration, and binds the request to that key&apos;s organization.
+          request arrives, RelayAI looks up active keys by prefix, verifies the SHA-256 hash, checks
+          optional expiration, and binds the request to that key&apos;s organization.
         </p>
         <CodeBlock
           title="HTTP Headers"
@@ -69,7 +69,8 @@ X-API-Key: relay_a1b2c3d4_your_secret_value`}
               <tr>
                 <td className="px-4 py-3 font-mono text-xs">tickets:read</td>
                 <td className="px-4 py-3 text-sm text-[#696969]">
-                  Required by <code className="font-mono text-xs">GET /v1/tickets/{"{ticket_id}"}</code>
+                  Required by{" "}
+                  <code className="font-mono text-xs">GET /v1/tickets/{"{ticket_id}"}</code>
                 </td>
               </tr>
             </tbody>

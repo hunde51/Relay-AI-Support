@@ -5,7 +5,11 @@ export const Route = createFileRoute("/_public/docs/security")({
   head: () => ({
     meta: [
       { title: "Security — RelayAI Docs" },
-      { name: "description", content: "Implemented credential storage, tenant isolation, and webhook signature verification." },
+      {
+        name: "description",
+        content:
+          "Implemented credential storage, tenant isolation, and webhook signature verification.",
+      },
     ],
   }),
   component: SecurityDocsPage,
@@ -29,8 +33,8 @@ function SecurityDocsPage() {
         <h2 className="text-xl font-semibold text-[#191919]">API key &amp; password storage</h2>
         <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-[#696969]">
           <li>
-            <strong className="text-[#191919]">API keys:</strong> Full secrets are returned once upon
-            creation or rotation and stored in the database as SHA-256 digests alongside an
+            <strong className="text-[#191919]">API keys:</strong> Full secrets are returned once
+            upon creation or rotation and stored in the database as SHA-256 digests alongside an
             8-character prefix.
           </li>
           <li>
@@ -62,9 +66,9 @@ function SecurityDocsPage() {
         <h2 className="text-xl font-semibold text-[#191919]">Webhook signature verification</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
           Outgoing webhooks include <code className="font-mono text-xs">X-RelayAI-Signature</code>{" "}
-          formatted as <code className="font-mono text-xs">sha256=&lt;hex&gt;</code>, computed
-          with HMAC-SHA256 over the raw JSON payload using your endpoint&apos;s secret. Verify the
-          digest with a constant-time comparison before processing events:
+          formatted as <code className="font-mono text-xs">sha256=&lt;hex&gt;</code>, computed with
+          HMAC-SHA256 over the raw JSON payload using your endpoint&apos;s secret. Verify the digest
+          with a constant-time comparison before processing events:
         </p>
         <CodeBlock
           title="Python — Verify X-RelayAI-Signature"

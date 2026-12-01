@@ -5,7 +5,11 @@ export const Route = createFileRoute("/_public/docs/quickstart")({
   head: () => ({
     meta: [
       { title: "Quickstart — RelayAI Docs" },
-      { name: "description", content: "Create an account, issue an API key, and send your first POST /v1/tickets request." },
+      {
+        name: "description",
+        content:
+          "Create an account, issue an API key, and send your first POST /v1/tickets request.",
+      },
     ],
   }),
   component: QuickstartPage,
@@ -32,8 +36,8 @@ function QuickstartPage() {
           <Link to="/signup" className="font-medium text-[#9C3D32] hover:underline">
             /signup
           </Link>{" "}
-          to register your company and create the initial <code className="font-mono text-xs">admin</code>{" "}
-          user, or send a signup request directly:
+          to register your company and create the initial{" "}
+          <code className="font-mono text-xs">admin</code> user, or send a signup request directly:
         </p>
         <CodeBlock
           title="cURL — POST /organizations"
@@ -54,7 +58,9 @@ function QuickstartPage() {
         <p className="text-sm leading-relaxed text-[#696969]">
           Using the bearer token returned by login or signup (or inside Workspace Settings after
           signing in), create a company API key. Keys default to{" "}
-          <code className="font-mono text-xs">[&quot;tickets:read&quot;, &quot;tickets:write&quot;]</code>{" "}
+          <code className="font-mono text-xs">
+            [&quot;tickets:read&quot;, &quot;tickets:write&quot;]
+          </code>{" "}
           and are shown only once in the response.
         </p>
         <CodeBlock

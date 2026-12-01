@@ -20,17 +20,17 @@ function ApiReferencePage() {
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">API Reference</h1>
         <p className="text-base leading-relaxed text-[#696969]">
-          Verified HTTP contracts for RelayAI&apos;s external <code className="font-mono text-xs">/v1</code>{" "}
-          API. Interactive OpenAPI docs are also served by the backend at{" "}
-          <code className="font-mono text-xs">/docs</code>.
+          Verified HTTP contracts for RelayAI&apos;s external{" "}
+          <code className="font-mono text-xs">/v1</code> API. Interactive OpenAPI docs are also
+          served by the backend at <code className="font-mono text-xs">/docs</code>.
         </p>
       </header>
 
       <section id="base-url" className="space-y-3">
         <h2 className="text-xl font-semibold text-[#191919]">Base URL and headers</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
-          Local development runs on <code className="font-mono text-xs">http://localhost:8000</code>.
-          All <code className="font-mono text-xs">/v1/*</code> endpoints require{" "}
+          Local development runs on <code className="font-mono text-xs">http://localhost:8000</code>
+          . All <code className="font-mono text-xs">/v1/*</code> endpoints require{" "}
           <code className="font-mono text-xs">X-API-Key</code> and return JSON.
         </p>
       </section>
@@ -45,8 +45,8 @@ function ApiReferencePage() {
         <p className="text-sm leading-relaxed text-[#696969]">
           Creates a support ticket scoped to the API key&apos;s organization. Requires{" "}
           <code className="font-mono text-xs">tickets:write</code> scope. Subject to the
-          organization&apos;s monthly ticket limit (returns <code className="font-mono text-xs">402</code>{" "}
-          when exceeded).
+          organization&apos;s monthly ticket limit (returns{" "}
+          <code className="font-mono text-xs">402</code> when exceeded).
         </p>
 
         <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
@@ -62,7 +62,9 @@ function ApiReferencePage() {
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">title</td>
                 <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (required)</td>
-                <td className="px-4 py-2.5 text-[#696969]">Short summary of the support request.</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  Short summary of the support request.
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">message</td>
@@ -71,7 +73,9 @@ function ApiReferencePage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">priority</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (default &quot;medium&quot;)</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">
+                  string (default &quot;medium&quot;)
+                </td>
                 <td className="px-4 py-2.5 text-[#696969]">
                   One of <code className="font-mono text-xs">low</code>,{" "}
                   <code className="font-mono text-xs">medium</code>,{" "}
@@ -81,7 +85,9 @@ function ApiReferencePage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">category</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (default &quot;general&quot;)</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">
+                  string (default &quot;general&quot;)
+                </td>
                 <td className="px-4 py-2.5 text-[#696969]">
                   One of <code className="font-mono text-xs">billing</code>,{" "}
                   <code className="font-mono text-xs">technical</code>,{" "}
@@ -138,10 +144,10 @@ function ApiReferencePage() {
           </h2>
         </div>
         <p className="text-sm leading-relaxed text-[#696969]">
-          Retrieves a single ticket by ID. Requires <code className="font-mono text-xs">tickets:read</code>{" "}
-          scope. Returns <code className="font-mono text-xs">403 Forbidden</code> if the ticket
-          belongs to a different organization, or <code className="font-mono text-xs">404</code> if
-          not found.
+          Retrieves a single ticket by ID. Requires{" "}
+          <code className="font-mono text-xs">tickets:read</code> scope. Returns{" "}
+          <code className="font-mono text-xs">403 Forbidden</code> if the ticket belongs to a
+          different organization, or <code className="font-mono text-xs">404</code> if not found.
         </p>
       </section>
 
@@ -163,13 +169,20 @@ function ApiReferencePage() {
         <h2 className="text-xl font-semibold text-[#191919]">Planned /v1 endpoints</h2>
         <div className="rounded-lg border border-[#E6E3DD] bg-white p-5 text-sm text-[#696969] space-y-2">
           <p>
-            The following capabilities are planned for future <code className="font-mono text-xs">/v1</code>{" "}
-            releases and are <strong className="text-[#191919]">not yet available</strong> as{" "}
+            The following capabilities are planned for future{" "}
+            <code className="font-mono text-xs">/v1</code> releases and are{" "}
+            <strong className="text-[#191919]">not yet available</strong> as{" "}
             <code className="font-mono text-xs">X-API-Key</code> endpoints:
           </p>
           <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
-            <li>Programmatic knowledge document upload and search under <code className="font-mono">/v1/knowledge</code></li>
-            <li>Direct grounded Q&amp;A generation (<code className="font-mono">POST /v1/answers</code>)</li>
+            <li>
+              Programmatic knowledge document upload and search under{" "}
+              <code className="font-mono">/v1/knowledge</code>
+            </li>
+            <li>
+              Direct grounded Q&amp;A generation (
+              <code className="font-mono">POST /v1/answers</code>)
+            </li>
             <li>Official Python and TypeScript client SDK packages</li>
           </ul>
         </div>

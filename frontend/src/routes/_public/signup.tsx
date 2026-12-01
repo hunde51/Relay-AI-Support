@@ -9,7 +9,10 @@ export const Route = createFileRoute("/_public/signup")({
   head: () => ({
     meta: [
       { title: "Create Account — RelayAI" },
-      { name: "description", content: "Create your RelayAI organization and start integrating the API." },
+      {
+        name: "description",
+        content: "Create your RelayAI organization and start integrating the API.",
+      },
     ],
   }),
   component: SignupPage,

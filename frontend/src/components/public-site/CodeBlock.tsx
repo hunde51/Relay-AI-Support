@@ -33,12 +33,12 @@ const KEYWORDS = new Set([
   "DELETE",
 ]);
 
-function tokenizeLine(line: string, language: CodeBlockProps["language"]): Array<{ text: string; kind: TokenKind }> {
+function tokenizeLine(
+  line: string,
+  language: CodeBlockProps["language"],
+): Array<{ text: string; kind: TokenKind }> {
   const trimmed = line.trimStart();
-  if (
-    (language === "python" || language === "bash") &&
-    trimmed.startsWith("#")
-  ) {
+  if ((language === "python" || language === "bash") && trimmed.startsWith("#")) {
     return [{ text: line, kind: "comment" }];
   }
   if ((language === "javascript" || language === "http") && trimmed.startsWith("//")) {
@@ -46,7 +46,8 @@ function tokenizeLine(line: string, language: CodeBlockProps["language"]): Array
   }
 
   const tokens: Array<{ text: string; kind: TokenKind }> = [];
-  const pattern = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b|[{}[\]():,])|(\s+|.)/g;
+  const pattern =
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b|[{}[\]():,])|(\s+|.)/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(line)) !== null) {
     const seg = match[0];
@@ -97,9 +98,7 @@ export function CodeBlock({ code, language = "bash", title, className }: CodeBlo
       )}
     >
       <div className="flex items-center justify-between border-b border-[#262626] px-4 py-2 text-xs text-[#9C978E]">
-        <span className="font-mono uppercase tracking-wider text-[11px]">
-          {title ?? language}
-        </span>
+        <span className="font-mono uppercase tracking-wider text-[11px]">{title ?? language}</span>
         <button
           type="button"
           onClick={handleCopy}
@@ -122,19 +121,19 @@ export function CodeBlock({ code, language = "bash", title, className }: CodeBlo
       <div className="overflow-x-auto p-4 font-mono text-[13px] leading-relaxed">
         <pre className="m-0">
           <code>
-            {lines.map((line, lineIdx): ReactNode => (
-              <div key={lineIdx} className="whitespace-pre">
-                {line.length === 0 ? (
-                  "\n"
-                ) : (
-                  tokenizeLine(line, language).map((tok, i) => (
-                    <span key={i} className={TOKEN_CLASSES[tok.kind]}>
-                      {tok.text}
-                    </span>
-                  ))
-                )}
-              </div>
-            ))}
+            {lines.map(
+              (line, lineIdx): ReactNode => (
+                <div key={lineIdx} className="whitespace-pre">
+                  {line.length === 0
+                    ? "\n"
+                    : tokenizeLine(line, language).map((tok, i) => (
+                        <span key={i} className={TOKEN_CLASSES[tok.kind]}>
+                          {tok.text}
+                        </span>
+                      ))}
+                </div>
+              ),
+            )}
           </code>
         </pre>
       </div>
