@@ -9,7 +9,6 @@ import {
 } from "@tanstack/react-router";
 
 import appCss from "../styles.css?url";
-import { AppShell } from "@/components/layout/AppShell";
 import { AuthProvider } from "@/lib/auth";
 
 function NotFoundComponent() {
@@ -74,16 +73,29 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "AI SupportOps Hub" },
-      { name: "description", content: "AI-powered customer support operations dashboard" },
-      { name: "author", content: "SupportOps" },
-      { property: "og:title", content: "AI SupportOps Hub" },
-      { property: "og:description", content: "AI-powered customer support operations dashboard" },
+      { title: "RelayAI — AI Support Infrastructure" },
+      { name: "description", content: "API-first AI support infrastructure powered by your company's knowledge." },
+      { name: "author", content: "RelayAI" },
+      { property: "og:title", content: "RelayAI — AI Support Infrastructure" },
+      { property: "og:description", content: "API-first AI support infrastructure powered by your company's knowledge." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@hundeTesfa" },
     ],
     links: [
+      {
+        rel: "preconnect",
+        href: "https://fonts.googleapis.com",
+      },
+      {
+        rel: "preconnect",
+        href: "https://fonts.gstatic.com",
+        crossOrigin: "anonymous",
+      },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
+      },
       {
         rel: "stylesheet",
         href: appCss,
@@ -116,9 +128,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <AppShell>
-          <Outlet />
-        </AppShell>
+        <Outlet />
       </AuthProvider>
     </QueryClientProvider>
   );

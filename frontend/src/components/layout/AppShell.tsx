@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (gPressed) {
         gPressed = false;
         const k = e.key.toLowerCase();
-        if (k === "d") navigate({ to: "/" });
+        if (k === "d") navigate({ to: "/dashboard" });
         else if (k === "t") navigate({ to: "/tickets" });
         else if (k === "a") navigate({ to: "/ai-insights" });
       }

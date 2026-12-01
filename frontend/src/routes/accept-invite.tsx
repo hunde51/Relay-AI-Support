@@ -38,7 +38,7 @@ function AcceptInvitePage() {
           organizationId: data.organization_id,
           role: data.role,
         });
-        navigate({ to: "/" });
+        navigate({ to: "/dashboard" });
       },
       onError: (err: unknown) => {
         setAcceptError(err instanceof Error ? err.message : "Failed to accept invitation");

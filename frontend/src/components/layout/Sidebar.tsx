@@ -3,7 +3,7 @@ import { LayoutDashboard, Ticket, Sparkles, BookOpen, Settings, Headphones, User
 import { cn } from "@/lib/utils";
 
 const nav = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, exact: true },
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { to: "/tickets", label: "Tickets", icon: Ticket },
   { to: "/customers", label: "Customers", icon: Users },
   { to: "/ai-insights", label: "AI Insights", icon: Sparkles },

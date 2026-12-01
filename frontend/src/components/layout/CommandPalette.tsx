@@ -5,7 +5,7 @@ import { Search, ArrowRight, Command as CmdIcon } from "lucide-react";
 import { api, type ApiTicket } from "@/lib/api/client";
 
 const shortcuts: { keys: string[]; label: string; to?: string }[] = [
-  { keys: ["G", "D"], label: "Go to Dashboard", to: "/" },
+  { keys: ["G", "D"], label: "Go to Dashboard", to: "/dashboard" },
   { keys: ["G", "T"], label: "Go to Tickets", to: "/tickets" },
   { keys: ["G", "A"], label: "Go to AI Insights", to: "/ai-insights" },
   { keys: ["/"], label: "Focus search" },
