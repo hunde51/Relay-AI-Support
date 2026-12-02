@@ -46,3 +46,4 @@ from app.models.webhook import WebhookEndpointORM, WebhookDeliveryORM  # noqa: F
 from app.models.email import EmailIntegrationORM, EmailMessageORM  # noqa: F401
 from app.models.usage import UsageRecordORM, UsageEventORM  # noqa: F401
 from app.models.password_reset import PasswordResetTokenORM  # noqa: F401
+from app.models.api_request_log import ApiRequestLogORM  # noqa: F401

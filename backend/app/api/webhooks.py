@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import get_current_user
+from app.api.auth import require_portal_roles
 from app.db.database import get_db
 from app.models.webhook import WebhookDeliveryORM, WebhookEndpointORM
 from app.models.base import make_id, utc_now
@@ -35,9 +35,8 @@ def _ep_out(ep: WebhookEndpointORM) -> dict:
 @router.get("/endpoints")
 async def list_endpoints(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    _require_admin(current_user)
     result = await db.execute(
         select(WebhookEndpointORM)
         .where(WebhookEndpointORM.organization_id == current_user["organization_id"])
@@ -50,9 +49,8 @@ async def list_endpoints(
 async def create_endpoint(
     data: EndpointCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    _require_admin(current_user)
     ep = WebhookEndpointORM(
         organization_id=current_user["organization_id"],
         url=data.url,
@@ -71,9 +69,8 @@ async def create_endpoint(
 async def delete_endpoint(
     endpoint_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    _require_admin(current_user)
     result = await db.execute(
         select(WebhookEndpointORM).where(
             WebhookEndpointORM.id == endpoint_id,
@@ -90,9 +87,8 @@ async def delete_endpoint(
 @router.get("/deliveries")
 async def list_deliveries(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    _require_admin(current_user)
     # Join through endpoint to scope by org
     ep_result = await db.execute(
         select(WebhookEndpointORM.id).where(
@@ -126,9 +122,8 @@ async def list_deliveries(
 async def test_endpoint(
     endpoint_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    _require_admin(current_user)
     result = await db.execute(
         select(WebhookEndpointORM).where(
             WebhookEndpointORM.id == endpoint_id,

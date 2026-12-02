@@ -44,4 +44,5 @@ from app.models import (  # noqa: F401
     UsageRecordORM,
     UsageEventORM,
     PasswordResetTokenORM,
+    ApiRequestLogORM,
 )

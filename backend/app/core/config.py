@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     ENVIRONMENT: str = "development"
 
+    # Storage & Vector store
+    STORAGE_BACKEND: str = "local"
+    UPLOAD_DIR: str = "uploads"
+    MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024
+    QDRANT_URL: str | None = None
+    QDRANT_API_KEY: str | None = None
+    QDRANT_PATH: str = ".qdrant"
+    REQUEST_LOG_RETENTION_DAYS: int = 90
+
     # Email integration
     EMAIL_ENCRYPTION_KEY: str = ""
     GMAIL_CLIENT_ID: str = ""
@@ -75,6 +84,13 @@ except Exception as e:
         APP_BASE_URL = "http://localhost:8000"
         FRONTEND_URL = "http://localhost:5173"
         ENVIRONMENT = "development"
+        STORAGE_BACKEND = "local"
+        UPLOAD_DIR = "uploads"
+        MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+        QDRANT_URL = None
+        QDRANT_API_KEY = None
+        QDRANT_PATH = ".qdrant"
+        REQUEST_LOG_RETENTION_DAYS = 90
         EMAIL_ENCRYPTION_KEY = ""
         GMAIL_CLIENT_ID = ""
         GMAIL_CLIENT_SECRET = ""

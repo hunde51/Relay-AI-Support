@@ -63,6 +63,7 @@ async def _process_document_ingestion_async(job_id: str) -> dict:
             )
 
             doc.status = "ingested"
+            doc.error_message = None
             job.status = "completed"
             job.completed_at = datetime.now(UTC).replace(tzinfo=None)
             job.chunks_created = result.get("ingested", 0)
@@ -71,6 +72,7 @@ async def _process_document_ingestion_async(job_id: str) -> dict:
             return {"status": "completed", "job_id": job.id, "result": result}
         except Exception as exc:
             doc.status = "failed"
+            doc.error_message = str(exc)
             job.status = "failed"
             job.error = str(exc)
             job.completed_at = datetime.now(UTC).replace(tzinfo=None)
