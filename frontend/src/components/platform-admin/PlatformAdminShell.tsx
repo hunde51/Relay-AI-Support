@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 const nav = [
-  { to: "/platform-admin", label: "Overview", icon: LayoutDashboard, exact: true },
+  { to: "/platform-admin/", label: "Overview", icon: LayoutDashboard, exact: true },
   { to: "/platform-admin/companies", label: "Companies", icon: Building2 },
   { to: "/platform-admin/plans", label: "Plans", icon: Settings2 },
   { to: "/platform-admin/usage", label: "Platform Usage", icon: BarChart2 },

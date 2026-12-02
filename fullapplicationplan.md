@@ -306,7 +306,7 @@ This is the first implementation priority because all other capabilities depend 
 
 - Define roles and permissions centrally (e.g. owner/admin, manager, agent, read-only) and check them in application services.
 - Keep customer-company roles separate from global platform-admin identity and permissions. Do not interpret company `admin` as platform admin.
-- Require auth on all staff routes by default. Use a small explicit allowlist for public routes and credential-specific widget/API/webhook/Stripe routes.
+- Require verified human identity on customer-portal and platform-admin routes by default. Use a small explicit allowlist for public routes and credential-specific API/widget/webhook/Stripe routes.
 - Resolve organization membership from a verified user membership record. Never accept `organization_id` or role as trusted input from an unverified caller.
 - For API clients, derive company scope exclusively from the verified API key; enforce that key's scopes, status, expiry, environment, and company status on every request.
 - For platform operations, require a separate server-verified platform principal and permission on every route; record privileged operations in a platform audit trail.
@@ -340,6 +340,8 @@ This is the first implementation priority because all other capabilities depend 
 ### 7.1 Domain invariants
 
 - Organization owns users/memberships, customers, tickets, knowledge, integrations, usage, API keys, webhooks, and billing state.
+- Platform-admin identities and platform audit events are global control-plane records, not customer-company membership records.
+- API-key principals derive their company scope from the verified key. A request cannot select or override its company ID.
 - Ticket transitions are validated by one domain policy and produce an audit event in the same transaction.
 - Ticket messages distinguish public replies from internal notes at the schema and permission levels.
 - AI proposals reference a single run, ticket, organization, evidence set, and policy snapshot.
@@ -368,14 +370,15 @@ This is the first implementation priority because all other capabilities depend 
 
 ### 8.1 Identity and onboarding
 
-- Public product entry, login, signup, email verification/recovery policy, invitation accept, and organization setup.
-- First organization owner can configure team, preferences, knowledge source, and API credentials.
-- Onboarding has explicit states and can resume; no secret/default user IDs embedded in the frontend.
-- Session expiry, logout, access denial, and organization switching have clear UI behavior.
+- Public product entry, public API documentation, signup/login, email verification/recovery policy, invitation acceptance, and company account creation.
+- First company account member is its owner. Platform-admin provisioning is separate and operator-controlled.
+- Developer onboarding guides the owner toward supported API use, key creation, and company knowledge setup; credentials never come from a default/demo identity.
+- Onboarding has explicit states and can resume. Session expiry, logout, access denial, and company membership behavior are clear.
+- Customer-company users authenticate to the portal; customer backends authenticate to APIs using scoped keys; platform operators use a distinct privileged identity.
 
 ### 8.2 Tickets and customers
 
-- Preserve current ticket endpoints while consolidating logic into ticket application services.
+- Preserve and harden supported ticket endpoints as product API capabilities while consolidating logic into ticket application services. A hosted support-agent workflow is not the primary product unless separately approved.
 - Define allowed transitions and required side effects for open, in-progress, waiting-on-customer, resolved, and closed states.
 - Record actor and source for each transition; use explicit actor identity for service/API/widget/email inputs.
 - Validate assignee belongs to the same organization; enforce customer and tag scope.
@@ -399,6 +402,8 @@ This is the first implementation priority because all other capabilities depend 
 - **Email:** OAuth state, token encryption/key rotation, refresh failure handling, idempotent message ingestion, thread mapping, reply headers, bounce/error tracking, disconnect cleanup, and configurable polling limits.
 - **Webhooks:** event catalog/schema versions, SSRF controls, signatures, delivery retries/backoff, attempt history, replay, disable-on-policy, and operator visibility.
 - **External API:** document API key scopes, idempotency, pagination, rate limits, tenant checks, versioning, and customer-facing API docs. Keep its first release focused on supported support workflows.
+- **Developer portal:** manage company API credentials, knowledge, integration setup, request activity, usage, team, and account preferences using company-scoped human authorization.
+- **Platform operations:** use a separate platform-admin control plane for global company lifecycle, plan catalog/entitlements, safe key revocation, platform audit, and health/usage views.
 - **Stripe:** validate signature against raw body, make event handling idempotent, reconcile subscriptions, and handle duplicate/out-of-order events. Never let unverified request bodies modify plan state.
 
 ### 8.5 Billing and usage
@@ -411,17 +416,17 @@ This is the first implementation priority because all other capabilities depend 
 
 ## 9. Frontend refactoring plan
 
-- Keep TanStack Start, file-based routing, React Query, and existing component system. Preserve working ticket/knowledge/settings views while replacing insecure behavior.
-- Build route groups for public pages, authenticated staff app, invitation acceptance, and customer widget integration/admin settings.
-- Add login/signup/onboarding and enforce route-level auth/loading/forbidden states. Backend authorization remains authoritative.
-- Replace token/user/org localStorage coupling with the chosen session approach; remove `VITE_CURRENT_USER_TOKEN` as a production auth mechanism.
-- Generate or validate API types against OpenAPI to prevent backend/frontend contract drift.
-- Centralize query keys, loading/empty/error states, mutation invalidation, request correlation IDs, and retry policy.
-- Handle WebSocket reconnect/backoff with authentication, organization/ticket authorization, event schema validation, and a polling fallback for missed events.
-- Replace static agent counts/status with real backend presence/health data or remove the claim.
-- Establish Prettier as a single formatting source; fix lint errors in maintained application code. Keep generated UI code under an explicit lint policy instead of suppressing whole-project errors.
-- Split charts and large route bundles with dynamic imports. Set an agreed bundle-size budget and review it in CI.
-- Ensure accessible keyboard navigation, labels, focus management, color contrast, screen-reader status, and responsive ticket workflows.
+- Keep TanStack Start, file-based routing, React Query, TypeScript, and the existing component system.
+- Maintain three distinct frontend surfaces: public site/docs, authenticated customer developer portal, and protected platform-admin portal. Keep route groups/layouts and access rules separate.
+- Preserve the current developer-portal UI as the visual baseline for new authenticated pages: existing sidebar/topbar, compact card/table patterns, badges, charts, form controls, responsive behavior, and restrained motion. Use public-site code/documentation components for API examples where they fit; do not make the product surfaces visually disconnected.
+- Refactor support-ticket views so they serve agreed API customer/debugging workflows; do not leave ticket operations as the portal's primary identity by default.
+- Add route-level auth/loading/forbidden states, while keeping backend authorization authoritative. Platform-admin routes require their own guard.
+- Use the chosen secure human-session approach; do not trust browser-stored role/company claims or expose a development token mechanism in production.
+- Generate or validate API types against OpenAPI. Centralize query keys, loading/empty/error states, mutation invalidation, request IDs, and retry policy.
+- Handle WebSocket reconnect/backoff with authentication, company/ticket authorization, event schema validation, and polling fallback where realtime remains a product requirement.
+- Replace static indicators with verified data or remove them. Dashboard metrics must have definitions and empty/error behavior.
+- Establish formatting/lint policy for maintained application code, split large route bundles where useful, and set a reviewed bundle-size budget.
+- Ensure accessible keyboard navigation, labels, focus management, contrast, reduced-motion support, and responsive layouts for public, developer, and admin surfaces.
 
 ## 10. Reliability, observability, and operations
 
@@ -474,199 +479,111 @@ This is the first implementation priority because all other capabilities depend 
 
 ## 12. Phased delivery plan
 
-Phases are ordered by dependency and release risk. Each phase should be a reviewable set of PRs with database migration notes, updated docs, and acceptance evidence. Do not combine unrelated large rewrites in one change.
+The product delivery has three phases because the product has three distinct user surfaces: public website, customer developer portal/API, and RelayAI platform-admin portal. The older numbered delivery sequence is retired; its security, deployment, domain, AI, integration, billing, and operations work is retained below as phase dependencies and exit criteria.
 
-### Phase 0 — Confirm product and baseline
+Each phase should ship in reviewable slices with migrations, API/UI contract updates, security review, telemetry, and rollback notes. Existing implementation is a starting point, not automatic evidence that a phase is complete. Re-audit current code against the acceptance criteria before scheduling or declaring completion.
 
-**Work**
+### Phase 1 — Public website and secure developer onboarding
 
-- Confirm support operations as the product direction and declare the V1 knowledge API plan obsolete or move it to an explicitly future proposal.
-- Record supported deployment target, initial regions, data/privacy requirements, expected tenants/traffic, plan model, AI auto-action policy, and integrations in an ADR.
-- Re-run frontend build/typecheck/lint and backend tests in an unrestricted developer/CI environment; record actual failures separately from sandbox limitations.
-- Inventory all API routes, frontend screens, DB tables/migrations, secrets/config variables, external providers, and current test coverage.
+**Audience:** Public visitors and companies considering RelayAI.
 
-**Exit criteria**
-
-- Approved product scope and role/permission matrix.
-- Reproducible baseline issue list with severity and owner.
-- No development work depends on conflicting product plans.
-
-### Phase 1 — Security and tenant boundary
+**Product outcome:** A developer understands RelayAI, can read truthful technical documentation, and can create or access a company account.
 
 **Work**
 
-- Disable public dev-token issuance in production and add explicit environment guard/test.
-- Establish verified identity, organization membership, role checks, and permission dependencies/application policies.
-- Remove default-tenant fallbacks from non-test paths.
-- Require authentication on staff routes; explicitly classify widget, auth, invitation, Stripe, and external API routes.
-- Scope all resource queries and nested lookups by organization. Secure AI run, tool, approval, execution, and WebSocket paths.
-- Add route-level negative tests and an organization A/B cross-tenant test matrix.
+- Deliver the public landing/product pages, pricing, docs, quickstart, API reference, error/security guides, public navigation/footer, signup, login, and password recovery.
+- Use `hunde.md` as the UI/UX specification and keep the existing public-site implementation as the visual reference. Keep public pages separate from authenticated portal shell.
+- Connect signup/login to real backend endpoints; implement a real password recovery flow or clearly defer it rather than faking success.
+- Document only actual API operations, request/response schemas, scopes, pricing, and quotas. Clearly identify planned features.
+- Remove the public development token path from production and establish a trusted human session and company owner on signup.
+- Add company membership and access boundaries needed by Phase 2; the platform-admin identity remains separate.
+- Keep privacy/terms, pricing, and product claims accurate and link only to real pages/configuration.
 
 **Exit criteria**
 
-- Anonymous staff-resource access is denied.
-- Forged user/org/role tokens cannot be minted through an exposed route.
-- Cross-tenant access tests pass for every resource family.
-- No graph tool or execution endpoint is externally callable without the required identity and policy.
+- A visitor can register a company owner and sign in without a development token.
+- Public routes work without the authenticated app shell; company routes require an active authenticated membership.
+- Auth failures, validation errors, loading, password reset, and account creation states are truthful and accessible.
+- Public API docs match OpenAPI/live API behavior and clearly distinguish available from planned capabilities.
+- The design is responsive, keyboard-accessible, reduced-motion aware, and consistent with the accepted public-site identity.
 
-### Phase 2 — Configuration, local development, and deployable baseline
+The detailed page/content/interaction plan is in `phase1implemataion.md`. Public pages already exist in the repository; compare them to that plan and fix gaps rather than rebuilding compliant pages from scratch.
+
+### Phase 2 — Customer developer portal, knowledge bases, and API product
+
+**Audience:** Customer-company owners/developers and their server-side machine clients.
+
+**Product outcome:** A company can integrate RelayAI into its own backend, manage its own knowledge, and inspect reliable usage and request activity.
 
 **Work**
 
-- Add production-ready backend/frontend Dockerfiles, `.dockerignore`, documented env templates, and consistent Compose profiles.
-- Use PostgreSQL, Redis, and Qdrant services exactly as configured by application settings; add readiness checks.
-- Make required production settings fail fast; remove broad dummy-settings fallback from production behavior.
-- Define migration and development seed commands; add health/readiness endpoints and graceful shutdown.
-- Add startup smoke command and one documented local path from fresh checkout to usable app.
+- Refactor the current authenticated ticket-oriented dashboard into the developer portal described in `phase2implementationplan.md`.
+- Preserve the implemented authenticated UI/UX: sidebar/topbar, responsive layout, card/table/KPI/chart patterns, shadcn/Radix components, tokens, and restrained interactions. New screens should use the same visual language.
+- Reuse and complete current API-key management, knowledge UI, usage views, team/settings, and integration controls. Add key scope/environment/expiry behavior only with matching backend enforcement.
+- Keep only support-ticket workflows that serve the API product and company integration/debugging use cases; do not make a hosted helpdesk the default product surface.
+- Stabilize the public API contract, OpenAPI schema, scopes, error format, pagination, idempotency, request IDs, rate limits, and plan-limit behavior.
+- Add durable, privacy-conscious per-request telemetry attributed to verified company and API key. Reconcile request-event counts with monthly usage rollups.
+- Require verified portal membership and API-key identity. Remove shared default-tenant behavior, enforce company filters in all SQL/object/vector/queue paths, and test company A/B denial.
+- Make API-key secrets one-time reveal, hashed at rest, redacted in logs, revocable/rotatable, and server-side only in integration examples.
+- Complete the company knowledge workflow: safe upload validation, durable private object storage, ingestion status/retry, versioning, search/citations, replacement/deletion, and Qdrant service configuration. Offer programmatic knowledge endpoints only when their contract is implemented and documented.
+- Implement the supplied LangGraph proposal architecture: scoped authorized snapshot; eligibility and quota checks; bounded/redacted context; one structured analysis call plus parallel history and knowledge retrieval; explicit partial failures; deterministic policy; typed proposals; citation/safety validation with one repair; immutable provenance; durable run/checkpoint lifecycle; separate idempotent command execution; outbox-based notifications.
+- Keep high-impact automation disabled by default. Require approval/policy, stale-ticket checks, audit, and explicit company consent before any allowed automatic execution.
+- Define plan units and usage reconciliation; keep company-facing billing controls honest and prevent company-editable settings from granting entitlements.
+- Harden only integrations included in the product plan: API keys, knowledge, webhooks, widget/email as chosen, and Stripe if actual billing is enabled.
 
 **Exit criteria**
 
-- Fresh environment can build and start the stack from documented commands.
-- Migrations apply to an empty Postgres DB and seed only development fixtures.
-- API/frontend/worker health and readiness behave as documented.
+- A company developer can create a scoped key, make a documented backend request, inspect its safe request activity, and see correctly attributed usage.
+- Company A cannot access company B's keys, resources, logs, usage, documents, vectors, or jobs.
+- Knowledge upload/ingestion/search/retry/delete is durable and company-isolated; no stale deleted vectors remain visible.
+- The developer portal shows accurate integration, knowledge, usage, limit, loading, empty, and error states.
+- AI creates only validated, evidence-linked, organization-scoped proposals. The graph itself cannot send messages, mutate tickets, or publish external events.
+- Commands re-check identity, policy, ticket version, and idempotency immediately before execution; audit and outbox events commit with state changes.
+- API docs accurately reflect shipped endpoints. Secret keys are never placed in browser code or returned after creation.
 
-### Phase 3 — Domain, schema, and service boundaries
+Detailed current-vs-target inventory, portal design, API/knowledge work, and verification criteria are in `phase2implementationplan.md`.
+
+### Phase 3 — RelayAI platform-admin control plane
+
+**Audience:** RelayAI platform owner and explicitly provisioned operators.
+
+**Product outcome:** The operator can manage API customer companies and operate the service without reusing a customer account or weakening tenant boundaries.
 
 **Work**
 
-- Map existing ORM and route behavior to domain invariants; remove duplicate/dead route/service implementations where confirmed.
-- Introduce consistent service/repository ownership for tickets, identity, knowledge, AI proposals, integrations, and usage.
-- Add missing version/idempotency/outbox/session/proposal fields with expand/contract migrations.
-- Normalize errors, pagination, UTC handling, audit actor metadata, and public API schemas.
-- Fix PostgreSQL-incompatible queries and add query/index review for organization-scoped workloads.
+- Add a separate platform-admin identity/bootstrap process, protected route group and API router, MFA, session policy, and granular permissions. Company `admin` is never platform admin.
+- Add company lifecycle state and audited suspend/restore transitions. Enforce status centrally in portal authentication, API-key authentication, and background work.
+- Add a searchable company directory and safe company detail view showing status, owner/contact, plan, usage, request health, key metadata, knowledge counts, and integration health.
+- Add an authoritative plan/entitlement catalog and audited company assignment/override workflow. Integrate verified, idempotent billing events if Stripe is the chosen source of subscription state.
+- Add emergency API-key revocation without exposing key values.
+- Add platform-wide usage, API health, queue/integration status, dependency readiness, and runbook links based only on real telemetry.
+- Add an append-only platform audit trail separate from tenant audit records. Capture actor, permission, target, reason, before/after summary, result, timestamp, and correlation ID.
+- Default support investigation to metadata-only. If tenant-content access is approved, make it explicit, read-only by default, time-limited, revocable, and fully audited; do not implement silent impersonation.
+- Use the existing authenticated portal visual system, with a persistent privileged-context label and deliberate confirmations/reasons for high-impact actions.
 
 **Exit criteria**
 
-- Documented domain schema and state-transition matrix.
-- No endpoint performs an unscoped resource lookup followed by optional authorization.
-- Integration tests pass on Postgres and migration backfill is tested.
+- Only a separately provisioned platform operator with required MFA can use platform-admin routes/APIs.
+- Customer users and API keys cannot enumerate companies or invoke platform controls.
+- Suspension, restoration, plan changes, key revocation, and any support access are authorized, effective, idempotent, and audited.
+- Entitlements are enforced by the same service policy used by customer API calls; company settings cannot grant paid limits.
+- Platform metrics have definitions, source data, time windows, and empty/error behavior; no fake health or usage metrics appear.
+- Operator actions and account access are reviewable, and incident/runbook procedures exist.
 
-### Phase 4 — Reliable tickets, customers, and intake
+The detailed admin identity, lifecycle, plan, support-access, data model, and operator UI plan is in `phase3implementationplan.md`.
 
-**Work**
+### Cross-phase engineering and release requirements
 
-- Finish ticket status transition policy, message visibility, assignment validation, tags, search, SLA definitions, and audit history.
-- Make ticket/message creation idempotent for widget, email, and public API where retries can duplicate input.
-- Move file uploads to object storage adapter and add upload validation/retention.
-- Ensure WebSocket notifications derive from committed outbox events, with a missed-event/polling fallback.
+These requirements apply across all three phases and must be included in each phase's scope where relevant:
 
-**Exit criteria**
-
-- Core workflow works for authenticated staff and supported intake channels.
-- Internal notes never leak through public/customer views or email replies.
-- Duplicate requests and worker retries do not create duplicate tickets/messages.
-
-### Phase 5 — LangGraph redesign and safe AI proposal lifecycle
-
-**Work**
-
-- Version and implement the serializable graph state contract.
-- Separate graph nodes into pure model/evidence operations and application persistence boundaries.
-- Add parallel classification/signal/history/retrieval after scoped input preparation.
-- Separate customer reply, clarifying question, internal note, escalation, and no-action outputs.
-- Add deterministic policy evaluator, typed proposals, citation/grounding/safety validator, one bounded repair attempt, and safe failure route.
-- Add durable checkpointing, cancellation, timeouts, cost limits, per-node trace/metrics, and ticket-version staleness handling.
-- Move all mutations to an authenticated idempotent command service; require approval according to organization policy and action risk.
-- Add evaluation corpus and block automatic execution until policy-specific gates are met.
-
-**Exit criteria**
-
-- Graph never commits ticket changes, sends customer messages, or publishes external effects.
-- Invalid/unsupported output cannot become executable.
-- Every proposal includes immutable run/evidence/policy provenance.
-- Graph branch, retry, resume, failure, stale-input, approval, and execution tests pass.
-
-### Phase 6 — Production knowledge pipeline and retrieval quality
-
-**Work**
-
-- Connect to Qdrant service via validated configuration; remove implicit local production path.
-- Add document versioning, safe extraction, deduplication, chunk cleanup, retry/replay, and object-store lifecycle.
-- Enforce organization filters in both Qdrant and DB and test isolation.
-- Add source-level citations, retrieval evaluation, thresholds, and deletion semantics.
-
-**Exit criteria**
-
-- Ingestion is durable and recoverable across worker restart.
-- Search returns only authorized organization content and citations resolve to current source documents.
-- Failed/deleted/re-ingested documents do not leave stale or visible vectors.
-
-### Phase 7 — Integrations hardening
-
-**Work**
-
-- Harden widget origins/sessions, email OAuth/token lifecycle, webhook destination/signature/retry/replay, API keys/scopes, and Stripe event idempotency.
-- Add external integration contract tests with provider HTTP calls mocked, plus a controlled sandbox credential smoke process.
-- Build operator views for failed email polls/webhook deliveries/integration health.
-
-**Exit criteria**
-
-- Integration retries do not duplicate customer messages or billing effects.
-- Tokens and webhook secrets are encrypted/rotatable and never returned after creation.
-- SSRF, replay, invalid-signature, revoked-credential, and cross-tenant tests pass.
-
-### Phase 8 — Frontend product completion and accessibility
-
-**Work**
-
-- Add public entry, auth, onboarding, session handling, and guarded staff routes.
-- Complete ticket/customer/knowledge/AI approval workflows against documented APIs.
-- Remove fake/static product indicators and define each dashboard metric.
-- Generate/validate frontend API types from OpenAPI; fix lint and format baseline.
-- Add code splitting, accessible interaction states, responsive layouts, and meaningful offline/API failure states.
-
-**Exit criteria**
-
-- A user can onboard and complete the core workflow without manually issuing a dev token.
-- Every dashboard control maps to a real, authorized backend operation or is removed.
-- No internal-only message/action is displayed to the customer widget.
-- Critical UI tests and accessibility review pass.
-
-### Phase 9 — Billing, usage, limits, and audit correctness
-
-**Work**
-
-- Define canonical usage events and event-to-rollup reconciliation.
-- Enforce concurrency-safe quotas and handle limit exhaustion consistently.
-- Reconcile Stripe subscription status and process signed/idempotent events.
-- Ensure all sensitive admin, billing, AI approval/execution, integration, and API-key changes have attributable audit events.
-
-**Exit criteria**
-
-- Usage totals can be rebuilt from events and reconcile with plan entitlements.
-- Duplicate/out-of-order Stripe events cannot corrupt plan state.
-- No client-editable plan setting grants paid entitlements.
-
-### Phase 10 — Production observability, resilience, and release process
-
-**Work**
-
-- Add structured logs, metrics, traces, alerting, operational dashboards, and runbooks.
-- Configure worker retry/dead-letter workflows, queue limits, provider circuit-breakers, and backpressure.
-- Add backup/restore drills, load tests, failover exercises, incident and privacy procedures.
-- Pin dependencies/images, scan artifacts, add staged deployment/rollback, and validate production configuration.
-
-**Exit criteria**
-
-- Defined availability/latency/recovery objectives are measured.
-- Restore drill meets agreed RPO/RTO.
-- Failed provider, database, queue, and vector-service scenarios degrade safely and are observable.
-- A staged release and rollback have been exercised.
-
-### Phase 11 — Controlled launch and continuous improvement
-
-**Work**
-
-- Launch with internal users and selected pilot organizations; keep AI execution suggestion-only by default.
-- Review support outcomes, AI evaluation, incident reports, cost, queue latency, tenant isolation alerts, and user feedback.
-- Enable higher-risk automation only by explicit opt-in and only after measured gates and rollback controls are demonstrated.
-- Publish stable API docs, privacy/data processing terms, support contacts, status/incident communication, and release notes.
-
-**Exit criteria**
-
-- Pilot acceptance criteria are met for at least one full operational cycle.
-- No open critical/high security issue; medium risks have owners and mitigation dates.
-- Support, on-call, backup, privacy, billing, and incident processes have named owners.
+- **Security:** Default-deny authentication, persisted human membership, API-key scopes, distinct platform identity, tenant-isolation tests, secure sessions, MFA for platform admins, secret redaction, and safe uploads.
+- **Data and migrations:** PostgreSQL is the production source of truth. Use reviewed forward-only Alembic migrations, expand/contract changes, explicit development seeds, and no shared production default tenant.
+- **Runtime:** Reproducible backend/frontend/worker images, documented environment templates, production settings that fail fast, migration deployment step, readiness/liveness checks, graceful shutdown, and production-safe Compose/deployment config.
+- **Knowledge:** Qdrant Server and private object storage in deployed environments; local adapters are development-only. Define retention, customer deletion, backup, and vector cleanup.
+- **AI:** LangGraph state is serializable/versioned and contains no ORM session or secrets. Bound context, retries, deadlines, tokens, and cost. Track graph/prompt/model versions and evaluations.
+- **Events:** Use a transactional outbox for committed webhook/realtime notifications; consumers are idempotent and delivery failures are visible.
+- **Observability:** Structured logs and metrics use request/run/task IDs and safe company context; logs exclude tokens, key material, and unrestricted customer content. Define alerts, SLOs, and operator runbooks.
+- **Quality:** Verify API contracts, database migrations on PostgreSQL, role and tenant boundaries, knowledge isolation, UI accessibility/responsive behavior, production builds, and release rollback. Record tests/checks as evidence; do not infer success from a plan or UI presence.
 
 ## 13. Definition of production ready
 
@@ -674,30 +591,31 @@ Do not call the application production ready until all of the following are true
 
 - A fresh checkout builds and starts using documented, secure defaults.
 - Production settings are validated; no dev secret, demo token route, sample data, or shared default tenant is available.
-- Authenticated access is mandatory for staff data and authorization is proven by automated cross-tenant tests.
+- Authenticated access is mandatory for customer-company and platform-admin data, with authorization proven by automated role and cross-tenant tests.
 - Database migrations, backups, restores, object storage, vector indexing, and data deletion are tested.
-- Ticket and integration operations are durable, idempotent, auditable, and recoverable after retries or restarts.
-- The redesigned AI graph creates only validated, scoped proposals; action execution is separate, authorized, and policy/approval gated.
+- Customer API, knowledge ingestion, and integration operations are durable, idempotent, auditable, and recoverable after retries or restarts.
+- The redesigned LangGraph flow creates only validated, company-scoped proposals; action execution is separate, authorized, and policy/approval gated.
 - Model/RAG quality and safety are measured against maintained evaluation sets; cost and latency are bounded.
-- Critical frontend flows are accessible, typed against the API, free of fake state, and show understandable failure states.
+- Public-site, developer-portal, and platform-admin flows are accessible, typed against the API, free of fake state, and show understandable failure states.
 - CI gates, logs, metrics, tracing, alerts, runbooks, security response, and rollback procedures are active.
 - Product terms, privacy/retention policy, API docs, and support ownership match the features actually shipped.
 
 ## 14. Delivery governance and risk management
 
-- Create one tracked epic per phase and smaller vertical-slice issues per user-visible outcome.
+- Track the three delivery phases in their dedicated plans: `phase1implemataion.md`, `phase2implementationplan.md`, and `phase3implementationplan.md`. Break each into reviewable vertical slices with an explicit owner and exit evidence.
 - Each change includes: scope, data migration, security impact, failure behavior, tests, telemetry, and rollback notes.
 - Require code review for auth, tenant filtering, migrations, AI policy, action execution, billing, and secret handling.
-- Maintain architecture decision records for product scope, session design, object storage, vector storage, AI provider/data handling, and auto-action policy.
+- Maintain architecture decision records for API contracts, customer and platform identity, session design, object/vector storage, AI provider/data handling, billing entitlements, and auto-action policy.
 - Never enable a riskier AI action via prompt text alone; policy code, organization consent, audit evidence, and rollback must ship together.
 - Keep the primary branch deployable. Land one phase's foundational migrations and compatibility layer before switching all callers.
 - Reassess scale-driven technology choices from measured bottlenecks; retain the modular monolith until there is a clear operational reason to split it.
 
 ## 15. Immediate next actions
 
-1. Approve product scope: support operations with AI copilot, as this plan assumes.
-2. Treat unsafe auth/tenant behavior as a release blocker and implement Phase 1 before exposing the app to customer data.
-3. Run the current backend suite and PostgreSQL migration checks in an unrestricted CI environment; distinguish code failures from local runner limitations.
-4. Make a fresh-checkout local deployment reproducible before changing the AI workflow.
-5. Agree on the AI proposal and approval policy, then implement the graph redesign in Phase 5 with deterministic tests and evaluation gates.
+1. Re-audit the existing public website and developer portal against the three approved phase plans; record what is complete, partial, or missing before estimating implementation.
+2. Close authentication, company-membership, API-key, and tenant-isolation gaps before onboarding external customer data.
+3. Agree and publish the actual API and knowledge-base contracts, including key scopes, usage units, privacy/retention behavior, and documented endpoints.
+4. Implement and evaluate the proposal-only LangGraph workflow and separate authorized command service as part of Phase 2; keep automation disabled until policy, consent, audit, and execution safeguards are in place.
+5. Build the platform-admin control plane in Phase 3 after reliable company identity, usage, request telemetry, and lifecycle data exist.
+6. Make a fresh-checkout deployment reproducible with PostgreSQL, migrations, worker, Qdrant, private object storage, and production-safe configuration before launch.
 
