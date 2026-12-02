@@ -1,0 +1,226 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { Activity, TrendingUp, Clock, AlertTriangle } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useUsageSummary, useUsageHistory, useUsageLimits, useRequestHistory, useRequestSummary } from "@/lib/queries";
+import { UsageSummary } from "@/components/developer/UsageSummary";
+import { RequestActivityTable } from "@/components/developer/RequestActivityTable";
+import { KpiCard } from "@/components/dashboard/KpiCard";
+import {
+  AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid,
+} from "recharts";
+
+export const Route = createFileRoute("/_app/usage")({
+  head: () => ({
+    meta: [
+      { title: "Usage & Activity — RelayAI" },
+      { name: "description", content: "API request history, usage trends, and plan limits." },
+    ],
+  }),
+  component: UsagePage,
+});
+
+function UsagePage() {
+  const [statusGroup, setStatusGroup] = useState<string | undefined>(undefined);
+  const [environment, setEnvironment] = useState<string | undefined>(undefined);
+  const [page, setPage] = useState(1);
+
+  const { data: requestPage, isLoading: reqLoading } = useRequestHistory({
+    page,
+    page_size: 25,
+    status_group: statusGroup,
+    environment,
+  });
+  const { data: summary } = useRequestSummary(30);
+  const { data: usageHistory = [] } = useUsageHistory(6);
+  const { data: limits } = useUsageLimits();
+
+  const historyItems = usageHistory.map((r: { period: string; api_requests: number }) => ({
+    period: r.period.slice(0, 7),
+    requests: r.api_requests,
+  }));
+
+  return (
+    <div className="px-3 md:px-8 py-4 md:py-8 space-y-6 max-w-5xl mx-auto">
+      <header>
+        <h1 className="text-xl md:text-2xl font-semibold tracking-tight flex items-center gap-2">
+          <Activity className="h-5 w-5 text-muted-foreground" />
+          Usage &amp; Activity
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          API request history, usage metrics, and plan limits.
+        </p>
+      </header>
+
+      <UsageSummary />
+
+      {summary && (
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <KpiCard
+            index={0}
+            label="Requests (30d)"
+            value={summary.total_requests.toLocaleString()}
+            delta=""
+            trend="up"
+            loading={false}
+            icon={<TrendingUp className="h-4 w-4" />}
+          />
+          <KpiCard
+            index={1}
+            label="Success rate"
+            value={summary.total_requests > 0
+              ? `${((summary.success_count / summary.total_requests) * 100).toFixed(1)}%`
+              : "—"}
+            delta=""
+            trend="up"
+            loading={false}
+            icon={<Activity className="h-4 w-4" />}
+          />
+          <KpiCard
+            index={2}
+            label="4xx errors"
+            value={summary.error_4xx.toLocaleString()}
+            delta=""
+            trend="down"
+            loading={false}
+            icon={<AlertTriangle className="h-4 w-4" />}
+          />
+          <KpiCard
+            index={3}
+            label="Avg latency"
+            value={summary.avg_latency_ms != null ? `${summary.avg_latency_ms}ms` : "—"}
+            delta=""
+            trend="up"
+            loading={false}
+            icon={<Clock className="h-4 w-4" />}
+          />
+        </section>
+      )}
+
+      {historyItems.length > 1 && (
+        <div className="rounded-xl border border-border bg-card p-4 md:p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <TrendingUp className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm font-semibold">API requests (last 6 months)</span>
+          </div>
+          <ResponsiveContainer width="100%" height={140}>
+            <AreaChart data={historyItems} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+              <defs>
+                <linearGradient id="g-api" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="period" stroke="var(--muted-foreground)" fontSize={10} tickLine={false} axisLine={false} />
+              <YAxis stroke="var(--muted-foreground)" fontSize={10} tickLine={false} axisLine={false} />
+              <Tooltip
+                contentStyle={{
+                  background: "var(--popover)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                  fontSize: 12,
+                }}
+              />
+              <Area type="monotone" dataKey="requests" stroke="var(--chart-1)" strokeWidth={2} fill="url(#g-api)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {limits && (
+        <div className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-3">
+          <h2 className="text-sm font-semibold">Plan limits — {limits.plan}</h2>
+          <div className="space-y-2">
+            {Object.entries(limits.limits).map(([key, limit]) => {
+              if (limit == null) return null;
+              const used = limits.usage[key] ?? 0;
+              const pct = Math.min(100, Math.round((used / (limit as number)) * 100));
+              return (
+                <div key={key} className="space-y-1">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>{key.replace(/_/g, " ")}</span>
+                    <span>{used.toLocaleString()} / {(limit as number).toLocaleString()}</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${pct > 85 ? "bg-destructive" : "bg-primary"}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <Tabs defaultValue="requests">
+        <TabsList>
+          <TabsTrigger value="requests">Request history</TabsTrigger>
+        </TabsList>
+        <TabsContent value="requests" className="space-y-4 mt-4">
+          <div className="flex flex-wrap gap-2">
+            <Select
+              value={statusGroup ?? "all"}
+              onValueChange={(v) => { setStatusGroup(v === "all" ? undefined : v); setPage(1); }}
+            >
+              <SelectTrigger className="h-8 w-32 text-xs">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="2xx">2xx Success</SelectItem>
+                <SelectItem value="4xx">4xx Client errors</SelectItem>
+                <SelectItem value="5xx">5xx Server errors</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={environment ?? "all"}
+              onValueChange={(v) => { setEnvironment(v === "all" ? undefined : v); setPage(1); }}
+            >
+              <SelectTrigger className="h-8 w-36 text-xs">
+                <SelectValue placeholder="Environment" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All environments</SelectItem>
+                <SelectItem value="production">Production</SelectItem>
+                <SelectItem value="test">Test</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <RequestActivityTable
+            items={requestPage?.items ?? []}
+            loading={reqLoading}
+            total={requestPage?.total}
+          />
+
+          {requestPage && requestPage.pages > 1 && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Page {page} of {requestPage.pages}</span>
+              <div className="flex gap-2">
+                <button
+                  className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  Previous
+                </button>
+                <button
+                  className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
+                  disabled={page >= requestPage.pages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

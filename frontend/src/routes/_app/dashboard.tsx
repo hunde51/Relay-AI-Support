@@ -1,136 +1,231 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Ticket, Inbox, CheckCircle2, Timer, Activity, TrendingUp } from "lucide-react";
+import { Key, BookOpen, TrendingUp, AlertTriangle, ArrowRight, FileText } from "lucide-react";
 import { motion } from "framer-motion";
-import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { useApiKeys, useKBDocuments, useRequestSummary, useUsageSummary, useUsageLimits } from "@/lib/queries";
 import { KpiCard } from "@/components/dashboard/KpiCard";
-import { TicketsFeed } from "@/components/dashboard/TicketsFeed";
-import { AIActivityPanel } from "@/components/ai-panel/AIActivityPanel";
-import { useTickets } from "@/hooks/useTickets";
-import { useWSSubscription } from "@/hooks/useWSSubscription";
-import { useDashboardSummary, useRecentActivity, useTicketVolume, useUsageSummary } from "@/lib/queries";
-import type { RecentActivity } from "@/lib/api/client";
+import { OnboardingChecklist } from "@/components/developer/OnboardingChecklist";
+import { IngestionStatusBadge } from "@/components/developer/IngestionStatusBadge";
 
 export const Route = createFileRoute("/_app/dashboard")({
   head: () => ({
     meta: [
-      { title: "Dashboard — AI SupportOps Hub" },
-      { name: "description", content: "Live ticket feed, KPIs, and AI activity for your support operations." },
+      { title: "Overview — RelayAI" },
+      { name: "description", content: "Developer overview for your RelayAI integration." },
     ],
   }),
   component: Dashboard,
 });
 
 function Dashboard() {
-  useWSSubscription("/ws/tickets");
-  const { tickets, total, loading, error, refetch } = useTickets({ page_size: 25 });
-  const { data: summary, isLoading: summaryLoading } = useDashboardSummary();
-  const { data: usage } = useUsageSummary();
-  const { data: activity = [] } = useRecentActivity();
-  const { data: volumeData = [] } = useTicketVolume();
-  const volumeItems = volumeData.map((r: { day: string; count: number }) => ({ day: r.day.slice(5), count: r.count }));
+  const { data: apiKeys = [], isLoading: keysLoading } = useApiKeys();
+  const { data: kbDocs = [], isLoading: docsLoading } = useKBDocuments();
+  const { data: summary } = useRequestSummary(30);
+  const { data: usage, isLoading: usageLoading } = useUsageSummary();
+  const { data: limits } = useUsageLimits();
 
-  if (error)
-    return (
-      <div className="flex flex-col items-center justify-center py-32 gap-3">
-        <p className="text-sm text-destructive">{error}</p>
-        <button onClick={refetch} className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-accent">
-          Retry
-        </button>
-      </div>
-    );
-
-  const avgResponse = summary?.avg_first_response_minutes != null
-    ? `${summary.avg_first_response_minutes}m`
-    : "—";
+  const activeKeys = apiKeys.filter((k) => k.is_active).length;
+  const revokedKeys = apiKeys.filter((k) => k.revoked_at).length;
+  const failedDocs = (kbDocs as Array<{ status: string }>).filter((d) => d.status === "failed").length;
+  const ingestedDocs = (kbDocs as Array<{ status: string }>).filter((d) => d.status === "ingested").length;
+  const apiRequestLimit = limits?.limits?.api_requests_per_month;
 
   return (
-    <div className="px-3 md:px-8 py-4 md:py-8 space-y-4 md:space-y-6 max-w-[1600px] mx-auto overflow-x-hidden">
+    <div className="px-3 md:px-8 py-4 md:py-8 space-y-4 md:space-y-6 max-w-[1400px] mx-auto overflow-x-hidden">
       <header className="flex flex-col gap-1">
-        <h1 className="text-xl md:text-2xl font-semibold tracking-tight">Support overview</h1>
-        <p className="text-xs md:text-sm text-muted-foreground">Real-time view of your queue and AI pipeline.</p>
+        <h1 className="text-xl md:text-2xl font-semibold tracking-tight">Developer overview</h1>
+        <p className="text-xs md:text-sm text-muted-foreground">Your integration health, usage, and knowledge status.</p>
       </header>
 
+      {/* Onboarding checklist — hides itself once complete */}
+      <OnboardingChecklist />
+
+      {/* KPIs */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard index={0} label="Total tickets" value={summary?.total_tickets ?? total} delta="" trend="up" loading={summaryLoading} icon={<Ticket className="h-4 w-4" />} />
-        <KpiCard index={1} label="Open tickets" value={summary?.open_tickets ?? 0} delta="" trend="down" loading={summaryLoading} icon={<Inbox className="h-4 w-4" />} />
-        <KpiCard index={2} label="Resolved today" value={summary?.resolved_today ?? 0} delta="" trend="up" loading={summaryLoading} icon={<CheckCircle2 className="h-4 w-4" />} />
-        <KpiCard index={3} label="Avg response" value={avgResponse} delta="" trend="up" loading={summaryLoading} icon={<Timer className="h-4 w-4" />} />
+        <KpiCard
+          index={0}
+          label="API requests (month)"
+          value={(usage?.api_requests ?? 0).toLocaleString()}
+          delta={
+            apiRequestLimit
+              ? `${Math.round(((usage?.api_requests ?? 0) / apiRequestLimit) * 100)}% of quota`
+              : ""
+          }
+          trend="up"
+          loading={usageLoading}
+          icon={<TrendingUp className="h-4 w-4" />}
+        />
+        <KpiCard
+          index={1}
+          label="Active API keys"
+          value={keysLoading ? "—" : activeKeys}
+          delta={revokedKeys > 0 ? `${revokedKeys} revoked` : ""}
+          trend="up"
+          loading={keysLoading}
+          icon={<Key className="h-4 w-4" />}
+        />
+        <KpiCard
+          index={2}
+          label="Knowledge documents"
+          value={docsLoading ? "—" : (kbDocs as unknown[]).length}
+          delta={ingestedDocs > 0 ? `${ingestedDocs} indexed` : ""}
+          trend="up"
+          loading={docsLoading}
+          icon={<BookOpen className="h-4 w-4" />}
+        />
+        <KpiCard
+          index={3}
+          label="API errors (30d)"
+          value={summary ? summary.error_count : "—"}
+          delta={summary && summary.total_requests > 0
+            ? `${((summary.error_count / summary.total_requests) * 100).toFixed(1)}% error rate`
+            : ""}
+          trend="down"
+          loading={!summary}
+          icon={<AlertTriangle className="h-4 w-4" />}
+        />
       </section>
 
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard index={4} label="AI runs (month)" value={usage?.ai_runs_executed ?? 0} delta="" trend="up" loading={!usage} icon={<Activity className="h-4 w-4" />} />
-        <KpiCard index={5} label="API requests (month)" value={usage?.api_requests ?? 0} delta="" trend="up" loading={!usage} icon={<TrendingUp className="h-4 w-4" />} />
-        <KpiCard index={6} label="AI cost (month)" value={usage ? `$${usage.llm_cost_usd.toFixed(2)}` : "—"} delta="" trend="up" loading={!usage} icon={<Activity className="h-4 w-4" />} />
-        <KpiCard index={7} label="Knowledge chunks" value={usage?.knowledge_chunks ?? 0} delta="" trend="up" loading={!usage} icon={<Activity className="h-4 w-4" />} />
-      </section>
-
-      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, delay: 0.15 }} className="rounded-xl border border-border bg-card p-4 md:p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <TrendingUp className="h-4 w-4 text-muted-foreground" />
-          <div className="text-sm font-semibold">Ticket volume (last 14 days)</div>
-        </div>
-        <div className="min-w-0">
-        <ResponsiveContainer width="100%" height={140}>
-          <AreaChart data={volumeItems} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
-            <defs>
-              <linearGradient id="g-volume" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.35} />
-                <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="day" stroke="var(--muted-foreground)" fontSize={10} tickLine={false} axisLine={false} />
-            <YAxis stroke="var(--muted-foreground)" fontSize={10} tickLine={false} axisLine={false} />
-            <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} />
-            <Area type="monotone" dataKey="count" stroke="var(--chart-1)" strokeWidth={2} fill="url(#g-volume)" />
-          </AreaChart>
-        </ResponsiveContainer>
-        </div>
-      </motion.div>
-
-      <section className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
-        <div className="space-y-3 min-w-0">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Live ticket feed</h2>
-            <div className="text-xs text-muted-foreground">{summary?.total_tickets ?? total} tickets</div>
-          </div>
-          <TicketsFeed tickets={tickets} loading={loading} onUpdate={refetch} />
-        </div>
-        <aside className="min-w-0 space-y-4">
-          <AIActivityPanel />
-          <RecentActivityFeed items={activity} loading={false} />
-        </aside>
-      </section>
-    </div>
-  );
-}
-
-function RecentActivityFeed({ items, loading }: { items: RecentActivity[]; loading: boolean }) {
-  if (loading) return <div className="h-40 rounded-xl shimmer" />;
-  if (items.length === 0) return null;
-
-  return (
-    <div className="rounded-xl border border-border bg-card">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <Activity className="h-3.5 w-3.5 text-muted-foreground" />
-        <div className="text-sm font-semibold">Recent activity</div>
-      </div>
-      <div className="divide-y divide-border max-h-64 overflow-y-auto">
-        {items.map((e) => (
-          <Link key={e.event_id} to="/tickets/$id" params={{ id: e.ticket_id }}
-            className="flex items-start gap-3 px-4 py-2.5 text-xs hover:bg-accent/40 transition-colors">
-            <div className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
-            <div className="min-w-0">
-              <div className="truncate font-medium text-foreground">{e.ticket_title}</div>
-              <div className="text-muted-foreground">
-                {e.event_type.replace(/_/g, " ")} — {e.new_value ?? ""}
-              </div>
-              <div className="text-[10px] text-muted-foreground">{new Date(e.created_at).toLocaleString()}</div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        {/* API key status */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.1 }}
+          className="rounded-xl border border-border bg-card"
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+            <div className="flex items-center gap-2">
+              <Key className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm font-semibold">API key status</span>
             </div>
-          </Link>
-        ))}
+            <Link to="/api-keys" className="text-xs text-primary hover:underline flex items-center gap-1">
+              Manage <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          <div className="p-4">
+            {keysLoading ? (
+              <div className="space-y-2">
+                {[1, 2].map((i) => (
+                  <div key={i} className="h-10 rounded bg-muted animate-pulse" />
+                ))}
+              </div>
+            ) : apiKeys.length === 0 ? (
+              <div className="text-center py-6">
+                <p className="text-sm text-muted-foreground">No API keys yet.</p>
+                <Link to="/api-keys" className="text-xs text-primary hover:underline mt-1 inline-block">
+                  Create your first key →
+                </Link>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {apiKeys.slice(0, 4).map((key) => (
+                  <div key={key.id} className="flex items-center gap-3 text-sm">
+                    <code className="text-xs bg-muted rounded px-1.5 py-0.5">{key.key_prefix}…</code>
+                    <span className="truncate flex-1 text-muted-foreground">{key.name}</span>
+                    <span className={`text-xs rounded-full px-2 py-0.5 ${
+                      key.revoked_at
+                        ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
+                        : key.is_active
+                        ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                        : "bg-muted text-muted-foreground"
+                    }`}>
+                      {key.revoked_at ? "revoked" : key.is_active ? "active" : "inactive"}
+                    </span>
+                  </div>
+                ))}
+                {apiKeys.length > 4 && (
+                  <Link to="/api-keys" className="text-xs text-muted-foreground hover:text-primary">
+                    +{apiKeys.length - 4} more keys
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        </motion.div>
+
+        {/* Knowledge status */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.15 }}
+          className="rounded-xl border border-border bg-card"
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-border">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm font-semibold">Knowledge status</span>
+            </div>
+            <Link to="/knowledge-base" className="text-xs text-primary hover:underline flex items-center gap-1">
+              Manage <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          <div className="p-4">
+            {docsLoading ? (
+              <div className="space-y-2">
+                {[1, 2].map((i) => (
+                  <div key={i} className="h-10 rounded bg-muted animate-pulse" />
+                ))}
+              </div>
+            ) : (kbDocs as unknown[]).length === 0 ? (
+              <div className="text-center py-6">
+                <p className="text-sm text-muted-foreground">No documents uploaded yet.</p>
+                <Link to="/knowledge-base" className="text-xs text-primary hover:underline mt-1 inline-block">
+                  Upload your first document →
+                </Link>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {(kbDocs as Array<{ id: string; title: string; status: string }>).slice(0, 4).map((doc) => (
+                  <div key={doc.id} className="flex items-center gap-3 text-sm">
+                    <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate flex-1 text-muted-foreground">{doc.title}</span>
+                    <IngestionStatusBadge status={doc.status} />
+                  </div>
+                ))}
+                {failedDocs > 0 && (
+                  <Link to="/knowledge-base" className="text-xs text-destructive hover:underline">
+                    {failedDocs} document{failedDocs > 1 ? "s" : ""} failed — click to retry
+                  </Link>
+                )}
+                {(kbDocs as unknown[]).length > 4 && (
+                  <Link to="/knowledge-base" className="text-xs text-muted-foreground hover:text-primary">
+                    +{(kbDocs as unknown[]).length - 4} more documents
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        </motion.div>
       </div>
+
+      {/* Quick links */}
+      <motion.section
+        initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, delay: 0.2 }}
+        className="rounded-xl border border-border bg-card p-4 md:p-5"
+      >
+        <h2 className="text-sm font-semibold mb-3">Quick links</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+          {[
+            { to: "/api-keys", label: "API Keys", desc: "Create and manage credentials" },
+            { to: "/knowledge-base", label: "Knowledge Base", desc: "Upload and index documents" },
+            { to: "/usage", label: "Usage & Activity", desc: "Request logs and metrics" },
+            { to: "/integrations", label: "Integrations", desc: "Configure webhooks" },
+            { to: "/team", label: "Team", desc: "Invite developers" },
+            { to: "/settings", label: "Settings", desc: "Company and account settings" },
+          ].map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className="group flex items-center justify-between rounded-lg border border-border px-3 py-2.5 hover:bg-accent/50 transition-colors"
+            >
+              <div>
+                <div className="text-sm font-medium">{item.label}</div>
+                <div className="text-xs text-muted-foreground">{item.desc}</div>
+              </div>
+              <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+            </Link>
+          ))}
+        </div>
+      </motion.section>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { BookOpen, Search, Upload, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   useKBDocuments,
   useKBSources,
@@ -14,15 +15,28 @@ import {
 export const Route = createFileRoute("/_app/knowledge-base")({
   head: () => ({
     meta: [
-      { title: "Knowledge Base — AI SupportOps Hub" },
-      { name: "description", content: "Articles and runbooks used by AI and human agents." },
+      { title: "Knowledge Base — RelayAI" },
+      { name: "description", content: "Company knowledge sources and documents for AI retrieval." },
     ],
   }),
   component: KB,
 });
 
-type KBDoc = { id: string; title: string; content_type: string; status: string; created_at: string };
+type KBDoc = {
+  id: string;
+  title: string;
+  content_type: string;
+  status: string;
+  file_size_bytes: number | null;
+  error_message: string | null;
+  created_at: string;
+};
 type SearchResult = { chunk_id: string; source: string; content: string; score: number };
+
+const BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+const ALLOWED_TYPES = ["text/plain", "text/markdown", "application/pdf"];
+const ALLOWED_EXT = [".txt", ".md", ".pdf"];
 
 function KB() {
   const qc = useQueryClient();
@@ -46,15 +60,49 @@ function KB() {
   const upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
+
+    // Client-side validation
+    const ext = "." + (file.name.split(".").pop() ?? "").toLowerCase();
+    if (!ALLOWED_EXT.includes(ext) && !ALLOWED_TYPES.includes(file.type)) {
+      toast.error(`Unsupported file type. Allowed: ${ALLOWED_EXT.join(", ")}`);
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      toast.error("File is too large. Maximum size is 20 MB.");
+      return;
+    }
+
     const form = new FormData();
     form.append("file", file);
-    await fetch(`${import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000"}/knowledge/documents/upload`, {
-      method: "POST",
-      body: form,
-    }).catch(() => null);
+
+    const token =
+      typeof window !== "undefined"
+        ? (localStorage.getItem("VITE_CURRENT_USER_TOKEN") ?? import.meta.env.VITE_CURRENT_USER_TOKEN)
+        : import.meta.env.VITE_CURRENT_USER_TOKEN;
+
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    try {
+      const res = await fetch(`${BASE}/knowledge/documents/upload`, {
+        method: "POST",
+        headers,
+        body: form,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const msg = body?.detail ?? `Upload failed (${res.status})`;
+        toast.error(typeof msg === "string" ? msg : "Upload failed");
+        return;
+      }
+      toast.success("Document uploaded — click Ingest to index it");
+    } catch {
+      toast.error("Upload failed — check your connection and try again");
+    }
+
     qc.invalidateQueries({ queryKey: keys.kbDocuments });
     qc.invalidateQueries({ queryKey: keys.kbSources });
-    e.target.value = "";
   };
 
   const results = committed ? (searchData?.results as SearchResult[] | undefined) ?? [] : null;
@@ -85,7 +133,7 @@ function KB() {
           >
             <Upload className="h-4 w-4" /> Upload
           </button>
-          <input ref={fileRef} type="file" accept=".txt,.md,.pdf" className="hidden" onChange={upload} />
+        <input ref={fileRef} type="file" accept=".txt,.md,.pdf" className="hidden" onChange={upload} />
         </div>
       </header>
 

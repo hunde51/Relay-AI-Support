@@ -23,11 +23,15 @@ import { Route as PublicForgotPasswordRouteImport } from './routes/_public/forgo
 import { Route as PublicDocsRouteImport } from './routes/_public/docs'
 import { Route as PublicContactRouteImport } from './routes/_public/contact'
 import { Route as PublicAboutRouteImport } from './routes/_public/about'
+import { Route as AppUsageRouteImport } from './routes/_app/usage'
 import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
+import { Route as AppTeamRouteImport } from './routes/_app/team'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppKnowledgeBaseRouteImport } from './routes/_app/knowledge-base'
+import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppCustomersRouteImport } from './routes/_app/customers'
+import { Route as AppApiKeysRouteImport } from './routes/_app/api-keys'
 import { Route as AppAiInsightsRouteImport } from './routes/_app/ai-insights'
 import { Route as PublicDocsIndexRouteImport } from './routes/_public/docs/index'
 import { Route as PublicDocsSecurityRouteImport } from './routes/_public/docs/security'
@@ -106,9 +110,19 @@ const PublicAboutRoute = PublicAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => PublicRoute,
 } as any)
+const AppUsageRoute = AppUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTicketsRoute = AppTicketsRouteImport.update({
   id: '/tickets',
   path: '/tickets',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTeamRoute = AppTeamRouteImport.update({
+  id: '/team',
+  path: '/team',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
@@ -121,6 +135,11 @@ const AppKnowledgeBaseRoute = AppKnowledgeBaseRouteImport.update({
   path: '/knowledge-base',
   getParentRoute: () => AppRoute,
 } as any)
+const AppIntegrationsRoute = AppIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppDashboardRoute = AppDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -129,6 +148,11 @@ const AppDashboardRoute = AppDashboardRouteImport.update({
 const AppCustomersRoute = AppCustomersRouteImport.update({
   id: '/customers',
   path: '/customers',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppApiKeysRoute = AppApiKeysRouteImport.update({
+  id: '/api-keys',
+  path: '/api-keys',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAiInsightsRoute = AppAiInsightsRouteImport.update({
@@ -182,11 +206,15 @@ export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
   '/accept-invite': typeof AcceptInviteRoute
   '/ai-insights': typeof AppAiInsightsRoute
+  '/api-keys': typeof AppApiKeysRoute
   '/customers': typeof AppCustomersRouteWithChildren
   '/dashboard': typeof AppDashboardRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
+  '/team': typeof AppTeamRoute
   '/tickets': typeof AppTicketsRouteWithChildren
+  '/usage': typeof AppUsageRoute
   '/about': typeof PublicAboutRoute
   '/contact': typeof PublicContactRoute
   '/docs': typeof PublicDocsRouteWithChildren
@@ -210,11 +238,15 @@ export interface FileRoutesByTo {
   '/': typeof PublicIndexRoute
   '/accept-invite': typeof AcceptInviteRoute
   '/ai-insights': typeof AppAiInsightsRoute
+  '/api-keys': typeof AppApiKeysRoute
   '/customers': typeof AppCustomersRouteWithChildren
   '/dashboard': typeof AppDashboardRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
+  '/team': typeof AppTeamRoute
   '/tickets': typeof AppTicketsRouteWithChildren
+  '/usage': typeof AppUsageRoute
   '/about': typeof PublicAboutRoute
   '/contact': typeof PublicContactRoute
   '/forgot-password': typeof PublicForgotPasswordRoute
@@ -239,11 +271,15 @@ export interface FileRoutesById {
   '/_public': typeof PublicRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
   '/_app/ai-insights': typeof AppAiInsightsRoute
+  '/_app/api-keys': typeof AppApiKeysRoute
   '/_app/customers': typeof AppCustomersRouteWithChildren
   '/_app/dashboard': typeof AppDashboardRoute
+  '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/knowledge-base': typeof AppKnowledgeBaseRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/team': typeof AppTeamRoute
   '/_app/tickets': typeof AppTicketsRouteWithChildren
+  '/_app/usage': typeof AppUsageRoute
   '/_public/about': typeof PublicAboutRoute
   '/_public/contact': typeof PublicContactRoute
   '/_public/docs': typeof PublicDocsRouteWithChildren
@@ -270,11 +306,15 @@ export interface FileRouteTypes {
     | '/'
     | '/accept-invite'
     | '/ai-insights'
+    | '/api-keys'
     | '/customers'
     | '/dashboard'
+    | '/integrations'
     | '/knowledge-base'
     | '/settings'
+    | '/team'
     | '/tickets'
+    | '/usage'
     | '/about'
     | '/contact'
     | '/docs'
@@ -298,11 +338,15 @@ export interface FileRouteTypes {
     | '/'
     | '/accept-invite'
     | '/ai-insights'
+    | '/api-keys'
     | '/customers'
     | '/dashboard'
+    | '/integrations'
     | '/knowledge-base'
     | '/settings'
+    | '/team'
     | '/tickets'
+    | '/usage'
     | '/about'
     | '/contact'
     | '/forgot-password'
@@ -326,11 +370,15 @@ export interface FileRouteTypes {
     | '/_public'
     | '/accept-invite'
     | '/_app/ai-insights'
+    | '/_app/api-keys'
     | '/_app/customers'
     | '/_app/dashboard'
+    | '/_app/integrations'
     | '/_app/knowledge-base'
     | '/_app/settings'
+    | '/_app/team'
     | '/_app/tickets'
+    | '/_app/usage'
     | '/_public/about'
     | '/_public/contact'
     | '/_public/docs'
@@ -458,11 +506,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicAboutRouteImport
       parentRoute: typeof PublicRoute
     }
+    '/_app/usage': {
+      id: '/_app/usage'
+      path: '/usage'
+      fullPath: '/usage'
+      preLoaderRoute: typeof AppUsageRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/tickets': {
       id: '/_app/tickets'
       path: '/tickets'
       fullPath: '/tickets'
       preLoaderRoute: typeof AppTicketsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/team': {
+      id: '/_app/team'
+      path: '/team'
+      fullPath: '/team'
+      preLoaderRoute: typeof AppTeamRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings': {
@@ -479,6 +541,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppKnowledgeBaseRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/integrations': {
+      id: '/_app/integrations'
+      path: '/integrations'
+      fullPath: '/integrations'
+      preLoaderRoute: typeof AppIntegrationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/dashboard': {
       id: '/_app/dashboard'
       path: '/dashboard'
@@ -491,6 +560,13 @@ declare module '@tanstack/react-router' {
       path: '/customers'
       fullPath: '/customers'
       preLoaderRoute: typeof AppCustomersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/api-keys': {
+      id: '/_app/api-keys'
+      path: '/api-keys'
+      fullPath: '/api-keys'
+      preLoaderRoute: typeof AppApiKeysRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/ai-insights': {
@@ -585,20 +661,28 @@ const AppTicketsRouteWithChildren = AppTicketsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppAiInsightsRoute: typeof AppAiInsightsRoute
+  AppApiKeysRoute: typeof AppApiKeysRoute
   AppCustomersRoute: typeof AppCustomersRouteWithChildren
   AppDashboardRoute: typeof AppDashboardRoute
+  AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppKnowledgeBaseRoute: typeof AppKnowledgeBaseRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppTeamRoute: typeof AppTeamRoute
   AppTicketsRoute: typeof AppTicketsRouteWithChildren
+  AppUsageRoute: typeof AppUsageRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAiInsightsRoute: AppAiInsightsRoute,
+  AppApiKeysRoute: AppApiKeysRoute,
   AppCustomersRoute: AppCustomersRouteWithChildren,
   AppDashboardRoute: AppDashboardRoute,
+  AppIntegrationsRoute: AppIntegrationsRoute,
   AppKnowledgeBaseRoute: AppKnowledgeBaseRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppTeamRoute: AppTeamRoute,
   AppTicketsRoute: AppTicketsRouteWithChildren,
+  AppUsageRoute: AppUsageRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
