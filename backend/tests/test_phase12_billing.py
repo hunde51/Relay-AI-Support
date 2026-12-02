@@ -302,6 +302,25 @@ def test_get_usage_vs_limits_with_usage(session_factory):
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+@pytest.fixture(autouse=True)
+def _seed_default_billing_users(session_factory):
+    async def _seed():
+        from sqlalchemy import select
+        from app.db.models import OrganizationORM, UserORM
+        async with session_factory() as db:
+            if not (await db.execute(select(OrganizationORM).where(OrganizationORM.id == DEFAULT_ORG_ID))).scalar_one_or_none():
+                db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
+                await db.flush()
+            for uid, role, email in [
+                ("USR-ADMIN", "admin", "bill-admin@test.com"),
+                ("USR-AGENT", "agent", "bill-agent@test.com"),
+            ]:
+                if not (await db.execute(select(UserORM).where(UserORM.id == uid))).scalar_one_or_none():
+                    db.add(UserORM(id=uid, organization_id=DEFAULT_ORG_ID, name=role, email=email, role=role))
+            await db.commit()
+    asyncio.run(_seed())
+
+
 def _admin_headers(client):
     resp = client.post("/auth/token", json={
         "user_id": "USR-ADMIN", "organization_id": DEFAULT_ORG_ID, "role": "admin"

@@ -1,15 +1,29 @@
 import asyncio
+import pytest
 from sqlalchemy import select
 
 
-def test_invoke_get_ticket_persists_call(client, session_factory):
-    # Create a ticket via API
-    create = client.post("/tickets", json={"title": "ToolTest", "message": "Please help"})
+@pytest.fixture()
+def auth_headers(client):
+    resp = client.post(
+        "/organizations",
+        json={
+            "org_name": "Tool Org",
+            "admin_email": "tool-admin@example.com",
+            "admin_name": "Admin",
+            "password": "Password123!",
+        },
+    )
+    assert resp.status_code == 201
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+def test_invoke_get_ticket_persists_call(client, session_factory, auth_headers):
+    create = client.post("/tickets", json={"title": "ToolTest", "message": "Please help"}, headers=auth_headers)
     assert create.status_code == 201
     tid = create.json()["id"]
 
-    # Invoke the read tool via API
-    resp = client.post(f"/ai/tools/get_ticket/invoke", json={"ticket_id": tid})
+    resp = client.post("/ai/tools/get_ticket/invoke", json={"ticket_id": tid}, headers=auth_headers)
     assert resp.status_code == 200
     data = resp.json()
     assert "ticket" in data and data["ticket"]["id"] == tid
@@ -27,12 +41,12 @@ def test_invoke_get_ticket_persists_call(client, session_factory):
     asyncio.run(_check())
 
 
-def test_invoke_controlled_tool_creates_suggested_action(client, session_factory):
-    create = client.post("/tickets", json={"title": "ResolveTest", "message": "Please resolve"})
+def test_invoke_controlled_tool_creates_suggested_action(client, session_factory, auth_headers):
+    create = client.post("/tickets", json={"title": "ResolveTest", "message": "Please resolve"}, headers=auth_headers)
     assert create.status_code == 201
     tid = create.json()["id"]
 
-    resp = client.post(f"/ai/tools/resolve_ticket/invoke", json={"ticket_id": tid})
+    resp = client.post("/ai/tools/resolve_ticket/invoke", json={"ticket_id": tid}, headers=auth_headers)
     assert resp.status_code == 200
     data = resp.json()
     assert "suggested_action_id" in data

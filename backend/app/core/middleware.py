@@ -102,7 +102,9 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         user = getattr(request.state, "current_user", None)
-        org_id = (user or {}).get("organization_id") if user else None
+        if not user or user.get("auth_method") == "api_key":
+            return await call_next(request)
+        org_id = user.get("organization_id")
         if not org_id:
             return await call_next(request)
 
@@ -115,9 +117,13 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
                 from app.services.usage_service import increment_api_requests
 
                 async def _track():
-                    async with SessionLocal() as db:
-                        await increment_api_requests(db, str(org_id))
-                        await db.commit()
+                    try:
+                        async with SessionLocal() as db:
+                            await increment_api_requests(db, str(org_id))
+                            await db.commit()
+                    except Exception:
+                        logger.debug("Skipped middleware API usage tracking for org=%s", org_id)
+
                 asyncio.create_task(_track())
             except Exception:
                 logger.warning("Failed to track API usage for org=%s path=%s", org_id, request.url.path)

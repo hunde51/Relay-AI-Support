@@ -5,8 +5,12 @@ from app.db.seed import DEFAULT_ORG_ID
 
 @pytest.mark.asyncio
 async def test_auth_injection(client, session_factory):
-    # create a ticket belonging to default org
+    # create a persisted org, user, and ticket belonging to default org
     async with session_factory() as db:
+        from app.db.models import OrganizationORM
+        db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
+        await db.flush()
+        db.add(UserORM(id="USR-TEST", organization_id=DEFAULT_ORG_ID, name="Test", email="t@example.com", role="agent"))
         t = TicketORM(id="TKT-AUTH-1", organization_id=DEFAULT_ORG_ID, title="Test", message="msg")
         db.add(t)
         await db.flush()

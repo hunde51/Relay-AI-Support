@@ -200,9 +200,9 @@ async def accept_invitation(
 @router.get("/members")
 async def list_members(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_user),
+    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
 ):
-    """List organization members."""
+    """List organization members (admin/developer/manager)."""
     org_id = current_user["organization_id"]
     members = await invitation_service.list_members(db, org_id)
     return [

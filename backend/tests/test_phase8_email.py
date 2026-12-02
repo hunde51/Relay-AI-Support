@@ -707,9 +707,9 @@ def test_get_integration_by_id_api(client, session_factory):
     assert resp.json()["provider"] == "outlook"
     assert resp.json()["email_address"] == "getone@test.com"
 
-    # Wrong org should get 404
+    # Unauthenticated request should fail with 401
     resp_bad = client.get(f"/settings/email/integrations/{integration.id}")
-    assert resp_bad.status_code == 404
+    assert resp_bad.status_code == 401
 
 
 # ── PATCH integration API test ────────────────────────────────────────────────

@@ -5,10 +5,14 @@ from app.db.seed import DEFAULT_ORG_ID
 
 
 def _admin_headers(client: TestClient) -> dict:
-    resp = client.post("/auth/token", json={
-        "user_id": "USR-ADMIN", "organization_id": DEFAULT_ORG_ID, "role": "admin"
+    resp = client.post("/organizations", json={
+        "org_name": "Webhook Test Org", "admin_email": "wh-admin@test.com",
+        "admin_name": "Admin", "password": "Password123!",
     })
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    if resp.status_code == 201:
+        return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    login = client.post("/auth/login", json={"email": "wh-admin@test.com", "password": "Password123!"})
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
 # ── Organization signup ───────────────────────────────────────────────────────
@@ -94,7 +98,16 @@ def test_delete_webhook_endpoint(client: TestClient):
     assert resp.status_code == 204
 
 
-def test_non_admin_cannot_manage_webhooks(client: TestClient):
+def test_non_admin_cannot_manage_webhooks(client: TestClient, session_factory):
+    import asyncio
+    from app.db.models import OrganizationORM, UserORM
+    async def _seed():
+        async with session_factory() as db:
+            db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
+            await db.flush()
+            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="wh-agent@test.com", role="agent"))
+            await db.commit()
+    asyncio.run(_seed())
     resp = client.post("/auth/token", json={
         "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
     })

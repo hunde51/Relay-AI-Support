@@ -228,7 +228,7 @@ def test_get_ai_costs_breakdown(session_factory):
 
 
 def test_usage_summary_endpoint(client, session_factory):
-    headers = _admin_headers(client)
+    headers = _admin_headers(client, session_factory)
 
     # Seed some usage data
     async def _seed():
@@ -250,24 +250,24 @@ def test_usage_summary_endpoint(client, session_factory):
     assert "active_users" in data
 
 
-def test_usage_history_endpoint(client):
-    headers = _admin_headers(client)
+def test_usage_history_endpoint(client, session_factory):
+    headers = _admin_headers(client, session_factory)
     resp = client.get("/usage/history?months=3", headers=headers)
     assert resp.status_code == 200
     data = resp.json()
     assert isinstance(data, list)
 
 
-def test_usage_ai_costs_endpoint(client):
-    headers = _admin_headers(client)
+def test_usage_ai_costs_endpoint(client, session_factory):
+    headers = _admin_headers(client, session_factory)
     resp = client.get("/usage/ai-costs?months=3", headers=headers)
     assert resp.status_code == 200
     data = resp.json()
     assert isinstance(data, list)
 
 
-def test_usage_limits_endpoint(client):
-    headers = _admin_headers(client)
+def test_usage_limits_endpoint(client, session_factory):
+    headers = _admin_headers(client, session_factory)
     resp = client.get("/usage/limits", headers=headers)
     assert resp.status_code == 200
     data = resp.json()
@@ -289,8 +289,8 @@ def test_usage_endpoints_require_auth(client):
     assert resp.status_code == 401
 
 
-def test_dashboard_includes_usage(client):
-    headers = _admin_headers(client)
+def test_dashboard_includes_usage(client, session_factory):
+    headers = _admin_headers(client, session_factory)
     resp = client.get("/dashboard/summary", headers=headers)
     assert resp.status_code == 200
     data = resp.json()
@@ -304,7 +304,19 @@ def test_dashboard_includes_usage(client):
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _admin_headers(client):
+def _admin_headers(client, session_factory=None):
+    if session_factory is not None:
+        async def _ensure_admin():
+            from sqlalchemy import select
+            from app.db.models import OrganizationORM, UserORM
+            async with session_factory() as db:
+                if not (await db.execute(select(OrganizationORM).where(OrganizationORM.id == DEFAULT_ORG_ID))).scalar_one_or_none():
+                    db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
+                    await db.flush()
+                if not (await db.execute(select(UserORM).where(UserORM.id == "USR-ADMIN"))).scalar_one_or_none():
+                    db.add(UserORM(id="USR-ADMIN", organization_id=DEFAULT_ORG_ID, name="Admin", email="u11-admin@test.com", role="admin"))
+                await db.commit()
+        asyncio.run(_ensure_admin())
     resp = client.post("/auth/token", json={
         "user_id": "USR-ADMIN", "organization_id": DEFAULT_ORG_ID, "role": "admin"
     })

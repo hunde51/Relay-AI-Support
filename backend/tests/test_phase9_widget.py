@@ -19,11 +19,14 @@ from app.services.widget_session import create_session, verify_session, revoke_s
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _admin_headers(client: TestClient) -> dict:
-    resp = client.post("/auth/token", json={
-        "user_id": "USR-ADMIN", "organization_id": DEFAULT_ORG_ID, "role": "admin"
+    resp = client.post("/organizations", json={
+        "org_name": "Widget Test Org", "admin_email": "widget-admin@test.com",
+        "admin_name": "Admin", "password": "Password123!",
     })
-    token = resp.json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}
+    if resp.status_code == 201:
+        return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    login = client.post("/auth/login", json={"email": "widget-admin@test.com", "password": "Password123!"})
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -367,7 +370,15 @@ def test_settings_update_widget_key(client: TestClient):
     assert data["allowed_origins"] == ["https://new.com"]
 
 
-def test_agent_cannot_create_widget_key(client: TestClient):
+def test_agent_cannot_create_widget_key(client: TestClient, session_factory):
+    async def _seed_agent():
+        from app.db.models import OrganizationORM, UserORM
+        async with session_factory() as db:
+            db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
+            await db.flush()
+            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="w-agent@test.com", role="agent"))
+            await db.commit()
+    asyncio.run(_seed_agent())
     resp = client.post("/auth/token", json={
         "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
     })

@@ -107,59 +107,76 @@ class TestJobModelTracking:
         assert "citations" in cols
 
 
+def _signup_headers(client, email="rag@example.com"):
+    resp = client.post(
+        "/organizations",
+        json={
+            "org_name": f"RAG Org {email}",
+            "admin_email": email,
+            "admin_name": "RAG Admin",
+            "password": "Password123!",
+        },
+    )
+    assert resp.status_code == 201
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
 class TestChecksumSkip:
     def test_upload_creates_doc_with_checksum(self, client):
-        resp = client.post("/knowledge/documents/upload", files={"file": ("test.txt", b"hello world")})
+        headers = _signup_headers(client, "checksum1@example.com")
+        resp = client.post("/knowledge/documents/upload", files={"file": ("test.txt", b"hello world")}, headers=headers)
         assert resp.status_code == 201
         data = resp.json()
         assert "checksum" in data
         assert data["checksum"] == "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
 
     def test_reingest_same_file_checksum_skip(self, client, monkeypatch):
+        headers = _signup_headers(client, "checksum2@example.com")
         # Mock the actual ingestion so we don"t need Qdrant
         async def mock_ingest(*args, **kwargs):
             return {"ingested": 1, "skipped": 0, "document_id": args[3] if len(args) > 3 else kwargs.get("document_id", "doc-1")}
         monkeypatch.setattr("app.services.rag_service.ingest_document_file", mock_ingest)
 
         # Create a source to reuse
-        src = client.post("/knowledge/sources", params={"name": "ChecksumTest", "source_type": "manual_upload"})
+        src = client.post("/knowledge/sources", params={"name": "ChecksumTest", "source_type": "manual_upload"}, headers=headers)
         assert src.status_code == 201
         source_id = src.json()["id"]
 
         # Upload once with this source
-        r1 = client.post("/knowledge/documents/upload", params={"source_id": source_id}, files={"file": ("test.txt", b"hello world")})
+        r1 = client.post("/knowledge/documents/upload", params={"source_id": source_id}, files={"file": ("test.txt", b"hello world")}, headers=headers)
         assert r1.status_code == 201
         doc_id1 = r1.json()["id"]
 
         # Ingest it — succeeds
-        r_ingest = client.post(f"/knowledge/documents/{doc_id1}/ingest")
+        r_ingest = client.post(f"/knowledge/documents/{doc_id1}/ingest", headers=headers)
         assert r_ingest.status_code == 200
 
         # Upload same content again with the same source
-        r2 = client.post("/knowledge/documents/upload", params={"source_id": source_id}, files={"file": ("test2.txt", b"hello world")})
+        r2 = client.post("/knowledge/documents/upload", params={"source_id": source_id}, files={"file": ("test2.txt", b"hello world")}, headers=headers)
         assert r2.status_code == 201
         doc_id2 = r2.json()["id"]
 
         # Ingest again — should be skipped due to checksum match (same source_id + checksum)
-        r_skip = client.post(f"/knowledge/documents/{doc_id2}/ingest")
+        r_skip = client.post(f"/knowledge/documents/{doc_id2}/ingest", headers=headers)
         assert r_skip.status_code == 200
         assert r_skip.json().get("skipped") is True
 
 
 class TestCitationsAPI:
     def test_get_run_includes_citations(self, client):
+        headers = _signup_headers(client, "citations@example.com")
         # Create a ticket
-        r = client.post("/tickets", json={"title": "Citation test", "message": "test"})
+        r = client.post("/tickets", json={"title": "Citation test", "message": "test"}, headers=headers)
         assert r.status_code == 201
         ticket_id = r.json()["id"]
 
         # Run AI
-        r_run = client.post(f"/ai/tickets/{ticket_id}/run")
+        r_run = client.post(f"/ai/tickets/{ticket_id}/run", headers=headers)
         assert r_run.status_code == 200
         run_id = r_run.json()["run_id"]
 
         # Get run
-        r_get = client.get(f"/ai/runs/{run_id}")
+        r_get = client.get(f"/ai/runs/{run_id}", headers=headers)
         assert r_get.status_code == 200
         data = r_get.json()
         assert "citations" in data
