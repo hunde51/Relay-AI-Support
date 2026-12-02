@@ -1,15 +1,16 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, Ticket, Sparkles, BookOpen, Settings, Headphones, Users } from "lucide-react";
+import { LayoutDashboard, Key, BookOpen, Settings, Zap, Users, Activity, Plug } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useAuth } from "@/lib/auth";
 
 const nav = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true },
-  { to: "/tickets", label: "Tickets", icon: Ticket },
-  { to: "/customers", label: "Customers", icon: Users },
-  { to: "/ai-insights", label: "AI Insights", icon: Sparkles },
-  { to: "/knowledge-base", label: "Knowledge Base", icon: BookOpen },
+  { to: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
+  { to: "/api-keys", label: "API Keys", icon: Key },
+  { to: "/knowledge-base", label: "Knowledge", icon: BookOpen },
+  { to: "/usage", label: "Usage & Activity", icon: Activity },
+  { to: "/integrations", label: "Integrations", icon: Plug },
+  { to: "/team", label: "Team", icon: Users },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -22,11 +23,11 @@ export function MobileSidebar({ open, onOpenChange }: { open: boolean; onOpenCha
       <SheetContent side="left" className="p-0 w-64 flex flex-col bg-sidebar text-sidebar-foreground border-r-sidebar-border">
         <div className="flex h-14 items-center gap-2 px-5 border-b border-sidebar-border shrink-0">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <Headphones className="h-4 w-4" />
+            <Zap className="h-4 w-4" />
           </div>
           <div className="leading-tight">
-            <div className="text-sm font-semibold">SupportOps</div>
-            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">AI Hub</div>
+            <div className="text-sm font-semibold">RelayAI</div>
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Developer Portal</div>
           </div>
         </div>
 
@@ -62,7 +63,7 @@ export function MobileSidebar({ open, onOpenChange }: { open: boolean; onOpenCha
           {auth.token && (
             <div className="flex items-center gap-3 px-2 py-1.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary/40 to-info/40 text-xs font-medium text-foreground shrink-0">
-                {(auth.userId ?? "AR").slice(0, 2).toUpperCase()}
+                {(auth.userId ?? "RL").slice(0, 2).toUpperCase()}
               </div>
               <div className="min-w-0">
                 <div className="text-sm truncate">{auth.userId ?? "Signed in"}</div>
@@ -70,12 +71,6 @@ export function MobileSidebar({ open, onOpenChange }: { open: boolean; onOpenCha
               </div>
             </div>
           )}
-          <div className="rounded-lg bg-sidebar-accent/50 p-3 text-xs text-muted-foreground">
-            <div className="font-medium text-sidebar-foreground mb-1">AI assist online</div>
-            <div className="flex items-center gap-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />4 agents active
-            </div>
-          </div>
         </div>
       </SheetContent>
     </Sheet>

@@ -181,9 +181,12 @@ export type ApiKey = {
   name: string;
   key_prefix: string;
   scopes: string[];
+  environment: string;
+  description: string | null;
   is_active: boolean;
   last_used_at: string | null;
   expires_at: string | null;
+  revoked_at: string | null;
   created_at: string;
 };
 
@@ -276,7 +279,37 @@ export type InviteAcceptResponse = {
   role: string;
 };
 
-export type SignupRequest = {
+export type ApiRequestLog = {
+  id: string;
+  api_key_id: string | null;
+  request_id: string;
+  method: string;
+  path: string;
+  status_code: number;
+  latency_ms: number;
+  error_code: string | null;
+  environment: string | null;
+  created_at: string;
+};
+
+export type ApiRequestLogPage = {
+  items: ApiRequestLog[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+};
+
+export type ApiRequestSummary = {
+  days: number;
+  total_requests: number;
+  success_count: number;
+  error_count: number;
+  error_4xx: number;
+  error_5xx: number;
+  avg_latency_ms: number | null;
+  top_routes: { method: string; path: string; count: number }[];
+};
   org_name: string;
   admin_email: string;
   admin_name: string;
@@ -513,7 +546,13 @@ export const api = {
 
   apiKeys: {
     list: (): Promise<ApiKey[]> => request<ApiKey[]>(`${BASE}/api-keys`),
-    create: (data: { name: string; scopes?: string[] }): Promise<ApiKeyWithSecret> =>
+    create: (data: {
+      name: string;
+      scopes?: string[];
+      environment?: string;
+      description?: string;
+      expires_in_days?: number;
+    }): Promise<ApiKeyWithSecret> =>
       request<ApiKeyWithSecret>(`${BASE}/api-keys`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -594,6 +633,24 @@ export const api = {
       const q = period ? `?period=${encodeURIComponent(period)}` : "";
       return request(`${BASE}/usage/limits${q}`);
     },
+    requests: (params?: {
+      page?: number;
+      page_size?: number;
+      status_group?: string;
+      api_key_id?: string;
+      environment?: string;
+    }): Promise<ApiRequestLogPage> => {
+      const q = new URLSearchParams();
+      if (params?.page) q.set("page", String(params.page));
+      if (params?.page_size) q.set("page_size", String(params.page_size));
+      if (params?.status_group) q.set("status_group", params.status_group);
+      if (params?.api_key_id) q.set("api_key_id", params.api_key_id);
+      if (params?.environment) q.set("environment", params.environment);
+      const qs = q.toString();
+      return request<ApiRequestLogPage>(`${BASE}/usage/requests${qs ? `?${qs}` : ""}`);
+    },
+    requestsSummary: (days = 30): Promise<ApiRequestSummary> =>
+      request<ApiRequestSummary>(`${BASE}/usage/requests/summary?days=${days}`),
   },
 
   // Legacy — kept for backward compat with agent.py route

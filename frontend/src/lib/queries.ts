@@ -248,7 +248,13 @@ export const useApiKeys = () =>
 export const useCreateApiKey = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name: string; scopes?: string[] }) => api.apiKeys.create(data),
+    mutationFn: (data: {
+      name: string;
+      scopes?: string[];
+      environment?: string;
+      description?: string;
+      expires_in_days?: number;
+    }) => api.apiKeys.create(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.apiKeys }),
   });
 };
@@ -395,6 +401,26 @@ export const useUsageLimits = (period?: string) =>
   useQuery({
     queryKey: [...keys.usageLimits, period ?? ""] as const,
     queryFn: () => api.usage.limits(period),
+    staleTime: 60_000,
+  });
+
+export const useRequestHistory = (params?: {
+  page?: number;
+  page_size?: number;
+  status_group?: string;
+  api_key_id?: string;
+  environment?: string;
+}) =>
+  useQuery({
+    queryKey: ["usage", "requests", params ?? {}] as const,
+    queryFn: () => api.usage.requests(params),
+    staleTime: 30_000,
+  });
+
+export const useRequestSummary = (days = 30) =>
+  useQuery({
+    queryKey: ["usage", "requests", "summary", days] as const,
+    queryFn: () => api.usage.requestsSummary(days),
     staleTime: 60_000,
   });
 
