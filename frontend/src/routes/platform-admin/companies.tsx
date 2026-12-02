@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi } from "@/lib/api/adminClient";
-import { CompanyStatusBadge } from "@/components/platform-admin/CompanyStatusBadge";
+import { CompanyStatusBadge } from "@/dashboards/admin/components/companies/CompanyStatusBadge";
 
 export const Route = createFileRoute("/platform-admin/companies")({
   head: () => ({ meta: [{ title: "Companies — RelayAI Admin" }] }),

@@ -4,9 +4,9 @@ import { Activity, TrendingUp, Clock, AlertTriangle } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useUsageSummary, useUsageHistory, useUsageLimits, useRequestHistory, useRequestSummary } from "@/lib/queries";
-import { UsageSummary } from "@/components/developer/UsageSummary";
-import { RequestActivityTable } from "@/components/developer/RequestActivityTable";
-import { KpiCard } from "@/components/dashboard/KpiCard";
+import { UsageSummary } from "@/dashboards/developer/components/usage/UsageSummary";
+import { RequestActivityTable } from "@/dashboards/developer/components/usage/RequestActivityTable";
+import { KpiCard } from "@/dashboards/developer/components/dashboard/KpiCard";
 import {
   AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid,
 } from "recharts";

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Check, Info } from "lucide-react";
-import { PUBLIC_PLANS } from "@/lib/public-content/plans";
+import { PUBLIC_PLANS } from "@/dashboards/public/content/plans";
 
 export const Route = createFileRoute("/_public/pricing")({
   head: () => ({

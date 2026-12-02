@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CodeBlock } from "@/components/public-site/CodeBlock";
+import { CodeBlock } from "@/dashboards/public/components/CodeBlock";
 
 export const Route = createFileRoute("/_public/docs/errors")({
   head: () => ({

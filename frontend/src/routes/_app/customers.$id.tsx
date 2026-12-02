@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { ArrowLeft, Mail, Building2, Ticket, Calendar, ExternalLink } from "lucide-react";
 import { ApiError, api } from "@/lib/api/client";
 import { useCustomer, useCustomerTickets } from "@/lib/queries";
-import { StatusBadge, PriorityBadge, CategoryBadge } from "@/components/tickets/Badges";
+import { StatusBadge, PriorityBadge, CategoryBadge } from "@/dashboards/developer/components/tickets/TicketBadges";
 
 export const Route = createFileRoute("/_app/customers/$id")({
   head: ({ params }) => ({

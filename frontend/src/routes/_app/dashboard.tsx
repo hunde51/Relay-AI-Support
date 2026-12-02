@@ -2,9 +2,9 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Key, BookOpen, TrendingUp, AlertTriangle, ArrowRight, FileText } from "lucide-react";
 import { motion } from "framer-motion";
 import { useApiKeys, useKBDocuments, useRequestSummary, useUsageSummary, useUsageLimits } from "@/lib/queries";
-import { KpiCard } from "@/components/dashboard/KpiCard";
-import { OnboardingChecklist } from "@/components/developer/OnboardingChecklist";
-import { IngestionStatusBadge } from "@/components/developer/IngestionStatusBadge";
+import { KpiCard } from "@/dashboards/developer/components/dashboard/KpiCard";
+import { OnboardingChecklist } from "@/dashboards/developer/components/dashboard/OnboardingChecklist";
+import { IngestionStatusBadge } from "@/dashboards/developer/components/knowledge/IngestionStatusBadge";
 
 export const Route = createFileRoute("/_app/dashboard")({
   head: () => ({

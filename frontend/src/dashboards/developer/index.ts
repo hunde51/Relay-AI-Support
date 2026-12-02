@@ -1,0 +1,14 @@
+// Developer dashboard — public barrel
+export { DeveloperAppShell } from "./components/layout/DeveloperAppShell";
+export { DeveloperSidebar } from "./components/layout/DeveloperSidebar";
+export { DeveloperMobileSidebar } from "./components/layout/DeveloperMobileSidebar";
+export { DeveloperTopbar } from "./components/layout/DeveloperTopbar";
+export { KpiCard } from "./components/dashboard/KpiCard";
+export { OnboardingChecklist } from "./components/dashboard/OnboardingChecklist";
+export { ApiKeyTable } from "./components/api-keys/ApiKeyTable";
+export { CreateApiKeyDialog } from "./components/api-keys/CreateApiKeyDialog";
+export { RevealApiKeyDialog } from "./components/api-keys/RevealApiKeyDialog";
+export { KnowledgeDocumentTable } from "./components/knowledge/KnowledgeDocumentTable";
+export { IngestionStatusBadge } from "./components/knowledge/IngestionStatusBadge";
+export { UsageSummary } from "./components/usage/UsageSummary";
+export { RequestActivityTable } from "./components/usage/RequestActivityTable";

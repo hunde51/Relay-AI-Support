@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { TicketsFeed } from "@/components/dashboard/TicketsFeed";
-import { useTickets } from "@/hooks/useTickets";
-import { useWSSubscription } from "@/hooks/useWSSubscription";
+import { TicketsFeed } from "@/dashboards/developer/components/dashboard/TicketsFeed";
+import { useTickets } from "@/dashboards/developer/hooks/useTickets";
+import { useWSSubscription } from "@/dashboards/developer/hooks/useWSSubscription";
 import { Filter, Plus, RefreshCw, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TicketStatus } from "@/lib/api/client";
-import { CreateTicketModal } from "@/components/tickets/CreateTicketModal";
+import { CreateTicketModal } from "@/dashboards/developer/components/tickets/CreateTicketModal";
 
 export const Route = createFileRoute("/_app/tickets")({
   head: () => ({

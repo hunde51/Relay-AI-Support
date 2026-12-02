@@ -4,10 +4,10 @@ import { ArrowLeft, CheckCircle2, ArrowUpRight, Sparkles, Send, Clock, MessageSq
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, type ApiTicket } from "@/lib/api/client";
-import { CategoryBadge, PriorityBadge, StatusBadge } from "@/components/tickets/Badges";
-import { AIActivityPanel } from "@/components/ai-panel/AIActivityPanel";
-import { useAIStream } from "@/hooks/useAIStream";
-import { useWSSubscription } from "@/hooks/useWSSubscription";
+import { CategoryBadge, PriorityBadge, StatusBadge } from "@/dashboards/developer/components/tickets/TicketBadges";
+import { AIActivityPanel } from "@/dashboards/developer/components/dashboard/AIActivityPanel";
+import { useAIStream } from "@/dashboards/developer/hooks/useAIStream";
+import { useWSSubscription } from "@/dashboards/developer/hooks/useWSSubscription";
 import { cn } from "@/lib/utils";
 import {
   keys, useTicketQuery,

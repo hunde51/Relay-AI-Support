@@ -3,9 +3,9 @@ import { useState } from "react";
 import { Key, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApiKeys } from "@/lib/queries";
-import { ApiKeyTable } from "@/components/developer/ApiKeyTable";
-import { CreateApiKeyDialog } from "@/components/developer/CreateApiKeyDialog";
-import { RevealApiKeyDialog } from "@/components/developer/RevealApiKeyDialog";
+import { ApiKeyTable } from "@/dashboards/developer/components/api-keys/ApiKeyTable";
+import { CreateApiKeyDialog } from "@/dashboards/developer/components/api-keys/CreateApiKeyDialog";
+import { RevealApiKeyDialog } from "@/dashboards/developer/components/api-keys/RevealApiKeyDialog";
 
 export const Route = createFileRoute("/_app/api-keys")({
   head: () => ({

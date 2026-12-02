@@ -1,5 +1,5 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { AppShell } from "@/components/layout/AppShell";
+import { DeveloperAppShell } from "@/dashboards/developer/components/layout/DeveloperAppShell";
 
 export const Route = createFileRoute("/_app")({
   component: AppLayout,
@@ -7,8 +7,8 @@ export const Route = createFileRoute("/_app")({
 
 function AppLayout() {
   return (
-    <AppShell>
+    <DeveloperAppShell>
       <Outlet />
-    </AppShell>
+    </DeveloperAppShell>
   );
 }

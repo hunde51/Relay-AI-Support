@@ -1,5 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { PlatformAdminShell } from "@/components/platform-admin/PlatformAdminShell";
+import { AdminAppShell } from "@/dashboards/admin/components/layout/AdminAppShell";
 
 export const Route = createFileRoute("/platform-admin")({
   beforeLoad: ({ location }) => {
@@ -14,8 +14,8 @@ export const Route = createFileRoute("/platform-admin")({
 
 function PlatformAdminLayout() {
   return (
-    <PlatformAdminShell>
+    <AdminAppShell>
       <Outlet />
-    </PlatformAdminShell>
+    </AdminAppShell>
   );
 }

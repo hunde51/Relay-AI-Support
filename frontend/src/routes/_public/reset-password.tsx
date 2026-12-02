@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
-import { AuthCardLayout, PasswordField } from "@/components/auth/AuthCardLayout";
+import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_public/reset-password")({

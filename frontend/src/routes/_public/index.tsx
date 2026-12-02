@@ -12,11 +12,11 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import { HeroApiDemo } from "@/components/public-site/HeroApiDemo";
-import { IntegrationDiagram } from "@/components/public-site/IntegrationDiagram";
-import { DeveloperExperienceSection } from "@/components/public-site/DeveloperExperienceSection";
-import { FaqAccordion } from "@/components/public-site/FaqAccordion";
-import { PUBLIC_PLANS } from "@/lib/public-content/plans";
+import { HeroApiDemo } from "@/dashboards/public/components/HeroApiDemo";
+import { IntegrationDiagram } from "@/dashboards/public/components/IntegrationDiagram";
+import { DeveloperExperienceSection } from "@/dashboards/public/components/DeveloperExperienceSection";
+import { FaqAccordion } from "@/dashboards/public/components/FaqAccordion";
+import { PUBLIC_PLANS } from "@/dashboards/public/content/plans";
 
 export const Route = createFileRoute("/_public/")({
   head: () => ({

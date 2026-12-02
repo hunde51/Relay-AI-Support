@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { AuthCardLayout } from "@/components/auth/AuthCardLayout";
+import { AuthCardLayout } from "@/features/auth/components/AuthCardLayout";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_public/forgot-password")({

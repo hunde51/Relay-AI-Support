@@ -4,7 +4,7 @@ import {
   CategoryPie,
   PeakHoursHeatmap,
   ResolutionTrendChart,
-} from "@/components/charts/AnalyticsCharts";
+} from "@/dashboards/developer/components/analytics/AnalyticsCharts";
 
 export const Route = createFileRoute("/_app/ai-insights")({
   head: () => ({

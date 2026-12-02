@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { adminApi, getAdminErrorMessage } from "@/lib/api/adminClient";
-import { CompanyStatusBadge } from "@/components/platform-admin/CompanyStatusBadge";
+import { CompanyStatusBadge } from "@/dashboards/admin/components/companies/CompanyStatusBadge";
 
 export const Route = createFileRoute("/platform-admin/companies/$id")({
   head: () => ({ meta: [{ title: "Company Detail — RelayAI Admin" }] }),

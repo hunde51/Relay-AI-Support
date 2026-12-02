@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Loader2 } from "lucide-react";
-import { AuthCardLayout, PasswordField } from "@/components/auth/AuthCardLayout";
+import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
 

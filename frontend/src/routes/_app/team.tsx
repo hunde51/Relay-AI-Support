@@ -17,7 +17,7 @@ import {
 import { toast } from "sonner";
 import { useTeamMembers, useInvitations, useCreateInvitation, useRevokeInvitation } from "@/lib/queries";
 import { getApiErrorMessage } from "@/lib/api/client";
-import { EmptyState } from "@/components/developer/EmptyState";
+import { EmptyState } from "@/components/shared/EmptyState";
 
 export const Route = createFileRoute("/_app/team")({
   head: () => ({
