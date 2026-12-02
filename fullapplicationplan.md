@@ -1,86 +1,93 @@
-# RelayAI Support: Full Application Refactoring and Production Plan
+# RelayAI — Full Application Architecture and Delivery Plan
 
-**Document status:** Proposed implementation plan  
-**Baseline reviewed:** 2026-11-04  
-**Product assumption:** This plan takes the application that exists in the repository as its product direction: a multi-tenant customer support operations platform with an AI support copilot. It does not redefine the product as a standalone knowledge API. If that product change is intended, approve it as a separate product decision before implementation.
+**Document status:** Product direction confirmed; implementation plan  
+**Plan reconciled:** 2026-12-02  
+**Product direction:** API-first AI support infrastructure for customer companies integrating RelayAI into their own applications. The public website, customer developer portal, and RelayAI platform-admin portal are distinct product surfaces.  
+**Architecture input:** This plan incorporates the supplied “RelayAI Support — Refactored Architecture and LangGraph Design” document. Detailed UI and phase acceptance criteria remain in `phase1implemataion.md`, `phase2implementationplan.md`, and `phase3implementationplan.md`.
 
 ## 1. Executive summary
 
-The repository already contains a broad support application: ticket and customer workflows, a knowledge base, an AI ticket graph, email and widget intake, team invitations, API keys, webhooks, billing limits, usage tracking, and a React dashboard. It is a feature-rich prototype, not yet a dependable production service. The largest blockers are unsafe authentication and tenant boundaries, unclear runtime and migration setup, mixed AI reasoning and side effects, inconsistent database and vector-store deployment, and insufficiently verified behavior.
+RelayAI is an API product. Customer companies create accounts in the developer portal, manage API credentials and company-specific knowledge, and call RelayAI from their own backends. The platform owner uses a separate admin portal to manage those customer accounts and operate the service. Customer companies are not primarily support teams using RelayAI as their hosted ticket desk.
 
-Refactor it as a **modular monolith** first. Keep FastAPI, SQLAlchemy, TanStack Start, PostgreSQL, Redis/Celery, and Qdrant unless a measured requirement justifies replacing them. Establish secure organization-scoped access and reliable database changes before adding new features. Redesign the AI workflow as a proposal-producing, checkpointed graph. Keep all customer-visible or state-changing actions behind a separate policy-enforced command service.
+The repository contains foundations for this product: a public developer website, an authenticated portal, API keys, ticket APIs, knowledge ingestion and retrieval, usage/request activity, integrations, billing-related code, and an AI ticket graph. These pieces need continued refactoring and security hardening; the existence of a route or screen does not by itself mean the capability is production-ready.
 
-The plan is complete when a new organization can securely onboard, receive and manage tickets, use supported AI suggestions grounded in its own knowledge, approve and execute safe actions, and operate the service with tested migrations, backups, monitoring, and a reproducible deployment.
+Keep a **modular monolith** with asynchronous workers. Retain FastAPI, SQLAlchemy, TanStack Start, PostgreSQL, Redis/Celery, and Qdrant unless measured needs justify a change. Use the supplied LangGraph design: gather scoped evidence, evaluate policy deterministically, produce and validate typed proposals, persist them with provenance, and keep execution in a separate authorized command service.
+
+The plan is complete when API customers can securely onboard, manage keys and company knowledge, integrate documented APIs, inspect reliable usage and request activity, and receive grounded AI proposals where supported; the platform owner can operate company accounts through a separately protected admin portal; and the service has reproducible deployment, migrations, audit, monitoring, backup, and recovery practices.
 
 ## 2. Product scope and outcomes
 
 ### 2.1 Product statement
 
-RelayAI Support helps a support team receive customer issues, manage tickets and customer history, use its knowledge base to draft grounded replies, and monitor its support operation. AI proposes actions; organization policy and authorized people control whether those actions are executed.
+RelayAI provides API-first support infrastructure that customer companies integrate into their own products. Their backends can submit support data to supported RelayAI endpoints and use company-specific knowledge and AI capabilities through documented APIs. A company's developers manage its RelayAI account from the developer portal. RelayAI's platform owner manages customer companies from a separate platform-admin portal.
 
-### 2.2 Product capabilities to retain
+AI workflows may analyze support data and create proposals. Deterministic policy and authorized commands govern any state change or customer-visible action.
 
-- Organization and team account management with role-based access.
-- Ticket intake, list/search/filter, assignment, replies, status transitions, tags, timeline, and audit history.
-- Customer profiles and ticket history.
-- Knowledge document upload, ingestion, source management, search, and citations.
-- AI classification, sentiment/urgency signals, grounded response drafts, internal notes, and escalation suggestions.
-- Human review, approval, rejection, and execution of allowed AI proposals.
-- Optional customer widget, email integrations, API keys, outgoing webhooks, and live updates.
-- Usage metering, plan limits, and billing integration.
+### 2.2 Product capabilities
 
-### 2.3 Out of scope until a separate product decision
+- Public landing page, product information, pricing, quickstart, and accurate API documentation.
+- Secure company signup, login, password recovery, and developer membership.
+- Customer developer portal for API keys/scopes, integration setup, company knowledge, request activity, usage, team, and settings.
+- Versioned APIs authenticated with company-scoped API keys.
+- Company-isolated knowledge upload, ingestion, search, citations, and supported grounded-answer workflows.
+- Ticket intake and support data APIs where supported by the product contract; a full hosted ticket-operations workspace is not the primary product.
+- Optional widget, email, webhooks, and other integrations where the feature is intentionally supported and hardened.
+- Usage events, quotas, plan entitlements, and verified billing-provider synchronization.
+- Platform-admin portal for customer account management, plans, audit, support controls, and service operations.
+- Safe LangGraph proposals and separate authorization/approval-gated command execution.
 
-- A general-purpose knowledge API or developer platform as the primary product.
-- Direct access to customer databases, unrestricted connectors, or arbitrary model tool execution.
-- Autonomous refunds, account changes, or other financial/security-sensitive actions.
-- Breaking the backend into microservices before modular boundaries and service load require it.
+### 2.3 Out of scope unless separately approved
+
+- Treating RelayAI primarily as a hosted helpdesk that replaces the customer's own product.
+- Unrestricted access to customer databases, arbitrary connectors, or model-selected tool execution.
+- Autonomous refunds, account changes, or other high-impact financial/security actions.
+- Silent platform-admin impersonation or unlogged access to tenant content.
+- Breaking the backend into microservices before modular boundaries and measured load require it.
 
 ### 2.4 Product success measures
 
-Track real service outcomes rather than decorative dashboard counters:
+Track real product and service outcomes rather than decorative dashboard counters:
 
-- Time from ticket intake to first human or approved AI response.
-- Ticket backlog and resolution time by status and priority.
-- AI proposal acceptance, rejection, validation failure, and escalation rates.
-- Citation coverage and groundedness evaluation results for AI drafts.
-- Ingestion success, search quality, and document freshness.
-- API error rate, queue delay, webhook delivery rate, and availability.
-- Usage and plan-limit calculations that reconcile with the underlying event ledger.
+- Time from a new company signup to its first successful authenticated API request.
+- API request volume, error rate, latency, and rate-limit outcomes by route and plan.
+- Knowledge ingestion success, search quality, document freshness, and citation coverage.
+- AI groundedness, proposal acceptance/rejection, validation failure, escalation, cost, and latency.
+- Queue delay, webhook delivery, integration health, and service availability.
+- Company activation, retention, and usage/plan-limit calculations reconciled with source events.
 
 Every displayed measure must have a documented definition, organization scope, source query, and empty-data behavior.
 
 ## 3. Current baseline and known risks
 
-This section records observed code conditions to guide implementation; it is not a substitute for the security review in Phase 1.
+This section records repository observations used to reconcile this master plan on 2026-12-02. It is not a full production audit, and no tests or deployment checks were run as part of editing this document. The older verification results below are historical and must be re-run before release.
 
 ### 3.1 Existing foundation
 
 - FastAPI routers and service/repository modules cover most current product areas.
 - SQLAlchemy models and a linear Alembic revision chain exist for organizations, tickets, knowledge, AI, usage, and integrations.
-- The UI has working route files and typed API helpers for most dashboard workflows.
+- The frontend now has public-site and documentation route groups plus an authenticated developer-portal route group, shared UI components, and typed API helpers for many workflows.
+- The developer portal includes API-key management, knowledge, integrations, team, usage/request activity, and settings screens; its backend permissions and data contracts still require production-grade review.
 - Celery tasks exist for AI runs, ingestion, webhook delivery, email polling, and usage cleanup.
-- The AI graph records steps, proposals, and notifications.
+- The existing AI graph records steps, proposals, and notifications, while the supplied target design requires proposal-only graph behavior and a separate command service.
 
-### 3.2 Verified local checks on 2026-11-04
+### 3.2 Historical local checks from 2026-11-04
 
 - Frontend production build completed successfully; Vite warned that a client chunk exceeds 500 kB.
 - `tsc --noEmit` completed successfully.
 - ESLint reported 512 errors and 8 warnings, overwhelmingly formatting-rule violations.
 - The app imports and an asynchronous `/widget.js` request returned HTTP 200.
 - Backend tests and the synchronous `/health` request did not complete in the restricted runner. A minimal synchronous FastAPI handler stalled in the same runner, so this is inconclusive about normal deployment behavior. Re-run backend verification in a standard local or CI runner before release.
-- Docker verification could not complete in the runner. The current Compose file also references a root `.env` and backend/frontend Dockerfiles that were absent from the reviewed workspace.
+- Docker verification could not complete in the runner. At that time Compose referenced a root `.env` and backend/frontend Dockerfiles that were absent from the reviewed workspace. Recheck the current workspace before treating this as a current finding.
 
 ### 3.3 Risks to resolve before external users or customer data
 
-1. **Authentication/authorization:** `/auth/token` signs caller-provided identity and role data. Numerous operational endpoints accept optional authentication. `resolve_org_id` falls back to a shared default organization. The AI tool invocation endpoint does not require an authenticated principal. These are release-blocking.
-2. **Tenant isolation:** authorization is checked inconsistently at the endpoint level; some repository/service functions fetch resources by ID before applying organization checks. Scope should be part of database queries and enforced centrally.
-3. **Graph safety:** the graph mixes model decisions with database writes and notifications; validation does not prevent a proposal from being created; `add_internal_note` routes through a customer-reply drafting prompt.
-4. **Vector store mismatch:** runtime code opens local Qdrant storage while Compose also declares a Qdrant service. Local disk is not a shared multi-worker production vector service.
-5. **Runtime/deployment:** Dockerfiles are missing from the reviewed tree; Compose depends on an absent root `.env`; schema migration/seed lifecycle is not defined for deployment.
-6. **Database portability:** analytics uses SQLite `strftime`, but Compose specifies PostgreSQL.
-7. **Operational behavior:** uploads are stored on local disk, rate limiting and WebSocket connection state are process-local in fallback mode, and queue delivery/failure states need stronger guarantees.
-8. **Frontend quality:** auth state is stored in localStorage; there is no visible login/signup flow in the current route tree; static “4 agents active” text is not backed by system state; lint is noisy and the main bundle is large.
+1. **Authentication/authorization:** earlier reviewed code allowed development token issuance and optional authentication/default-tenant access. The current code has a persisted portal-user dependency and an environment guard on token issuance, but every company and platform-admin route still needs a route-by-route authorization review.
+2. **Tenant isolation:** all customer resources and API-key requests must derive company scope from verified membership/key identity and enforce it in database, object storage, vector retrieval, usage, logs, and background jobs.
+3. **Graph safety:** the current graph was observed to mix model decisions with database writes and notifications, to create an action after invalid validation, and to use a customer-facing prompt for an internal note. The supplied design replaces these paths with typed proposals, deterministic policy, bounded validation/repair, and a separate command service.
+4. **Vector/file storage:** runtime Qdrant and uploaded-file storage must use shared, durable deployment configuration; local storage is development-only.
+5. **API telemetry and plan enforcement:** aggregate usage is not sufficient for an API developer portal or platform operations; machine-key requests need correctly attributed request events, limits, and safe logs.
+6. **Runtime/deployment:** verify Dockerfiles, Compose env requirements, migration/seed lifecycle, readiness checks, and production config from a fresh checkout.
+7. **Frontend quality:** preserve the current public and developer UI, replace any remaining static indicators, align the developer portal around API integration, and track the current lint/build baseline rather than relying on old measurements.
 
 ## 4. Target architecture
 
@@ -90,24 +97,40 @@ Keep a modular monolith with clear boundaries. One API deployment and one worker
 
 ```mermaid
 flowchart LR
-    Browser[Support dashboard] --> API[FastAPI application]
-    Widget[Customer widget] --> API
-    Client[Customer API client] --> API
-    API --> Auth[Authentication and authorization]
-    API --> AppSvc[Application services]
-    AppSvc --> PG[(PostgreSQL)]
-    AppSvc --> Redis[(Redis queue and cache)]
-    AppSvc --> Obj[(Object storage)]
-    AppSvc --> Qdrant[(Qdrant service)]
-    Redis --> Worker[Background workers]
-    Worker --> PG
-    Worker --> Obj
-    Worker --> Qdrant
-    Worker --> Model[LLM and embedding provider]
+    Visitor[Public visitor] --> Site[Public site and API docs]
+    Developer[Company owner/developer] --> Portal[Developer portal]
+    Operator[RelayAI platform admin] --> Admin[Platform admin portal]
+    CompanyApp[Customer company's backend] --> API[Versioned RelayAI API]
+    Site --> Web[React and TanStack Start]
+    Portal --> Web
+    Admin --> Web
+    Web --> API
+    CompanyApp --> KeyAuth[API-key authentication and scopes]
+    KeyAuth --> API
+    API --> Auth[Human identity, company membership and platform authorization]
+    Auth --> Services[Application services]
+    API --> Services
+    Services --> PG[(PostgreSQL)]
+    Services --> Redis[(Redis broker/cache)]
+    Services --> Storage[(Private object storage)]
+    Services --> Qdrant[(Qdrant server)]
+    Redis --> Worker[Celery workers]
+    Worker --> Graph[LangGraph proposal workflow]
+    Worker --> Ingestion[Knowledge ingestion]
+    Graph --> PG
+    Graph --> Qdrant
+    Graph --> Model[LLM and embedding providers]
+    Ingestion --> Storage
+    Ingestion --> Qdrant
+    Ingestion --> PG
+    Services --> Commands[Authorized command service]
+    Commands --> PG
     PG --> Outbox[Transactional outbox]
     Outbox --> Worker
-    API --> WS[Authenticated WebSocket gateway]
+    Worker --> Events[Webhooks and authenticated realtime events]
 ```
+
+The existing ticket-focused pages are retained only where they support the agreed API product and customer integration/debugging needs. The primary customer experience is the developer portal. The platform-admin portal is a separate privileged route group and authorization domain.
 
 ### 4.2 Backend module boundaries
 
@@ -119,7 +142,8 @@ flowchart LR
 - `integrations`: email, widget, external ticket API, webhook endpoints/deliveries, Stripe webhook handling.
 - `billing_usage`: usage events, rollups, quotas, plan policy, billing provider synchronization.
 - `notifications_realtime`: notification inbox, outbox, WebSocket event delivery.
-- `platform`: configuration, database, logging, metrics, health/readiness, rate limiting.
+- `platform`: configuration, database, logging, metrics, health/readiness, rate limiting, platform-admin identity and operations.
+- `developer_portal`: human-facing API key, knowledge, request activity, usage, team, and integration workflows (implemented as frontend routes and application services, not a separate service).
 
 API routers validate transport input and call application services. Services enforce identity, organization scope, business policy, and transaction boundaries. Repositories own database query patterns. Do not put model prompts, direct SQL, or mutation rules in route handlers.
 
@@ -133,6 +157,8 @@ API routers validate transport input and call application services. Services enf
 - **Object storage:** S3-compatible private bucket for uploads, with generated object keys, signed access where needed, size/type controls, encryption, and retention policy. Local storage may remain a development adapter.
 - **LLM provider:** behind an application interface with model, timeout, retry, token, cost, and data-retention policy recorded per run.
 - **Events:** transactional outbox ensures DB state and emitted events cannot silently disagree. WebSockets and webhooks consume committed events.
+- **Company boundary:** every customer-owned resource is scoped to the company from the verified membership or API key. Never trust a company ID supplied by an API caller.
+- **Platform administration:** platform operators use a separate global principal and audited services; company `admin` is never equivalent to `platform_admin`.
 
 ### 4.4 API and error conventions
 
@@ -162,14 +188,14 @@ Use a serializable, versioned state. It may include identifiers and bounded data
 
 ```text
 run_id, organization_id, ticket_id, requested_by_user_id
-input_snapshot: ticket fields and bounded recent conversation
-classification: category, intent, confidence
-signals: sentiment, urgency, repeat issue, SLA risk
-evidence: retrieved chunk IDs, source IDs, scores, bounded excerpts
-policy: deterministic risk, allowed proposal types, approval requirement and reasons
-proposal: type, customer draft or internal note, citations, escalation summary
-validation: groundedness, safety, schema result, issues
-run metadata: prompt/model versions, token/cost totals, timestamps, node outcomes
+ticket_snapshot, ticket_version
+analysis: category, intent, sentiment, urgency, confidence, missing_information
+customer_history: bounded result and explicit success/unavailable state
+knowledge_evidence: chunk/source IDs, scores, bounded excerpts, retrieval state
+policy_decision: risk, allowed proposal types, approval requirements and reasons
+proposal_type, typed_proposal, validation_result
+graph_version, prompt_version, model_version
+token_usage, cost, node_statuses, timestamps
 ```
 
 Use Pydantic/TypedDict schemas at graph boundaries and validate all model output before it enters state. Persist large document text in the database/object store and refer to it by IDs; do not serialize unlimited context into checkpoints.
@@ -184,13 +210,11 @@ flowchart TD
     CHECK -->|No| STOP[Record rejected or skipped run]
     STOP --> FINISH[Commit run and publish outbox event]
     CHECK -->|Yes| PREP[Redact/minimize context and normalize conversation]
-    PREP --> FANOUT[Parallel evidence gathering]
-    FANOUT --> CLASSIFY[Classify intent/category]
-    FANOUT --> SIGNALS[Analyze sentiment, urgency and SLA signals]
+    PREP --> FANOUT[Parallel analysis and evidence gathering]
+    FANOUT --> ANALYZE[One structured ticket-analysis call]
     FANOUT --> HISTORY[Read bounded customer history]
     FANOUT --> RETRIEVE[Retrieve organization-scoped knowledge]
-    CLASSIFY --> MERGE[Merge validated results]
-    SIGNALS --> MERGE
+    ANALYZE --> MERGE[Merge validated results]
     HISTORY --> MERGE
     RETRIEVE --> MERGE
     MERGE --> POLICY[Apply deterministic organization policy]
@@ -239,9 +263,9 @@ flowchart LR
 2. **Load ticket snapshot:** query via organization-scoped repository methods; use a bounded recent-message window and stable ticket version.
 3. **Eligibility check:** check ticket state, organization AI setting, plan quota, consent/data policy, and whether another active run already exists.
 4. **Prepare context:** redact configured sensitive fields, remove untrusted instruction-like content from being treated as policy, normalize message ordering, and enforce token budgets.
-5. **Parallel evidence gathering:** classification, sentiment/urgency, customer history, and RAG retrieval can run concurrently after input preparation. Each node returns a validated result, not a database session.
+5. **Parallel analysis and evidence:** run one structured analysis call (category, intent, sentiment, urgency, confidence, missing information) alongside bounded history and company-filtered knowledge retrieval. Derive SLA risk and business priority with deterministic code. Split analysis calls only if evaluation proves a quality benefit.
 6. **Merge:** combine outputs and mark missing/failed evidence. Partial failure must be explicit; it must not silently become “no evidence.”
-7. **Deterministic policy:** calculate risk, allowed action types, approval reason, confidence threshold, forbidden actions, and whether auto-resolution is enabled. This is regular code, not an LLM decision.
+7. **Deterministic policy:** calculate risk, allowed action types, approval reason, confidence threshold, forbidden actions, and whether automatic execution is permitted. The LLM cannot grant itself permission.
 8. **Typed proposal branch:** separate customer reply, clarification, internal note, escalation, and no-action schemas/prompts. An internal note can never use a customer-facing prompt.
 9. **Validate:** check output schema, supported claims, citation existence/tenant ownership, prohibited data, tone, and policy. Retry drafting at most once. If still invalid, save an escalation or safe failure without an executable proposal.
 10. **Build proposal and approval decision:** persist proposed action with immutable evidence and policy reasons. No state-changing operation occurs in the graph.
@@ -275,12 +299,17 @@ This is the first implementation priority because all other capabilities depend 
 - Use short-lived signed access tokens and rotating refresh sessions, or a secure server-side session design. Add revocation/logout and key rotation behavior.
 - Keep production signing secrets mandatory. Startup must fail on missing/weak secrets rather than creating dummy production configuration.
 - Avoid browser localStorage for long-lived bearer tokens. Prefer secure, HttpOnly, SameSite cookies for the first-party dashboard, with CSRF protection where required. Keep API keys exclusively in server-side integrations or user-controlled client code as appropriate.
+- Provision platform-admin identities separately from customer-company accounts. Public signup, company invitations, and customer plan changes must never grant platform-admin access.
+- Require strong authentication (including MFA) for platform-admin accounts and step-up verification for high-impact operator actions.
 
 ### 6.2 Authorization and tenant isolation
 
 - Define roles and permissions centrally (e.g. owner/admin, manager, agent, read-only) and check them in application services.
+- Keep customer-company roles separate from global platform-admin identity and permissions. Do not interpret company `admin` as platform admin.
 - Require auth on all staff routes by default. Use a small explicit allowlist for public routes and credential-specific widget/API/webhook/Stripe routes.
 - Resolve organization membership from a verified user membership record. Never accept `organization_id` or role as trusted input from an unverified caller.
+- For API clients, derive company scope exclusively from the verified API key; enforce that key's scopes, status, expiry, environment, and company status on every request.
+- For platform operations, require a separate server-verified platform principal and permission on every route; record privileged operations in a platform audit trail.
 - Remove the default organization fallback from production request paths. Missing identity/scope is a 401/403, never an implicit shared tenant.
 - Every resource query includes `organization_id` in its predicate. Enforce this in repositories and consider PostgreSQL row-level security as defense in depth.
 - Ensure nested resources (messages, chunks, AI runs/actions, webhook deliveries, integrations) are scoped through their parent record.
@@ -299,8 +328,9 @@ This is the first implementation priority because all other capabilities depend 
 
 ### 6.4 Security acceptance criteria
 
-- Anonymous users cannot read or mutate staff tickets, customers, knowledge, settings, AI runs, approvals, usage, invitations, or integrations.
+- Anonymous users cannot read or mutate company tickets, customers, knowledge, settings, AI runs, approvals, usage, invitations, or integrations.
 - A valid user in organization A cannot access organization B data by changing IDs, filters, WebSocket channel names, or nested identifiers.
+- Customer-company users and API keys cannot access platform-admin routes; company `admin` cannot grant itself platform privileges.
 - No public endpoint can mint another user's identity/role or execute internal tools.
 - API keys only access routes and scopes explicitly assigned to the key; revoked/expired keys stop working immediately.
 - Automated negative tests cover every resource class and role boundary.

@@ -4,7 +4,7 @@ import { Building2, Key, TrendingUp, AlertTriangle, Users } from "lucide-react";
 import { adminApi } from "@/lib/api/adminClient";
 import { KpiCard } from "@/components/dashboard/KpiCard";
 
-export const Route = createFileRoute("/_platform-admin/")({
+export const Route = createFileRoute("/platform-admin/")({
   head: () => ({ meta: [{ title: "Platform Overview — RelayAI Admin" }] }),
   component: PlatformOverview,
 });

@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi } from "@/lib/api/adminClient";
 import { CompanyStatusBadge } from "@/components/platform-admin/CompanyStatusBadge";
 
-export const Route = createFileRoute("/_platform-admin/companies")({
+export const Route = createFileRoute("/platform-admin/companies")({
   head: () => ({ meta: [{ title: "Companies — RelayAI Admin" }] }),
   component: CompaniesPage,
 });

@@ -9,10 +9,17 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as PlatformAdminRouteImport } from './routes/platform-admin'
 import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as PublicRouteImport } from './routes/_public'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as PlatformAdminIndexRouteImport } from './routes/platform-admin/index'
 import { Route as PublicIndexRouteImport } from './routes/_public/index'
+import { Route as PlatformAdminUsageRouteImport } from './routes/platform-admin/usage'
+import { Route as PlatformAdminPlansRouteImport } from './routes/platform-admin/plans'
+import { Route as PlatformAdminLoginRouteImport } from './routes/platform-admin/login'
+import { Route as PlatformAdminCompaniesRouteImport } from './routes/platform-admin/companies'
+import { Route as PlatformAdminAuditRouteImport } from './routes/platform-admin/audit'
 import { Route as PublicTermsRouteImport } from './routes/_public/terms'
 import { Route as PublicSignupRouteImport } from './routes/_public/signup'
 import { Route as PublicResetPasswordRouteImport } from './routes/_public/reset-password'
@@ -34,6 +41,7 @@ import { Route as AppCustomersRouteImport } from './routes/_app/customers'
 import { Route as AppApiKeysRouteImport } from './routes/_app/api-keys'
 import { Route as AppAiInsightsRouteImport } from './routes/_app/ai-insights'
 import { Route as PublicDocsIndexRouteImport } from './routes/_public/docs/index'
+import { Route as PlatformAdminCompaniesIdRouteImport } from './routes/platform-admin/companies.$id'
 import { Route as PublicDocsSecurityRouteImport } from './routes/_public/docs/security'
 import { Route as PublicDocsQuickstartRouteImport } from './routes/_public/docs/quickstart'
 import { Route as PublicDocsErrorsRouteImport } from './routes/_public/docs/errors'
@@ -42,6 +50,11 @@ import { Route as PublicDocsApiReferenceRouteImport } from './routes/_public/doc
 import { Route as AppTicketsIdRouteImport } from './routes/_app/tickets.$id'
 import { Route as AppCustomersIdRouteImport } from './routes/_app/customers.$id'
 
+const PlatformAdminRoute = PlatformAdminRouteImport.update({
+  id: '/platform-admin',
+  path: '/platform-admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AcceptInviteRoute = AcceptInviteRouteImport.update({
   id: '/accept-invite',
   path: '/accept-invite',
@@ -55,10 +68,40 @@ const AppRoute = AppRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlatformAdminIndexRoute = PlatformAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
 const PublicIndexRoute = PublicIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => PublicRoute,
+} as any)
+const PlatformAdminUsageRoute = PlatformAdminUsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminPlansRoute = PlatformAdminPlansRouteImport.update({
+  id: '/plans',
+  path: '/plans',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminLoginRoute = PlatformAdminLoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminCompaniesRoute = PlatformAdminCompaniesRouteImport.update({
+  id: '/companies',
+  path: '/companies',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminAuditRoute = PlatformAdminAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => PlatformAdminRoute,
 } as any)
 const PublicTermsRoute = PublicTermsRouteImport.update({
   id: '/terms',
@@ -165,6 +208,12 @@ const PublicDocsIndexRoute = PublicDocsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => PublicDocsRoute,
 } as any)
+const PlatformAdminCompaniesIdRoute =
+  PlatformAdminCompaniesIdRouteImport.update({
+    id: '/$id',
+    path: '/$id',
+    getParentRoute: () => PlatformAdminCompaniesRoute,
+  } as any)
 const PublicDocsSecurityRoute = PublicDocsSecurityRouteImport.update({
   id: '/security',
   path: '/security',
@@ -205,6 +254,7 @@ const AppCustomersIdRoute = AppCustomersIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof PublicIndexRoute
   '/accept-invite': typeof AcceptInviteRoute
+  '/platform-admin': typeof PlatformAdminRouteWithChildren
   '/ai-insights': typeof AppAiInsightsRoute
   '/api-keys': typeof AppApiKeysRoute
   '/customers': typeof AppCustomersRouteWithChildren
@@ -225,6 +275,12 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/platform-admin/audit': typeof PlatformAdminAuditRoute
+  '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
+  '/platform-admin/login': typeof PlatformAdminLoginRoute
+  '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/usage': typeof PlatformAdminUsageRoute
+  '/platform-admin/': typeof PlatformAdminIndexRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
   '/docs/api-reference': typeof PublicDocsApiReferenceRoute
@@ -232,6 +288,7 @@ export interface FileRoutesByFullPath {
   '/docs/errors': typeof PublicDocsErrorsRoute
   '/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/docs/security': typeof PublicDocsSecurityRoute
+  '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
   '/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -256,6 +313,12 @@ export interface FileRoutesByTo {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/platform-admin/audit': typeof PlatformAdminAuditRoute
+  '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
+  '/platform-admin/login': typeof PlatformAdminLoginRoute
+  '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/usage': typeof PlatformAdminUsageRoute
+  '/platform-admin': typeof PlatformAdminIndexRoute
   '/customers/$id': typeof AppCustomersIdRoute
   '/tickets/$id': typeof AppTicketsIdRoute
   '/docs/api-reference': typeof PublicDocsApiReferenceRoute
@@ -263,6 +326,7 @@ export interface FileRoutesByTo {
   '/docs/errors': typeof PublicDocsErrorsRoute
   '/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/docs/security': typeof PublicDocsSecurityRoute
+  '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
   '/docs': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesById {
@@ -270,6 +334,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/_public': typeof PublicRouteWithChildren
   '/accept-invite': typeof AcceptInviteRoute
+  '/platform-admin': typeof PlatformAdminRouteWithChildren
   '/_app/ai-insights': typeof AppAiInsightsRoute
   '/_app/api-keys': typeof AppApiKeysRoute
   '/_app/customers': typeof AppCustomersRouteWithChildren
@@ -290,7 +355,13 @@ export interface FileRoutesById {
   '/_public/reset-password': typeof PublicResetPasswordRoute
   '/_public/signup': typeof PublicSignupRoute
   '/_public/terms': typeof PublicTermsRoute
+  '/platform-admin/audit': typeof PlatformAdminAuditRoute
+  '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
+  '/platform-admin/login': typeof PlatformAdminLoginRoute
+  '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/usage': typeof PlatformAdminUsageRoute
   '/_public/': typeof PublicIndexRoute
+  '/platform-admin/': typeof PlatformAdminIndexRoute
   '/_app/customers/$id': typeof AppCustomersIdRoute
   '/_app/tickets/$id': typeof AppTicketsIdRoute
   '/_public/docs/api-reference': typeof PublicDocsApiReferenceRoute
@@ -298,6 +369,7 @@ export interface FileRoutesById {
   '/_public/docs/errors': typeof PublicDocsErrorsRoute
   '/_public/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/_public/docs/security': typeof PublicDocsSecurityRoute
+  '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
   '/_public/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRouteTypes {
@@ -305,6 +377,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/accept-invite'
+    | '/platform-admin'
     | '/ai-insights'
     | '/api-keys'
     | '/customers'
@@ -325,6 +398,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/platform-admin/audit'
+    | '/platform-admin/companies'
+    | '/platform-admin/login'
+    | '/platform-admin/plans'
+    | '/platform-admin/usage'
+    | '/platform-admin/'
     | '/customers/$id'
     | '/tickets/$id'
     | '/docs/api-reference'
@@ -332,6 +411,7 @@ export interface FileRouteTypes {
     | '/docs/errors'
     | '/docs/quickstart'
     | '/docs/security'
+    | '/platform-admin/companies/$id'
     | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -356,6 +436,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/platform-admin/audit'
+    | '/platform-admin/companies'
+    | '/platform-admin/login'
+    | '/platform-admin/plans'
+    | '/platform-admin/usage'
+    | '/platform-admin'
     | '/customers/$id'
     | '/tickets/$id'
     | '/docs/api-reference'
@@ -363,12 +449,14 @@ export interface FileRouteTypes {
     | '/docs/errors'
     | '/docs/quickstart'
     | '/docs/security'
+    | '/platform-admin/companies/$id'
     | '/docs'
   id:
     | '__root__'
     | '/_app'
     | '/_public'
     | '/accept-invite'
+    | '/platform-admin'
     | '/_app/ai-insights'
     | '/_app/api-keys'
     | '/_app/customers'
@@ -389,7 +477,13 @@ export interface FileRouteTypes {
     | '/_public/reset-password'
     | '/_public/signup'
     | '/_public/terms'
+    | '/platform-admin/audit'
+    | '/platform-admin/companies'
+    | '/platform-admin/login'
+    | '/platform-admin/plans'
+    | '/platform-admin/usage'
     | '/_public/'
+    | '/platform-admin/'
     | '/_app/customers/$id'
     | '/_app/tickets/$id'
     | '/_public/docs/api-reference'
@@ -397,6 +491,7 @@ export interface FileRouteTypes {
     | '/_public/docs/errors'
     | '/_public/docs/quickstart'
     | '/_public/docs/security'
+    | '/platform-admin/companies/$id'
     | '/_public/docs/'
   fileRoutesById: FileRoutesById
 }
@@ -404,10 +499,18 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   PublicRoute: typeof PublicRouteWithChildren
   AcceptInviteRoute: typeof AcceptInviteRoute
+  PlatformAdminRoute: typeof PlatformAdminRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/platform-admin': {
+      id: '/platform-admin'
+      path: '/platform-admin'
+      fullPath: '/platform-admin'
+      preLoaderRoute: typeof PlatformAdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/accept-invite': {
       id: '/accept-invite'
       path: '/accept-invite'
@@ -429,12 +532,54 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/platform-admin/': {
+      id: '/platform-admin/'
+      path: '/'
+      fullPath: '/platform-admin/'
+      preLoaderRoute: typeof PlatformAdminIndexRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
     '/_public/': {
       id: '/_public/'
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof PublicIndexRouteImport
       parentRoute: typeof PublicRoute
+    }
+    '/platform-admin/usage': {
+      id: '/platform-admin/usage'
+      path: '/usage'
+      fullPath: '/platform-admin/usage'
+      preLoaderRoute: typeof PlatformAdminUsageRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/plans': {
+      id: '/platform-admin/plans'
+      path: '/plans'
+      fullPath: '/platform-admin/plans'
+      preLoaderRoute: typeof PlatformAdminPlansRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/login': {
+      id: '/platform-admin/login'
+      path: '/login'
+      fullPath: '/platform-admin/login'
+      preLoaderRoute: typeof PlatformAdminLoginRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/companies': {
+      id: '/platform-admin/companies'
+      path: '/companies'
+      fullPath: '/platform-admin/companies'
+      preLoaderRoute: typeof PlatformAdminCompaniesRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/audit': {
+      id: '/platform-admin/audit'
+      path: '/audit'
+      fullPath: '/platform-admin/audit'
+      preLoaderRoute: typeof PlatformAdminAuditRouteImport
+      parentRoute: typeof PlatformAdminRoute
     }
     '/_public/terms': {
       id: '/_public/terms'
@@ -582,6 +727,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/docs/'
       preLoaderRoute: typeof PublicDocsIndexRouteImport
       parentRoute: typeof PublicDocsRoute
+    }
+    '/platform-admin/companies/$id': {
+      id: '/platform-admin/companies/$id'
+      path: '/$id'
+      fullPath: '/platform-admin/companies/$id'
+      preLoaderRoute: typeof PlatformAdminCompaniesIdRouteImport
+      parentRoute: typeof PlatformAdminCompaniesRoute
     }
     '/_public/docs/security': {
       id: '/_public/docs/security'
@@ -740,10 +892,47 @@ const PublicRouteChildren: PublicRouteChildren = {
 const PublicRouteWithChildren =
   PublicRoute._addFileChildren(PublicRouteChildren)
 
+interface PlatformAdminCompaniesRouteChildren {
+  PlatformAdminCompaniesIdRoute: typeof PlatformAdminCompaniesIdRoute
+}
+
+const PlatformAdminCompaniesRouteChildren: PlatformAdminCompaniesRouteChildren =
+  {
+    PlatformAdminCompaniesIdRoute: PlatformAdminCompaniesIdRoute,
+  }
+
+const PlatformAdminCompaniesRouteWithChildren =
+  PlatformAdminCompaniesRoute._addFileChildren(
+    PlatformAdminCompaniesRouteChildren,
+  )
+
+interface PlatformAdminRouteChildren {
+  PlatformAdminAuditRoute: typeof PlatformAdminAuditRoute
+  PlatformAdminCompaniesRoute: typeof PlatformAdminCompaniesRouteWithChildren
+  PlatformAdminLoginRoute: typeof PlatformAdminLoginRoute
+  PlatformAdminPlansRoute: typeof PlatformAdminPlansRoute
+  PlatformAdminUsageRoute: typeof PlatformAdminUsageRoute
+  PlatformAdminIndexRoute: typeof PlatformAdminIndexRoute
+}
+
+const PlatformAdminRouteChildren: PlatformAdminRouteChildren = {
+  PlatformAdminAuditRoute: PlatformAdminAuditRoute,
+  PlatformAdminCompaniesRoute: PlatformAdminCompaniesRouteWithChildren,
+  PlatformAdminLoginRoute: PlatformAdminLoginRoute,
+  PlatformAdminPlansRoute: PlatformAdminPlansRoute,
+  PlatformAdminUsageRoute: PlatformAdminUsageRoute,
+  PlatformAdminIndexRoute: PlatformAdminIndexRoute,
+}
+
+const PlatformAdminRouteWithChildren = PlatformAdminRoute._addFileChildren(
+  PlatformAdminRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   PublicRoute: PublicRouteWithChildren,
   AcceptInviteRoute: AcceptInviteRoute,
+  PlatformAdminRoute: PlatformAdminRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

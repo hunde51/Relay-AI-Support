@@ -4,7 +4,7 @@ import { Settings2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi } from "@/lib/api/adminClient";
 
-export const Route = createFileRoute("/_platform-admin/plans")({
+export const Route = createFileRoute("/platform-admin/plans")({
   head: () => ({ meta: [{ title: "Plans — RelayAI Admin" }] }),
   component: PlansPage,
 });

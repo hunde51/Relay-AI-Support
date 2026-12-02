@@ -20,7 +20,7 @@ import { toast } from "sonner";
 import { adminApi, getAdminErrorMessage } from "@/lib/api/adminClient";
 import { CompanyStatusBadge } from "@/components/platform-admin/CompanyStatusBadge";
 
-export const Route = createFileRoute("/_platform-admin/companies/$id")({
+export const Route = createFileRoute("/platform-admin/companies/$id")({
   head: () => ({ meta: [{ title: "Company Detail — RelayAI Admin" }] }),
   component: CompanyDetail,
 });
