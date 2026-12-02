@@ -37,10 +37,13 @@ def root():
         "health": "/health"
     }
 
-app.add_middleware(AuthMiddleware)
+# Starlette executes add_middleware in LIFO order (last registered runs first).
+# Execution order: CORSMiddleware -> AuthMiddleware -> StructuredLogMiddleware
+# -> RateLimitMiddleware -> UsageTrackingMiddleware -> routes.
 app.add_middleware(UsageTrackingMiddleware)
-app.add_middleware(StructuredLogMiddleware)
 app.add_middleware(RateLimitMiddleware, max_requests=200, window_seconds=60)
+app.add_middleware(StructuredLogMiddleware)
+app.add_middleware(AuthMiddleware)
 
 
 @app.middleware("http")

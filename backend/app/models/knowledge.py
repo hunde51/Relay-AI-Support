@@ -28,9 +28,13 @@ class KnowledgeDocumentORM(TimestampMixin, Base):
     source_id: Mapped[str] = mapped_column(ForeignKey("knowledge_sources.id"), nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
     content_type: Mapped[str] = mapped_column(String, nullable=False)
+    storage_provider: Mapped[str] = mapped_column(String, default="local", nullable=False)
+    storage_key: Mapped[str | None] = mapped_column(String, nullable=True)
     storage_path: Mapped[str | None] = mapped_column(String)
+    file_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     checksum: Mapped[str | None] = mapped_column(String, index=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(String, nullable=True)
 
     source: Mapped["KnowledgeSourceORM"] = relationship(back_populates="documents")
     chunks: Mapped[list["KnowledgeChunkORM"]] = relationship(back_populates="document")

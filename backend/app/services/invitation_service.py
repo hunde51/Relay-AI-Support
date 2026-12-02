@@ -12,7 +12,7 @@ from app.db.models import InvitationORM, UserORM, OrganizationORM, make_id, utc_
 
 INVITE_TOKEN_BYTES = 32
 INVITE_EXPIRY_DAYS = 7
-ALLOWED_ROLES = ("admin", "manager", "agent")
+ALLOWED_ROLES = ("admin", "developer", "viewer", "manager", "agent")
 
 
 def _generate_token() -> tuple[str, str]:
@@ -122,9 +122,10 @@ async def list_pending_invitations(
             InvitationORM.expires_at < now,
         )
     )
-    for inv in expired.scalars().all():
+    expired_rows = list(expired.scalars().all())
+    for inv in expired_rows:
         inv.status = "expired"
-    if expired.scalars().all():
+    if expired_rows:
         await db.commit()
 
     result = await db.execute(
