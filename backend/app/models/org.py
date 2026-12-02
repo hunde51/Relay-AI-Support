@@ -14,6 +14,11 @@ class OrganizationORM(TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
     plan: Mapped[str] = mapped_column(String, default="starter", nullable=False)
     region: Mapped[str] = mapped_column(String, default="local", nullable=False)
+    # Lifecycle status added in Phase 3
+    status: Mapped[str] = mapped_column(String, default="active", nullable=False, index=True)
+    suspended_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspended_by_admin_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     users: Mapped[list["UserORM"]] = relationship(back_populates="organization")
     customers: Mapped[list["CustomerORM"]] = relationship(back_populates="organization")

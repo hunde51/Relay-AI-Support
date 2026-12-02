@@ -34,6 +34,14 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
     if not key:
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
 
+    # Check company suspension
+    from sqlalchemy import select as _select
+    from app.models.org import OrganizationORM as _OrgORM
+    org_res = await db.execute(_select(_OrgORM).where(_OrgORM.id == key.organization_id))
+    _org = org_res.scalar_one_or_none()
+    if _org and getattr(_org, "status", "active") == "suspended":
+        raise HTTPException(status_code=403, detail="Account suspended. Contact support.")
+
     principal = {
         "auth_method": "api_key",
         "organization_id": key.organization_id,

@@ -71,6 +71,12 @@ async def require_portal_user(
     if not org:
         raise HTTPException(status_code=401, detail="Organization not found")
 
+    if getattr(org, "status", "active") == "suspended":
+        raise HTTPException(
+            status_code=403,
+            detail="This account has been suspended. Contact support for assistance.",
+        )
+
     return {
         "auth_method": "jwt",
         "user_id": user.id,

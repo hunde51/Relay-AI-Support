@@ -1,0 +1,556 @@
+"""Platform admin API — strictly separate from customer-company and v1 APIs.
+
+All routes require a valid platform-admin JWT (audience: platform-admin).
+Customer-company JWTs and API keys are explicitly rejected.
+"""
+from __future__ import annotations
+
+import math
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.database import get_db
+from app.models.api_key import ApiKeyORM
+from app.models.base import utc_now
+from app.models.knowledge import KnowledgeDocumentORM
+from app.models.org import OrganizationORM, OrganizationSettingsORM
+from app.models.usage import UsageRecordORM
+from app.services import platform_admin_service as svc
+from app.services.request_log_service import get_api_request_summary
+
+router = APIRouter(prefix="/platform-admin/api", tags=["platform-admin"])
+
+
+# ── Authorization dependency ──────────────────────────────────────────────────
+
+async def require_platform_admin(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Validate a platform-admin JWT. Explicitly rejects customer tokens."""
+    auth = request.headers.get("authorization") or request.headers.get("Authorization")
+    if not auth or not auth.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Platform admin authentication required")
+
+    token = auth.split(" ", 1)[1]
+    payload = svc.decode_admin_jwt(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired platform admin token")
+
+    admin_id = payload.get("sub")
+    if not admin_id:
+        raise HTTPException(status_code=401, detail="Invalid token claims")
+
+    admin = await svc.get_admin_by_id(db, admin_id)
+    if not admin:
+        raise HTTPException(status_code=401, detail="Platform admin account not found or inactive")
+
+    return {
+        "admin_id": admin.id,
+        "email": admin.email,
+        "name": admin.name,
+        "permissions": admin.permissions,
+    }
+
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+class AdminLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AdminLoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    admin_id: str
+    email: str
+    name: str
+
+
+@router.post("/auth/login", response_model=AdminLoginResponse)
+async def admin_login(
+    req: AdminLoginRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    admin = await svc.authenticate_admin(db, req.email, req.password)
+    if not admin:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = svc.make_admin_jwt(admin.id, admin.email)
+    return AdminLoginResponse(
+        access_token=token,
+        admin_id=admin.id,
+        email=admin.email,
+        name=admin.name,
+    )
+
+
+@router.get("/auth/me")
+async def admin_me(admin: dict = Depends(require_platform_admin)):
+    return admin
+
+
+# ── Bootstrap (dev/init only) ─────────────────────────────────────────────────
+
+class BootstrapRequest(BaseModel):
+    email: str
+    name: str
+    password: str
+    bootstrap_secret: str
+
+
+@router.post("/bootstrap", status_code=201)
+async def bootstrap_admin(
+    req: BootstrapRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    from app.core.config import settings
+    env = getattr(settings, "ENVIRONMENT", "development").lower()
+    if env not in ("development", "dev", "test"):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    expected = getattr(settings, "PLATFORM_ADMIN_BOOTSTRAP", "")
+    if expected and req.bootstrap_secret != expected:
+        raise HTTPException(status_code=403, detail="Invalid bootstrap secret")
+
+    # Check none exist yet in test/dev
+    count = (await db.execute(select(func.count()).select_from(
+        __import__("app.models.platform_admin", fromlist=["PlatformAdminORM"]).PlatformAdminORM
+    ))).scalar_one()
+    if count > 0 and env not in ("test",):
+        raise HTTPException(status_code=409, detail="Platform admin already bootstrapped")
+
+    try:
+        admin = await svc.create_admin(db, req.email, req.name, req.password)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    token = svc.make_admin_jwt(admin.id, admin.email)
+    return {"admin_id": admin.id, "email": admin.email, "access_token": token}
+
+
+# ── Platform overview ─────────────────────────────────────────────────────────
+
+@router.get("/overview")
+async def platform_overview(
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    total_companies = int(
+        (await db.execute(select(func.count()).select_from(OrganizationORM))).scalar_one() or 0
+    )
+    active_companies = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(OrganizationORM)
+                .where(OrganizationORM.status == "active")
+            )
+        ).scalar_one()
+        or 0
+    )
+    suspended_companies = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(OrganizationORM)
+                .where(OrganizationORM.status == "suspended")
+            )
+        ).scalar_one()
+        or 0
+    )
+    total_api_keys = int(
+        (await db.execute(select(func.count()).select_from(ApiKeyORM))).scalar_one() or 0
+    )
+    active_keys = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(ApiKeyORM)
+                .where(ApiKeyORM.is_active == True)  # noqa: E712
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    # Sum this month's API requests across all orgs
+    from app.services.usage_service import get_current_period
+    period = get_current_period()
+    total_requests_month = int(
+        (
+            await db.execute(
+                select(func.sum(UsageRecordORM.api_requests))
+                .where(UsageRecordORM.period == period)
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    return {
+        "total_companies": total_companies,
+        "active_companies": active_companies,
+        "suspended_companies": suspended_companies,
+        "total_api_keys": total_api_keys,
+        "active_api_keys": active_keys,
+        "total_requests_this_month": total_requests_month,
+    }
+
+
+# ── Company directory ─────────────────────────────────────────────────────────
+
+@router.get("/companies")
+async def list_companies(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    search: str | None = Query(None),
+    status: str | None = Query(None),
+    plan: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    companies, total, pages = await svc.list_companies(
+        db, page=page, page_size=page_size, search=search, status=status, plan=plan
+    )
+    return {
+        "items": [_fmt_company(c) for c in companies],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+    }
+
+
+@router.get("/companies/{company_id}")
+async def get_company(
+    company_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    res = await db.execute(select(OrganizationORM).where(OrganizationORM.id == company_id))
+    org = res.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    # Settings
+    settings_res = await db.execute(
+        select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == company_id)
+    )
+    org_settings = settings_res.scalar_one_or_none()
+
+    # Key counts
+    key_count = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(ApiKeyORM)
+                .where(ApiKeyORM.organization_id == company_id)
+            )
+        ).scalar_one()
+        or 0
+    )
+    active_key_count = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(ApiKeyORM)
+                .where(ApiKeyORM.organization_id == company_id, ApiKeyORM.is_active == True)  # noqa: E712
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    # Knowledge
+    doc_count = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(KnowledgeDocumentORM)
+                .where(KnowledgeDocumentORM.organization_id == company_id)
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    # Usage this month
+    from app.services.usage_service import get_current_period
+    period = get_current_period()
+    usage_res = await db.execute(
+        select(UsageRecordORM).where(
+            UsageRecordORM.organization_id == company_id,
+            UsageRecordORM.period == period,
+        )
+    )
+    usage = usage_res.scalar_one_or_none()
+
+    # Request summary (30d)
+    req_summary = await get_api_request_summary(db, company_id, days=30)
+
+    return {
+        **_fmt_company(org),
+        "settings": {
+            "monthly_ticket_limit": org_settings.monthly_ticket_limit if org_settings else None,
+            "api_rate_limit": org_settings.api_rate_limit if org_settings else None,
+            "max_knowledge_docs": org_settings.max_knowledge_docs if org_settings else None,
+        } if org_settings else None,
+        "api_keys": {"total": key_count, "active": active_key_count},
+        "knowledge_documents": doc_count,
+        "usage_this_month": {
+            "api_requests": usage.api_requests if usage else 0,
+            "ai_runs": usage.ai_runs_executed if usage else 0,
+            "llm_cost_usd": float(usage.llm_cost_usd) if usage and usage.llm_cost_usd else 0.0,
+        },
+        "request_summary_30d": req_summary,
+    }
+
+
+# ── Company lifecycle ─────────────────────────────────────────────────────────
+
+class LifecycleRequest(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+@router.post("/companies/{company_id}/suspend", status_code=200)
+async def suspend_company(
+    company_id: str,
+    body: LifecycleRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    try:
+        org = await svc.suspend_company(db, company_id=company_id, reason=body.reason, actor_admin_id=admin["admin_id"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _fmt_company(org)
+
+
+@router.post("/companies/{company_id}/restore", status_code=200)
+async def restore_company(
+    company_id: str,
+    body: LifecycleRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    try:
+        org = await svc.restore_company(db, company_id=company_id, reason=body.reason, actor_admin_id=admin["admin_id"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _fmt_company(org)
+
+
+# ── Plan management ───────────────────────────────────────────────────────────
+
+VALID_PLANS = ["starter", "growth", "business", "enterprise"]
+
+PLAN_DEFAULTS: dict[str, dict] = {
+    "starter":    {"monthly_ticket_limit": 500,  "api_rate_limit": 60,  "max_knowledge_docs": 10},
+    "growth":     {"monthly_ticket_limit": 5000, "api_rate_limit": 200, "max_knowledge_docs": 50},
+    "business":   {"monthly_ticket_limit": 25000,"api_rate_limit": 500, "max_knowledge_docs": 200},
+    "enterprise": {"monthly_ticket_limit": None, "api_rate_limit": 1000,"max_knowledge_docs": None},
+}
+
+
+class PlanAssignRequest(BaseModel):
+    plan: str
+    reason: str = Field(..., min_length=5, max_length=500)
+    monthly_ticket_limit: int | None = None
+    api_rate_limit: int | None = None
+    max_knowledge_docs: int | None = None
+
+
+@router.post("/companies/{company_id}/plan")
+async def assign_plan(
+    company_id: str,
+    body: PlanAssignRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    if body.plan not in VALID_PLANS:
+        raise HTTPException(status_code=422, detail=f"Invalid plan. Valid plans: {VALID_PLANS}")
+
+    res = await db.execute(select(OrganizationORM).where(OrganizationORM.id == company_id))
+    org = res.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    settings_res = await db.execute(
+        select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == company_id)
+    )
+    org_settings = settings_res.scalar_one_or_none()
+
+    before = {"plan": org.plan}
+    old_plan = org.plan
+    org.plan = body.plan
+
+    defaults = PLAN_DEFAULTS.get(body.plan, {})
+    if org_settings:
+        org_settings.monthly_ticket_limit = body.monthly_ticket_limit if body.monthly_ticket_limit is not None else defaults.get("monthly_ticket_limit")
+        org_settings.api_rate_limit = body.api_rate_limit if body.api_rate_limit is not None else defaults.get("api_rate_limit")
+        org_settings.max_knowledge_docs = body.max_knowledge_docs if body.max_knowledge_docs is not None else defaults.get("max_knowledge_docs")
+    await db.flush()
+
+    await svc.record_platform_audit(
+        db,
+        actor_admin_id=admin["admin_id"],
+        action="company.plan_change",
+        target_type="organization",
+        target_id=company_id,
+        company_id=company_id,
+        reason=body.reason,
+        before_state=before,
+        after_state={"plan": body.plan},
+    )
+    await db.commit()
+    return {"company_id": company_id, "plan": body.plan, "previous_plan": old_plan}
+
+
+@router.get("/plans")
+async def list_plans(_admin: dict = Depends(require_platform_admin)):
+    return [
+        {"id": plan, "entitlements": defaults}
+        for plan, defaults in PLAN_DEFAULTS.items()
+    ]
+
+
+# ── API key revocation ────────────────────────────────────────────────────────
+
+class AdminKeyRevokeRequest(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+@router.post("/companies/{company_id}/api-keys/{key_id}/revoke", status_code=200)
+async def admin_revoke_key(
+    company_id: str,
+    key_id: str,
+    body: AdminKeyRevokeRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    res = await db.execute(
+        select(ApiKeyORM).where(
+            ApiKeyORM.id == key_id,
+            ApiKeyORM.organization_id == company_id,
+        )
+    )
+    key = res.scalar_one_or_none()
+    if not key:
+        raise HTTPException(status_code=404, detail="API key not found")
+
+    before = {"is_active": key.is_active, "revoked_at": str(key.revoked_at)}
+    key.is_active = False
+    key.revoked_at = utc_now()
+    await db.flush()
+
+    await svc.record_platform_audit(
+        db,
+        actor_admin_id=admin["admin_id"],
+        action="api_key.admin_revoke",
+        target_type="api_key",
+        target_id=key_id,
+        company_id=company_id,
+        reason=body.reason,
+        before_state=before,
+        after_state={"is_active": False},
+    )
+    await db.commit()
+    return {"key_id": key_id, "company_id": company_id, "revoked": True}
+
+
+# ── Company API keys list (metadata only) ────────────────────────────────────
+
+@router.get("/companies/{company_id}/api-keys")
+async def list_company_keys(
+    company_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    res = await db.execute(
+        select(ApiKeyORM)
+        .where(ApiKeyORM.organization_id == company_id)
+        .order_by(ApiKeyORM.created_at.desc())
+    )
+    keys = res.scalars().all()
+    return [
+        {
+            "id": k.id,
+            "name": k.name,
+            "key_prefix": k.key_prefix,
+            "scopes": k.scopes,
+            "environment": k.environment,
+            "is_active": k.is_active,
+            "last_used_at": k.last_used_at.isoformat() if k.last_used_at else None,
+            "expires_at": k.expires_at.isoformat() if k.expires_at else None,
+            "revoked_at": k.revoked_at.isoformat() if k.revoked_at else None,
+            "created_at": k.created_at.isoformat(),
+        }
+        for k in keys
+    ]
+
+
+# ── Company request history ───────────────────────────────────────────────────
+
+@router.get("/companies/{company_id}/requests")
+async def company_requests(
+    company_id: str,
+    days: int = Query(30, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    return await get_api_request_summary(db, company_id, days=days)
+
+
+# ── Platform audit trail ──────────────────────────────────────────────────────
+
+@router.get("/audit")
+async def platform_audit(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
+    company_id: str | None = Query(None),
+    action: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    items, total, pages = await svc.list_platform_audit(
+        db, page=page, page_size=page_size, company_id=company_id, action=action
+    )
+    return {
+        "items": [
+            {
+                "id": e.id,
+                "actor_admin_id": e.actor_admin_id,
+                "action": e.action,
+                "target_type": e.target_type,
+                "target_id": e.target_id,
+                "company_id": e.company_id,
+                "reason": e.reason,
+                "before_state": e.before_state,
+                "after_state": e.after_state,
+                "outcome": e.outcome,
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in items
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+    }
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _fmt_company(org: OrganizationORM) -> dict:
+    return {
+        "id": org.id,
+        "name": org.name,
+        "slug": org.slug,
+        "plan": org.plan,
+        "region": org.region,
+        "status": org.status,
+        "suspended_reason": org.suspended_reason,
+        "suspended_at": org.suspended_at.isoformat() if org.suspended_at else None,
+        "created_at": org.created_at.isoformat(),
+        "updated_at": org.updated_at.isoformat(),
+    }

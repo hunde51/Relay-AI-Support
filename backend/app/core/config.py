@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     ENVIRONMENT: str = "development"
 
-    # Storage & Vector store
+    # Platform admin
+    PLATFORM_ADMIN_SECRET: str = "dev-only-platform-admin-secret-32ch"
+    # Comma-separated bootstrap admin: "email:name:password" (dev/init only)
+    PLATFORM_ADMIN_BOOTSTRAP: str = ""
     STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024
@@ -84,6 +87,8 @@ except Exception as e:
         APP_BASE_URL = "http://localhost:8000"
         FRONTEND_URL = "http://localhost:5173"
         ENVIRONMENT = "development"
+        PLATFORM_ADMIN_SECRET = "dev-only-platform-admin-secret-32ch"
+        PLATFORM_ADMIN_BOOTSTRAP = ""
         STORAGE_BACKEND = "local"
         UPLOAD_DIR = "uploads"
         MAX_UPLOAD_BYTES = 10 * 1024 * 1024
