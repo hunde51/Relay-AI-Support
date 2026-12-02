@@ -1,19 +1,22 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import func, select, case
-from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import UTC, datetime, timedelta
 
+from fastapi import APIRouter, Depends
+from sqlalchemy import extract, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.auth import require_portal_user
 from app.db.database import get_db
-from app.db.models import TicketORM, AIRunORM
-from app.api.auth import optional_current_user
-from app.core.tenant import resolve_org_id
+from app.db.models import AIRunORM, TicketORM
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
 @router.get("/categories")
-async def category_distribution(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def category_distribution(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(TicketORM.category, func.count().label("count"))
         .where(TicketORM.organization_id == org_id)
@@ -23,9 +26,12 @@ async def category_distribution(db: AsyncSession = Depends(get_db), current_user
 
 
 @router.get("/resolution-trend")
-async def resolution_trend(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def resolution_trend(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
     """Daily resolved ticket count for the last 14 days."""
+    org_id = current_user["organization_id"]
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=14)
     result = await db.execute(
         select(
@@ -40,12 +46,19 @@ async def resolution_trend(db: AsyncSession = Depends(get_db), current_user: dic
 
 
 @router.get("/auto-resolution-rate")
-async def auto_resolution_rate(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
-    total = (await db.execute(select(func.count()).select_from(AIRunORM).where(AIRunORM.organization_id == org_id))).scalar_one()
+async def auto_resolution_rate(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
+    total = (
+        await db.execute(select(func.count()).select_from(AIRunORM).where(AIRunORM.organization_id == org_id))
+    ).scalar_one()
     resolved = (
         await db.execute(
-            select(func.count()).select_from(AIRunORM).where(AIRunORM.organization_id == org_id, AIRunORM.final_decision == "resolve")
+            select(func.count()).select_from(AIRunORM).where(
+                AIRunORM.organization_id == org_id, AIRunORM.final_decision == "resolve"
+            )
         )
     ).scalar_one()
     rate = round(resolved / total, 4) if total else 0.0
@@ -53,25 +66,40 @@ async def auto_resolution_rate(db: AsyncSession = Depends(get_db), current_user:
 
 
 @router.get("/peak-hours")
-async def peak_hours(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def peak_hours(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
     """Ticket count grouped by hour-of-day (0–23)."""
+    org_id = current_user["organization_id"]
+    dialect = db.bind.dialect.name if db.bind else "sqlite"
+    hour_expr = (
+        func.strftime("%H", TicketORM.created_at)
+        if dialect == "sqlite"
+        else extract("hour", TicketORM.created_at)
+    )
     result = await db.execute(
-        select(
-            func.strftime("%H", TicketORM.created_at).label("hour"),
-            func.count().label("count"),
-        )
+        select(hour_expr.label("hour"), func.count().label("count"))
         .where(TicketORM.organization_id == org_id)
-        .group_by(func.strftime("%H", TicketORM.created_at))
-        .order_by(func.strftime("%H", TicketORM.created_at))
+        .group_by(hour_expr)
+        .order_by(hour_expr)
     )
     return [{"hour": int(row.hour), "count": row.count} for row in result.all()]
 
 
 @router.get("/sla-performance")
-async def sla_performance(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
-    total = (await db.execute(select(func.count()).select_from(TicketORM).where(TicketORM.organization_id == org_id, TicketORM.sla_due_at.isnot(None)))).scalar_one()
+async def sla_performance(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
+    total = (
+        await db.execute(
+            select(func.count()).select_from(TicketORM).where(
+                TicketORM.organization_id == org_id, TicketORM.sla_due_at.isnot(None)
+            )
+        )
+    ).scalar_one()
     breached = (
         await db.execute(
             select(func.count()).select_from(TicketORM).where(
@@ -86,8 +114,11 @@ async def sla_performance(db: AsyncSession = Depends(get_db), current_user: dict
 
 
 @router.get("/agent-performance")
-async def agent_performance(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def agent_performance(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(AIRunORM.final_decision, func.count().label("count"))
         .where(AIRunORM.organization_id == org_id, AIRunORM.status == "completed")

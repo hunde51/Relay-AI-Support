@@ -1,24 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Optional
-import hashlib
-import os
-
 from datetime import UTC, datetime
+import hashlib
+from typing import Optional
+
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.auth import require_portal_roles, require_portal_user
+from app.core.config import settings
 from app.db.database import get_db
 from app.db.models import (
-    KnowledgeSourceORM, KnowledgeDocumentORM,
-    KnowledgeChunkORM, KnowledgeIngestionJobORM,
+    KnowledgeChunkORM,
+    KnowledgeDocumentORM,
+    KnowledgeIngestionJobORM,
+    KnowledgeSourceORM,
 )
-from app.api.auth import optional_current_user
-from app.core.tenant import resolve_org_id, assert_org_access
-from app.core.config import settings
-from app.services import rag_service
+from app.services import rag_service, storage_service
 from app.services.billing_service import check_knowledge_doc_limit
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+_KB_WRITE_ROLES = ("admin", "developer", "manager")
 
 
 class SearchRequest(BaseModel):
@@ -26,14 +29,20 @@ class SearchRequest(BaseModel):
     top_k: int = 4
 
 
+class SourceCreateRequest(BaseModel):
+    name: str
+    source_type: str = "manual_upload"
+
+
 # ── Sources ──────────────────────────────────────────────────────────────────
+
 
 @router.get("/sources")
 async def list_sources(
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(KnowledgeSourceORM)
         .where(KnowledgeSourceORM.organization_id == org_id)
@@ -42,8 +51,11 @@ async def list_sources(
     sources = result.scalars().all()
     return [
         {
-            "id": s.id, "name": s.name, "source_type": s.source_type,
-            "status": s.status, "created_at": s.created_at,
+            "id": s.id,
+            "name": s.name,
+            "source_type": s.source_type,
+            "status": s.status,
+            "created_at": s.created_at,
         }
         for s in sources
     ]
@@ -51,13 +63,22 @@ async def list_sources(
 
 @router.post("/sources", status_code=201)
 async def create_source(
-    name: str, source_type: str = "manual_upload",
+    name: Optional[str] = Query(None),
+    source_type: str = Query("manual_upload"),
+    body: Optional[SourceCreateRequest] = Body(None),
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    resolved_name = (body.name if body else name) or ""
+    resolved_type = body.source_type if body else source_type
+    if not resolved_name.strip():
+        raise HTTPException(status_code=422, detail="Source name is required")
+
+    org_id = current_user["organization_id"]
     s = KnowledgeSourceORM(
-        organization_id=org_id, name=name, source_type=source_type
+        organization_id=org_id,
+        name=resolved_name.strip(),
+        source_type=resolved_type,
     )
     db.add(s)
     await db.commit()
@@ -65,14 +86,45 @@ async def create_source(
     return {"id": s.id, "name": s.name, "source_type": s.source_type, "status": s.status}
 
 
+@router.delete("/sources/{source_id}", status_code=204)
+async def delete_source(
+    source_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+):
+    org_id = current_user["organization_id"]
+    res = await db.execute(
+        select(KnowledgeSourceORM).where(
+            KnowledgeSourceORM.id == source_id,
+            KnowledgeSourceORM.organization_id == org_id,
+        )
+    )
+    src = res.scalar_one_or_none()
+    if not src:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    docs_res = await db.execute(
+        select(KnowledgeDocumentORM).where(
+            KnowledgeDocumentORM.source_id == source_id,
+            KnowledgeDocumentORM.organization_id == org_id,
+        )
+    )
+    for doc in docs_res.scalars().all():
+        await _delete_document_data(db, doc)
+
+    await db.delete(src)
+    await db.commit()
+
+
 # ── Documents ─────────────────────────────────────────────────────────────────
+
 
 @router.get("/documents")
 async def list_documents(
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(KnowledgeDocumentORM)
         .where(KnowledgeDocumentORM.organization_id == org_id)
@@ -87,55 +139,66 @@ async def upload_document(
     file: UploadFile = File(...),
     source_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     await check_knowledge_doc_limit(db, org_id)
+
     content = await file.read()
+    ext = storage_service.validate_upload(file.filename, file.content_type, len(content))
     checksum = hashlib.sha256(content).hexdigest()
 
-    # Reuse existing source or create a default one
     if not source_id:
-        src = KnowledgeSourceORM(
-            organization_id=org_id,
-            name="Uploads",
-            source_type="manual_upload",
-        )
-        db.add(src)
-        await db.flush()
-        source_id = src.id
+        existing_default = (
+            await db.execute(
+                select(KnowledgeSourceORM)
+                .where(
+                    KnowledgeSourceORM.organization_id == org_id,
+                    KnowledgeSourceORM.name == "Uploads",
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_default:
+            source_id = existing_default.id
+        else:
+            src = KnowledgeSourceORM(
+                organization_id=org_id,
+                name="Uploads",
+                source_type="manual_upload",
+            )
+            db.add(src)
+            await db.flush()
+            source_id = src.id
     else:
         src_result = await db.execute(
-            select(KnowledgeSourceORM).where(KnowledgeSourceORM.id == source_id)
+            select(KnowledgeSourceORM).where(
+                KnowledgeSourceORM.id == source_id,
+                KnowledgeSourceORM.organization_id == org_id,
+            )
         )
         src = src_result.scalar_one_or_none()
         if not src:
             raise HTTPException(status_code=404, detail="Source not found")
-        try:
-            assert_org_access(src.organization_id, current_user)
-        except PermissionError:
-            raise HTTPException(status_code=403, detail="Forbidden")
 
     doc = KnowledgeDocumentORM(
         organization_id=org_id,
         source_id=source_id,
         title=file.filename or "Untitled",
         content_type=file.content_type or "text/plain",
+        file_size_bytes=len(content),
         checksum=checksum,
         status="pending",
     )
     db.add(doc)
     await db.flush()
 
-    # Store file for ingestion (preserve original extension)
-    ext = ".txt"
-    if file.filename:
-        _, ext = os.path.splitext(file.filename)
-        ext = ext or ".txt"
-    doc.storage_path = f"uploads/{doc.id}{ext}"
-    os.makedirs("uploads", exist_ok=True)
-    with open(doc.storage_path, "wb") as f:
-        f.write(content)
+    provider, storage_key, storage_path = storage_service.save_document_bytes(
+        org_id, doc.id, ext, content
+    )
+    doc.storage_provider = provider
+    doc.storage_key = storage_key
+    doc.storage_path = storage_path
 
     await db.commit()
     await db.refresh(doc)
@@ -146,13 +209,9 @@ async def upload_document(
 async def get_document(
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    doc = await _get_doc_or_404(db, document_id)
-    try:
-        assert_org_access(doc.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    doc = await _get_doc_or_404(db, document_id, current_user["organization_id"])
     return _fmt_doc(doc)
 
 
@@ -161,18 +220,15 @@ async def ingest_document(
     document_id: str,
     force: bool = False,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
 ):
-    doc = await _get_doc_or_404(db, document_id)
-    try:
-        assert_org_access(doc.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    org_id = current_user["organization_id"]
+    doc = await _get_doc_or_404(db, document_id, org_id)
 
-    # Checksum-based skip: if same file was already ingested under this source, skip
     if doc.checksum and not force:
         existing = await db.execute(
             select(KnowledgeDocumentORM).where(
+                KnowledgeDocumentORM.organization_id == org_id,
                 KnowledgeDocumentORM.source_id == doc.source_id,
                 KnowledgeDocumentORM.checksum == doc.checksum,
                 KnowledgeDocumentORM.status == "ingested",
@@ -181,6 +237,7 @@ async def ingest_document(
         )
         if existing.scalar_one_or_none():
             doc.status = "ingested"
+            doc.error_message = None
             await db.commit()
             return {"document_id": document_id, "status": "ingested", "skipped": True}
 
@@ -193,6 +250,7 @@ async def ingest_document(
     )
     db.add(job)
     doc.status = "queued" if settings.REDIS_URL else "ingesting"
+    doc.error_message = None
     await db.flush()
 
     if settings.REDIS_URL:
@@ -201,18 +259,25 @@ async def ingest_document(
         await db.commit()
         try:
             process_document_ingestion_task.delay(job.id)
-            return {"document_id": document_id, "status": job.status, "job_id": job.id, "task_queued": True}
+            return {
+                "document_id": document_id,
+                "status": job.status,
+                "job_id": job.id,
+                "task_queued": True,
+            }
         except Exception:
             doc.status = "ingesting"
             job.status = "running"
             job.started_at = now
             await db.commit()
 
-    # Resolve source name for citation metadata
     source_name = ""
     if doc.source_id:
         src_result = await db.execute(
-            select(KnowledgeSourceORM).where(KnowledgeSourceORM.id == doc.source_id)
+            select(KnowledgeSourceORM).where(
+                KnowledgeSourceORM.id == doc.source_id,
+                KnowledgeSourceORM.organization_id == org_id,
+            )
         )
         src = src_result.scalar_one_or_none()
         source_name = src.name if src else ""
@@ -220,15 +285,23 @@ async def ingest_document(
     try:
         doc.status = "ingesting"
         result = await rag_service.ingest_document_file(
-            db, doc.storage_path, doc.title, doc.id, doc.organization_id, source_name
+            db,
+            doc.storage_path,
+            doc.title,
+            doc.id,
+            doc.organization_id,
+            source_name,
+            force=force,
         )
         doc.status = "ingested"
+        doc.error_message = None
         job.status = "completed"
         job.completed_at = datetime.now(UTC).replace(tzinfo=None)
         job.chunks_created = result.get("ingested", 0)
         job.metadata_json = result
     except Exception as e:
         doc.status = "failed"
+        doc.error_message = str(e)
         job.status = "failed"
         job.error = str(e)
         job.completed_at = datetime.now(UTC).replace(tzinfo=None)
@@ -241,22 +314,22 @@ async def ingest_document(
 async def delete_document(
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
 ):
-    doc = await _get_doc_or_404(db, document_id)
-    try:
-        assert_org_access(doc.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    await db.delete(doc)
+    doc = await _get_doc_or_404(db, document_id, current_user["organization_id"])
+    await _delete_document_data(db, doc)
     await db.commit()
 
 
 # ── Search ────────────────────────────────────────────────────────────────────
 
+
 @router.post("/search")
-async def search_knowledge(body: SearchRequest, current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def search_knowledge(
+    body: SearchRequest,
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
     results = await rag_service.search_knowledge(
         body.query, body.top_k, organization_id=org_id
     )
@@ -267,24 +340,28 @@ async def search_knowledge(body: SearchRequest, current_user: dict | None = Depe
 async def list_ingestion_jobs(
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    doc = await _get_doc_or_404(db, document_id)
-    try:
-        assert_org_access(doc.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    org_id = current_user["organization_id"]
+    await _get_doc_or_404(db, document_id, org_id)
     result = await db.execute(
         select(KnowledgeIngestionJobORM)
-        .where(KnowledgeIngestionJobORM.document_id == document_id)
+        .where(
+            KnowledgeIngestionJobORM.document_id == document_id,
+            KnowledgeIngestionJobORM.organization_id == org_id,
+        )
         .order_by(KnowledgeIngestionJobORM.created_at.desc())
     )
     jobs = result.scalars().all()
     return [
         {
-            "id": j.id, "document_id": j.document_id, "status": j.status,
-            "chunks_created": j.chunks_created, "error": j.error,
-            "started_at": j.started_at, "completed_at": j.completed_at,
+            "id": j.id,
+            "document_id": j.document_id,
+            "status": j.status,
+            "chunks_created": j.chunks_created,
+            "error": j.error,
+            "started_at": j.started_at,
+            "completed_at": j.completed_at,
             "created_at": j.created_at,
         }
         for j in jobs
@@ -295,23 +372,26 @@ async def list_ingestion_jobs(
 async def list_chunks(
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    doc = await _get_doc_or_404(db, document_id)
-    try:
-        assert_org_access(doc.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    org_id = current_user["organization_id"]
+    await _get_doc_or_404(db, document_id, org_id)
     result = await db.execute(
         select(KnowledgeChunkORM)
-        .where(KnowledgeChunkORM.document_id == document_id)
+        .where(
+            KnowledgeChunkORM.document_id == document_id,
+            KnowledgeChunkORM.organization_id == org_id,
+        )
         .order_by(KnowledgeChunkORM.chunk_index)
     )
     chunks = result.scalars().all()
     return [
         {
-            "id": c.id, "chunk_index": c.chunk_index, "content": c.content,
-            "token_count": c.token_count, "content_hash": c.content_hash,
+            "id": c.id,
+            "chunk_index": c.chunk_index,
+            "content": c.content,
+            "token_count": c.token_count,
+            "content_hash": c.content_hash,
             "created_at": c.created_at,
         }
         for c in chunks
@@ -322,37 +402,49 @@ async def list_chunks(
 async def get_chunk(
     chunk_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    result = await db.execute(select(KnowledgeChunkORM).where(KnowledgeChunkORM.id == chunk_id))
+    org_id = current_user["organization_id"]
+    result = await db.execute(
+        select(KnowledgeChunkORM).where(
+            KnowledgeChunkORM.id == chunk_id,
+            KnowledgeChunkORM.organization_id == org_id,
+        )
+    )
     chunk = result.scalar_one_or_none()
     if not chunk:
         raise HTTPException(status_code=404, detail="Chunk not found")
-    try:
-        assert_org_access(chunk.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
     return {
-        "id": chunk.id, "document_id": chunk.document_id,
-        "chunk_index": chunk.chunk_index, "content": chunk.content,
-        "content_hash": chunk.content_hash, "token_count": chunk.token_count,
-        "embedding_id": chunk.embedding_id, "metadata": chunk.metadata_json,
+        "id": chunk.id,
+        "document_id": chunk.document_id,
+        "chunk_index": chunk.chunk_index,
+        "content": chunk.content,
+        "content_hash": chunk.content_hash,
+        "token_count": chunk.token_count,
+        "embedding_id": chunk.embedding_id,
+        "metadata": chunk.metadata_json,
         "created_at": chunk.created_at,
     }
 
 
-
-
 @router.post("/ingest-docs")
-async def ingest_sample_docs(current_user: dict | None = Depends(optional_current_user)):
-    return await rag_service.ingest_documents()
+async def ingest_sample_docs(
+    current_user: dict = Depends(require_portal_roles("admin")),
+):
+    return await rag_service.ingest_documents(organization_id=current_user["organization_id"])
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-async def _get_doc_or_404(db: AsyncSession, document_id: str) -> KnowledgeDocumentORM:
+
+async def _get_doc_or_404(
+    db: AsyncSession, document_id: str, organization_id: str
+) -> KnowledgeDocumentORM:
     result = await db.execute(
-        select(KnowledgeDocumentORM).where(KnowledgeDocumentORM.id == document_id)
+        select(KnowledgeDocumentORM).where(
+            KnowledgeDocumentORM.id == document_id,
+            KnowledgeDocumentORM.organization_id == organization_id,
+        )
     )
     doc = result.scalar_one_or_none()
     if not doc:
@@ -360,10 +452,40 @@ async def _get_doc_or_404(db: AsyncSession, document_id: str) -> KnowledgeDocume
     return doc
 
 
+async def _delete_document_data(db: AsyncSession, doc: KnowledgeDocumentORM) -> None:
+    await rag_service.delete_document_vectors(doc.id, doc.organization_id)
+    storage_service.delete_document_object(
+        getattr(doc, "storage_provider", None),
+        getattr(doc, "storage_key", None),
+        doc.storage_path,
+    )
+    await db.execute(
+        delete(KnowledgeChunkORM).where(
+            KnowledgeChunkORM.document_id == doc.id,
+            KnowledgeChunkORM.organization_id == doc.organization_id,
+        )
+    )
+    await db.execute(
+        delete(KnowledgeIngestionJobORM).where(
+            KnowledgeIngestionJobORM.document_id == doc.id,
+            KnowledgeIngestionJobORM.organization_id == doc.organization_id,
+        )
+    )
+    await db.delete(doc)
+
+
 def _fmt_doc(d: KnowledgeDocumentORM) -> dict:
     return {
-        "id": d.id, "title": d.title, "content_type": d.content_type,
-        "status": d.status, "checksum": d.checksum,
-        "source_id": d.source_id, "organization_id": d.organization_id,
-        "created_at": d.created_at, "updated_at": d.updated_at,
+        "id": d.id,
+        "title": d.title,
+        "content_type": d.content_type,
+        "status": d.status,
+        "checksum": d.checksum,
+        "file_size_bytes": getattr(d, "file_size_bytes", None),
+        "storage_provider": getattr(d, "storage_provider", "local"),
+        "error_message": getattr(d, "error_message", None),
+        "source_id": d.source_id,
+        "organization_id": d.organization_id,
+        "created_at": d.created_at,
+        "updated_at": d.updated_at,
     }

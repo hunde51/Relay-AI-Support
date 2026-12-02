@@ -43,6 +43,56 @@ def get_current_user(request: Request):
     return user
 
 
+async def require_portal_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Require a verified Bearer JWT backed by an active UserORM + OrganizationORM."""
+    token_user = getattr(request.state, "current_user", None)
+    if not token_user or not token_user.get("user_id") or not token_user.get("organization_id"):
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    user_id = token_user["user_id"]
+    org_id = token_user["organization_id"]
+
+    user_res = await db.execute(
+        select(UserORM).where(
+            UserORM.id == user_id,
+            UserORM.organization_id == org_id,
+            UserORM.is_active == True,  # noqa: E712
+        )
+    )
+    user = user_res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or inactive organization membership")
+
+    org_res = await db.execute(select(OrganizationORM).where(OrganizationORM.id == org_id))
+    org = org_res.scalar_one_or_none()
+    if not org:
+        raise HTTPException(status_code=401, detail="Organization not found")
+
+    return {
+        "auth_method": "jwt",
+        "user_id": user.id,
+        "organization_id": user.organization_id,
+        "role": user.role,
+        "email": user.email,
+        "name": user.name,
+    }
+
+
+def require_portal_roles(*allowed_roles: str):
+    """Return a FastAPI dependency enforcing persisted company role permissions."""
+    async def _dep(current_user: dict = Depends(require_portal_user)) -> dict:
+        if current_user.get("role") not in allowed_roles:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Requires one of roles: {', '.join(allowed_roles)}",
+            )
+        return current_user
+    return _dep
+
+
 def optional_current_user(request: Request):
     return getattr(request.state, "current_user", None)
 
@@ -68,7 +118,7 @@ class DevTokenRequest(BaseModel):
 
 @router.post("/auth/token", response_model=TokenResponse)
 def issue_token(req: DevTokenRequest):
-    if getattr(settings, "ENVIRONMENT", "development").lower() == "production":
+    if getattr(settings, "ENVIRONMENT", "development").lower() not in ("development", "dev", "test"):
         raise HTTPException(status_code=404, detail="Not found")
     token = _make_jwt(req.user_id, req.organization_id, req.role)
     return {"access_token": token, "token_type": "bearer",

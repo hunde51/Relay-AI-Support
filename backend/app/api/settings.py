@@ -6,17 +6,17 @@ from typing import Optional
 
 from app.db.database import get_db
 from app.db.models import OrganizationORM, OrganizationSettingsORM, NotificationSettingsORM, IntegrationORM, WidgetKeyORM
-from app.api.auth import optional_current_user, get_current_user
-from app.core.tenant import resolve_org_id, assert_org_access
+from app.api.auth import require_portal_roles, require_portal_user
 from app.services import widget_key_service
 from app.services.billing_service import get_org_plan, get_org_limits, validate_plan, get_usage_vs_limits
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
+_SETTINGS_WRITE_ROLES = ("admin", "manager")
+
 
 class WorkspacePatch(BaseModel):
     name: Optional[str] = None
-    plan: Optional[str] = None
     region: Optional[str] = None
 
 
@@ -40,14 +40,21 @@ class NotificationPatch(BaseModel):
 
 
 @router.get("/workspace")
-async def get_workspace(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org = await _get_org(db, resolve_org_id(current_user))
+async def get_workspace(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org = await _get_org(db, current_user["organization_id"])
     return {"id": org.id, "name": org.name, "plan": org.plan, "region": org.region}
 
 
 @router.patch("/workspace")
-async def patch_workspace(data: WorkspacePatch, db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org = await _get_org(db, resolve_org_id(current_user))
+async def patch_workspace(
+    data: WorkspacePatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+):
+    org = await _get_org(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
         setattr(org, field, value)
     await db.commit()
@@ -58,7 +65,7 @@ async def patch_workspace(data: WorkspacePatch, db: AsyncSession = Depends(get_d
 @router.get("/plan")
 async def get_plan_settings(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
     """Return the org's current plan, limits, and usage vs limits."""
     org_id = current_user["organization_id"]
@@ -75,12 +82,9 @@ async def get_plan_settings(
 async def patch_plan_settings(
     data: PlanLimitPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
     """Update plan and/or limit fields. Admin only."""
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="admin role required")
-
     org_id = current_user["organization_id"]
 
     if data.plan is not None:
@@ -107,8 +111,11 @@ async def patch_plan_settings(
 
 
 @router.get("/ai")
-async def get_ai_settings(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    s = await _get_ai_settings(db, resolve_org_id(current_user))
+async def get_ai_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    s = await _get_ai_settings(db, current_user["organization_id"])
     return {
         "ai_enabled": s.ai_enabled,
         "auto_resolve_enabled": s.auto_resolve_enabled,
@@ -117,8 +124,12 @@ async def get_ai_settings(db: AsyncSession = Depends(get_db), current_user: dict
 
 
 @router.patch("/ai")
-async def patch_ai_settings(data: AIPatch, db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    s = await _get_ai_settings(db, resolve_org_id(current_user))
+async def patch_ai_settings(
+    data: AIPatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+):
+    s = await _get_ai_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
         setattr(s, field, value)
     await db.commit()
@@ -131,8 +142,11 @@ async def patch_ai_settings(data: AIPatch, db: AsyncSession = Depends(get_db), c
 
 
 @router.get("/notifications")
-async def get_notification_settings(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    s = await _get_notification_settings(db, resolve_org_id(current_user))
+async def get_notification_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    s = await _get_notification_settings(db, current_user["organization_id"])
     return {
         "email_digest_enabled": s.email_digest_enabled,
         "slack_alerts_enabled": s.slack_alerts_enabled,
@@ -141,8 +155,12 @@ async def get_notification_settings(db: AsyncSession = Depends(get_db), current_
 
 
 @router.patch("/notifications")
-async def patch_notification_settings(data: NotificationPatch, db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    s = await _get_notification_settings(db, resolve_org_id(current_user))
+async def patch_notification_settings(
+    data: NotificationPatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+):
+    s = await _get_notification_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
         setattr(s, field, value)
     await db.commit()
@@ -160,8 +178,11 @@ class IntegrationPatch(BaseModel):
 
 
 @router.get("/integrations")
-async def get_integrations(db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)):
-    org_id = resolve_org_id(current_user)
+async def get_integrations(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(IntegrationORM).where(IntegrationORM.organization_id == org_id)
     )
@@ -174,16 +195,20 @@ async def get_integrations(db: AsyncSession = Depends(get_db), current_user: dic
 
 @router.patch("/integrations/{integration_id}")
 async def patch_integration(
-    integration_id: str, data: IntegrationPatch, db: AsyncSession = Depends(get_db), current_user: dict | None = Depends(optional_current_user)
+    integration_id: str,
+    data: IntegrationPatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
 ):
-    result = await db.execute(select(IntegrationORM).where(IntegrationORM.id == integration_id))
+    result = await db.execute(
+        select(IntegrationORM).where(
+            IntegrationORM.id == integration_id,
+            IntegrationORM.organization_id == current_user["organization_id"],
+        )
+    )
     integration = result.scalar_one_or_none()
     if not integration:
         raise HTTPException(status_code=404, detail="Integration not found")
-    try:
-        assert_org_access(integration.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
     for field, value in data.model_dump(exclude_none=True).items():
         setattr(integration, field, value)
     await db.commit()
@@ -217,9 +242,8 @@ class WidgetKeyResponse(BaseModel):
 @router.get("/widget")
 async def list_widget_keys(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
 ):
-    _require_admin_or_manager(current_user)
     org_id = current_user["organization_id"]
     keys = await widget_key_service.list_widget_keys(db, org_id)
     return [
@@ -240,9 +264,8 @@ async def list_widget_keys(
 async def create_widget_key(
     data: WidgetKeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
 ):
-    _require_admin_or_manager(current_user)
     org_id = current_user["organization_id"]
     key, full_key = await widget_key_service.create_widget_key(
         db, org_id, data.name, allowed_origins=data.allowed_origins
@@ -263,9 +286,8 @@ async def update_widget_key_endpoint(
     key_id: str,
     data: WidgetKeyUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
 ):
-    _require_admin_or_manager(current_user)
     org_id = current_user["organization_id"]
     key = await widget_key_service.update_widget_key(
         db, key_id, org_id,
@@ -289,10 +311,8 @@ async def update_widget_key_endpoint(
 async def revoke_widget_key_endpoint(
     key_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="admin role required")
     org_id = current_user["organization_id"]
     ok = await widget_key_service.revoke_widget_key(db, key_id, org_id)
     if not ok:

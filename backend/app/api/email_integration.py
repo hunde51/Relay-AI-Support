@@ -7,13 +7,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import optional_current_user
-from app.core.tenant import assert_org_access, resolve_org_id
+from app.api.auth import require_portal_roles, require_portal_user
 from app.db.database import get_db
 from app.db.models import EmailIntegrationORM
 from app.services import email_service
 
 router = APIRouter(prefix="/settings/email", tags=["email"])
+
+_EMAIL_WRITE_ROLES = ("admin", "developer", "manager")
 
 
 class IntegrationResponse(BaseModel):
@@ -43,9 +44,9 @@ class ConnectRequest(BaseModel):
 @router.get("/integrations")
 async def list_integrations(
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     integrations = await email_service.get_integrations_for_org(db, org_id)
     return [
         IntegrationResponse(
@@ -66,9 +67,9 @@ async def list_integrations(
 
 @router.get("/gmail/auth")
 async def gmail_auth_url(
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     url = email_service.build_gmail_auth_url(state=org_id)
     return OAuthUrlResponse(url=url)
 
@@ -77,9 +78,9 @@ async def gmail_auth_url(
 async def gmail_callback(
     data: ConnectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     if data.state != org_id:
         raise HTTPException(status_code=403, detail="State mismatch")
 
@@ -115,9 +116,9 @@ async def gmail_callback(
 
 @router.get("/outlook/auth")
 async def outlook_auth_url(
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     url = email_service.build_outlook_auth_url(state=org_id)
     return OAuthUrlResponse(url=url)
 
@@ -126,9 +127,9 @@ async def outlook_auth_url(
 async def outlook_callback(
     data: ConnectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     if data.state != org_id:
         raise HTTPException(status_code=403, detail="State mismatch")
 
@@ -165,9 +166,9 @@ async def outlook_callback(
 async def get_integration(
     integration_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     integration = await email_service.get_integration(db, integration_id, org_id)
     if not integration:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -191,9 +192,9 @@ async def update_integration(
     integration_id: str,
     data: UpdateIntegrationRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     integration = await email_service.update_integration(db, integration_id, org_id, is_active=data.is_active)
     if not integration:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -215,9 +216,9 @@ async def update_integration(
 async def disconnect_integration(
     integration_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     ok = await email_service.disconnect_integration(db, integration_id, org_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Integration not found")
@@ -235,9 +236,9 @@ class PollResult(BaseModel):
 async def poll_integration(
     integration_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles(*_EMAIL_WRITE_ROLES)),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(EmailIntegrationORM).where(
             EmailIntegrationORM.id == integration_id,

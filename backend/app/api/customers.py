@@ -1,13 +1,13 @@
-from fastapi import APIRouter, HTTPException, Depends, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Optional
 
+from app.api.auth import require_portal_roles, require_portal_user
 from app.db.database import get_db
-from app.db.models import CustomerORM, TicketORM, TicketEventORM
-from app.api.auth import optional_current_user
-from app.core.tenant import resolve_org_id, assert_org_access
+from app.db.models import CustomerORM, TicketEventORM, TicketORM
 
 router = APIRouter(prefix="/customers", tags=["customers"])
 
@@ -19,10 +19,13 @@ class CustomerCreate(BaseModel):
     external_id: Optional[str] = None
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
-async def _get_or_404(db: AsyncSession, customer_id: str) -> CustomerORM:
-    result = await db.execute(select(CustomerORM).where(CustomerORM.id == customer_id))
+async def _get_or_404(db: AsyncSession, customer_id: str, organization_id: str) -> CustomerORM:
+    result = await db.execute(
+        select(CustomerORM).where(
+            CustomerORM.id == customer_id,
+            CustomerORM.organization_id == organization_id,
+        )
+    )
     c = result.scalar_one_or_none()
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -31,22 +34,24 @@ async def _get_or_404(db: AsyncSession, customer_id: str) -> CustomerORM:
 
 def _fmt(c: CustomerORM) -> dict:
     return {
-        "id": c.id, "name": c.name, "email": c.email,
-        "company": c.company, "external_id": c.external_id,
+        "id": c.id,
+        "name": c.name,
+        "email": c.email,
+        "company": c.company,
+        "external_id": c.external_id,
         "organization_id": c.organization_id,
-        "created_at": c.created_at, "updated_at": c.updated_at,
+        "created_at": c.created_at,
+        "updated_at": c.updated_at,
     }
 
-
-# ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.get("")
 async def list_customers(
     search: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    q = select(CustomerORM).where(CustomerORM.organization_id == resolve_org_id(current_user))
+    q = select(CustomerORM).where(CustomerORM.organization_id == current_user["organization_id"])
     if search:
         term = f"%{search}%"
         q = q.where(CustomerORM.name.ilike(term) | CustomerORM.email.ilike(term))
@@ -58,10 +63,10 @@ async def list_customers(
 async def create_customer(
     data: CustomerCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager", "agent")),
 ):
     c = CustomerORM(
-        organization_id=resolve_org_id(current_user),
+        organization_id=current_user["organization_id"],
         name=data.name,
         email=data.email,
         company=data.company,
@@ -77,13 +82,9 @@ async def create_customer(
 async def get_customer(
     customer_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    customer = await _get_or_404(db, customer_id)
-    try:
-        assert_org_access(customer.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    customer = await _get_or_404(db, customer_id, current_user["organization_id"])
     return _fmt(customer)
 
 
@@ -91,21 +92,24 @@ async def get_customer(
 async def get_customer_tickets(
     customer_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    customer = await _get_or_404(db, customer_id)
-    try:
-        assert_org_access(customer.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    org_id = current_user["organization_id"]
+    await _get_or_404(db, customer_id, org_id)
     result = await db.execute(
         select(TicketORM)
-        .where(TicketORM.customer_id == customer_id)
+        .where(TicketORM.customer_id == customer_id, TicketORM.organization_id == org_id)
         .order_by(TicketORM.created_at.desc())
     )
     return [
-        {"id": t.id, "title": t.title, "status": t.status,
-         "priority": t.priority, "category": t.category, "created_at": t.created_at}
+        {
+            "id": t.id,
+            "title": t.title,
+            "status": t.status,
+            "priority": t.priority,
+            "category": t.category,
+            "created_at": t.created_at,
+        }
         for t in result.scalars().all()
     ]
 
@@ -114,17 +118,14 @@ async def get_customer_tickets(
 async def get_customer_timeline(
     customer_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    customer = await _get_or_404(db, customer_id)
-    try:
-        assert_org_access(customer.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
+    org_id = current_user["organization_id"]
+    await _get_or_404(db, customer_id, org_id)
     result = await db.execute(
         select(TicketEventORM, TicketORM.title)
         .join(TicketORM, TicketEventORM.ticket_id == TicketORM.id)
-        .where(TicketORM.customer_id == customer_id)
+        .where(TicketORM.customer_id == customer_id, TicketORM.organization_id == org_id)
         .order_by(TicketEventORM.created_at.desc())
         .limit(50)
     )

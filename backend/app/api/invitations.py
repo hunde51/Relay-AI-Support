@@ -4,7 +4,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import get_current_user, _hash_password, _make_jwt
+from app.api.auth import require_portal_roles, require_portal_user, _hash_password, _make_jwt
 from app.db.database import get_db
 from app.db.models import (
     InvitationORM,
@@ -87,10 +87,9 @@ def _invite_response(inv: InvitationORM) -> InviteResponse:
 @router.get("")
 async def list_invitations(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "manager")),
 ):
     """List pending invitations for the organization (admin/manager only)."""
-    _require_admin_or_manager(current_user)
     org_id = current_user["organization_id"]
     invitations = await invitation_service.list_pending_invitations(db, org_id)
     return [_invite_response(i) for i in invitations]
@@ -101,10 +100,9 @@ async def create_invitation(
     data: InviteCreateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin", "manager")),
 ):
     """Send an invitation to join the organization (admin/manager only)."""
-    _require_admin_or_manager(current_user)
     org_id = current_user["organization_id"]
     user_id = current_user.get("user_id")
 
@@ -138,10 +136,9 @@ async def create_invitation(
 async def revoke_invitation(
     invitation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_roles("admin")),
 ):
     """Revoke a pending invitation (admin only)."""
-    _require_admin(current_user)
     org_id = current_user["organization_id"]
     ok = await invitation_service.revoke_invitation(db, invitation_id, org_id)
     if not ok:
@@ -203,10 +200,9 @@ async def accept_invitation(
 @router.get("/members")
 async def list_members(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    """List organization members (admin/manager only)."""
-    _require_admin_or_manager(current_user)
+    """List organization members."""
     org_id = current_user["organization_id"]
     members = await invitation_service.list_members(db, org_id)
     return [

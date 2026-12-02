@@ -1,12 +1,12 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import optional_current_user
-from app.core.tenant import resolve_org_id, assert_org_access
+from app.api.auth import require_portal_user
 from app.db.database import get_db
 from app.db.models import NotificationORM
-
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -14,13 +14,14 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 @router.get("")
 async def list_notifications(
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    org_id = resolve_org_id(current_user)
+    org_id = current_user["organization_id"]
     result = await db.execute(
         select(NotificationORM)
         .where(NotificationORM.organization_id == org_id)
         .order_by(NotificationORM.created_at.desc())
+        .limit(50)
     )
     return [
         {
@@ -41,18 +42,18 @@ async def list_notifications(
 async def mark_notification_read(
     notification_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict | None = Depends(optional_current_user),
+    current_user: dict = Depends(require_portal_user),
 ):
-    result = await db.execute(select(NotificationORM).where(NotificationORM.id == notification_id))
+    org_id = current_user["organization_id"]
+    result = await db.execute(
+        select(NotificationORM).where(
+            NotificationORM.id == notification_id,
+            NotificationORM.organization_id == org_id,
+        )
+    )
     notification = result.scalar_one_or_none()
     if not notification:
         raise HTTPException(status_code=404, detail="Notification not found")
-    try:
-        assert_org_access(notification.organization_id, current_user)
-    except PermissionError:
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    from datetime import UTC, datetime
 
     notification.read_at = datetime.now(UTC).replace(tzinfo=None)
     await db.commit()
