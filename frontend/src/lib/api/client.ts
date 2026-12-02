@@ -310,6 +310,8 @@ export type ApiRequestSummary = {
   avg_latency_ms: number | null;
   top_routes: { method: string; path: string; count: number }[];
 };
+
+export type SignupRequest = {
   org_name: string;
   admin_email: string;
   admin_name: string;
