@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     PLATFORM_ADMIN_SECRET: str = "dev-only-platform-admin-secret-32ch"
     # Comma-separated bootstrap admin: "email:name:password" (dev/init only)
     PLATFORM_ADMIN_BOOTSTRAP: str = ""
+    # Seed credentials — read only by seed.py, never used at request time
+    PLATFORM_ADMIN_EMAIL: str = ""
+    PLATFORM_ADMIN_NAME: str = "Platform Admin"
+    PLATFORM_ADMIN_PASSWORD: str = ""
     STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024
@@ -89,6 +93,9 @@ except Exception as e:
         ENVIRONMENT = "development"
         PLATFORM_ADMIN_SECRET = "dev-only-platform-admin-secret-32ch"
         PLATFORM_ADMIN_BOOTSTRAP = ""
+        PLATFORM_ADMIN_EMAIL = ""
+        PLATFORM_ADMIN_NAME = "Platform Admin"
+        PLATFORM_ADMIN_PASSWORD = ""
         STORAGE_BACKEND = "local"
         UPLOAD_DIR = "uploads"
         MAX_UPLOAD_BYTES = 10 * 1024 * 1024

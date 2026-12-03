@@ -1,28 +1,64 @@
-"""Seed a default organization so the app works without auth."""
+"""Seed script for development and initial deployment.
+
+Runs idempotently — safe to call on every startup or manually.
+
+What it seeds
+─────────────
+1. Platform admin account (credentials from .env)
+   • PLATFORM_ADMIN_EMAIL
+   • PLATFORM_ADMIN_NAME
+   • PLATFORM_ADMIN_PASSWORD
+
+The old default-org seed has been removed. Production organizations are
+created through the signup flow, never from a shared seed record.
+
+Usage
+─────
+  python -m app.db.seed          # run directly
+  Called automatically at startup via main.py lifespan
+"""
 import asyncio
+import sys
+
 from sqlalchemy import select
+
+from app.core.config import settings
 from app.db.database import SessionLocal
-from app.db.models import OrganizationORM, OrganizationSettingsORM, NotificationSettingsORM
-
-DEFAULT_ORG_ID = "ORG-DEFAULT000000"
-DEFAULT_ORG_SLUG = "default"
+from app.models.platform_admin import PlatformAdminORM
+from app.services.platform_admin_service import create_admin, get_admin_by_email
 
 
-async def seed():
+async def seed_platform_admin() -> None:
+    email = (settings.PLATFORM_ADMIN_EMAIL or "").strip()
+    name = (settings.PLATFORM_ADMIN_NAME or "Platform Admin").strip()
+    password = (settings.PLATFORM_ADMIN_PASSWORD or "").strip()
+
+    if not email or not password:
+        print(
+            "[seed] PLATFORM_ADMIN_EMAIL or PLATFORM_ADMIN_PASSWORD not set — "
+            "skipping platform admin seed."
+        )
+        return
+
     async with SessionLocal() as db:
-        existing = await db.execute(select(OrganizationORM).where(OrganizationORM.id == DEFAULT_ORG_ID))
-        if existing.scalar_one_or_none():
-            print("Default org already exists — skipping seed.")
+        existing = await get_admin_by_email(db, email)
+        if existing:
+            print(f"[seed] Platform admin already exists ({email}) — skipping.")
             return
 
-        org = OrganizationORM(id=DEFAULT_ORG_ID, name="RelayAI Support", slug=DEFAULT_ORG_SLUG)
-        db.add(org)
-        await db.flush()  # persist org before FK-dependent rows
-        db.add(OrganizationSettingsORM(organization_id=DEFAULT_ORG_ID))
-        db.add(NotificationSettingsORM(organization_id=DEFAULT_ORG_ID))
-        await db.commit()
-        print(f"Seeded default org: {DEFAULT_ORG_ID}")
+        admin = await create_admin(
+            db,
+            email=email,
+            name=name,
+            password=password,
+            permissions=["read", "write", "suspend", "plan", "audit"],
+        )
+        print(f"[seed] Created platform admin: {admin.email} (id={admin.id})")
+
+
+async def run() -> None:
+    await seed_platform_admin()
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    asyncio.run(run())

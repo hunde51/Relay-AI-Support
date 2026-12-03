@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi.responses import HTMLResponse
@@ -26,9 +27,18 @@ from app.api.stripe_webhook import router as stripe_router
 from app.api.platform_admin import router as platform_admin_router
 from app.core.middleware import AuthMiddleware, StructuredLogMiddleware, RateLimitMiddleware, UsageTrackingMiddleware
 from app.core.metrics import request_duration
+from app.db.seed import run as run_seed
 import time
 
-app = FastAPI(title="RelayAI Support API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Run idempotent seed on every startup (safe — skips if already seeded)
+    await run_seed()
+    yield
+
+
+app = FastAPI(title="RelayAI Support API", lifespan=lifespan)
 
 @app.get("/")
 def root():
