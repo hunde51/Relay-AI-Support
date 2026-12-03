@@ -38,7 +38,55 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="RelayAI Support API", lifespan=lifespan)
+app = FastAPI(
+    title="RelayAI Support API",
+    lifespan=lifespan,
+    swagger_ui_parameters={"persistAuthorization": True},
+)
+
+
+def _custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+    schema = get_openapi(
+        title=app.title,
+        version="1.0.0",
+        routes=app.routes,
+    )
+    # Add Bearer security scheme so Swagger shows the Authorize button
+    schema.setdefault("components", {})
+    schema["components"]["securitySchemes"] = {
+        "BearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": (
+                "Paste your JWT token without the 'Bearer' prefix. "
+                "Get a platform-admin token from POST /platform-admin/api/auth/login. "
+                "Get a portal token from POST /auth/login."
+            ),
+        }
+    }
+    # Public endpoints — no auth required, no lock in Swagger
+    public_paths = {
+        "/", "/health", "/metrics", "/widget.js",
+        "/auth/login", "/auth/token", "/auth/forgot-password",
+        "/auth/reset-password", "/auth/reset-password/validate",
+        "/organizations",
+        "/platform-admin/api/auth/login",
+        "/platform-admin/api/bootstrap",
+        "/invitations/validate/{token}", "/invitations/accept",
+    }
+    for path, ops in schema.get("paths", {}).items():
+        for operation in ops.values():
+            if path not in public_paths:
+                operation.setdefault("security", [{"BearerAuth": []}])
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = _custom_openapi  # type: ignore
 
 @app.get("/")
 def root():
