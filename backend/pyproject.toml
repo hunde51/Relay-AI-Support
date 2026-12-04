@@ -42,4 +42,13 @@ entrypoint = "main:app"
 dev = [
     "httpx>=0.28.1",
     "pytest>=9.0.0",
+    "pytest-asyncio>=0.24.0",
+    "anyio>=4.0.0",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = [
+    "infra: marks tests that require live infrastructure services (deselect with '-m not infra')",
+]
+testpaths = ["tests"]

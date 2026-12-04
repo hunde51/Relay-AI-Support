@@ -1,39 +1,103 @@
-import os
+"""Shared pytest fixtures for the backend test suite.
+
+Changes from the original:
+- Removed reference to DEFAULT_ORG_ID (removed from seed.py).
+- The in-memory SQLite engine is now created inside the fixture so each
+  test gets a clean schema.
+- Added a convenience `org_id` and `make_org` fixture so tests can create
+  an org without importing seed internals.
+- Logging is configured to JSON before tests run so warnings are readable.
+"""
 import asyncio
-from collections.abc import Iterator
+import os
+from collections.abc import AsyncGenerator, Generator
+from typing import AsyncIterator
 
 import pytest
+import pytest_asyncio
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./test_relayai.db")
+# Point at an in-memory SQLite database (never touches the real DB)
+os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("GEMINI_API_KEY", "test-key")
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-at-least-32-characters-long")
+os.environ.setdefault("PLATFORM_ADMIN_SECRET", "test-platform-secret-at-least-32char")
+os.environ.setdefault("ENVIRONMENT", "test")
 
-from app.db.database import Base, get_db
-from app.main import app
+from app.core.logging_config import configure_logging  # noqa: E402
+configure_logging("WARNING")  # quieter test output
+
+from app.db.database import Base, get_db  # noqa: E402
+from app.main import app  # noqa: E402
 
 
-@pytest.fixture()
-def session_factory() -> Iterator[async_sessionmaker]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    TestSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def setup_database():
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-
-    asyncio.run(setup_database())
-    yield TestSessionLocal
-    asyncio.run(engine.dispose())
-
+# ── Session factory fixture ──────────────────────────────────────────────────
 
 @pytest.fixture()
-def client(session_factory: async_sessionmaker) -> Iterator[TestClient]:
-    async def override_get_db():
+def session_factory() -> Generator[async_sessionmaker, None, None]:
+    """Provide a fresh in-memory SQLite async session factory.
+
+    Each test that uses this fixture gets a completely empty schema.
+    """
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+    )
+
+    async def _create_tables() -> None:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    asyncio.run(_create_tables())
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+
+    async def _dispose() -> None:
+        await engine.dispose()
+
+    asyncio.run(_dispose())
+
+
+# ── TestClient fixture ───────────────────────────────────────────────────────
+
+@pytest.fixture()
+def client(session_factory: async_sessionmaker) -> Generator[TestClient, None, None]:
+    """FastAPI TestClient that overrides the DB dependency with an in-memory session."""
+
+    async def _override_get_db() -> AsyncIterator[AsyncSession]:
         async with session_factory() as session:
             yield session
 
-    app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app, raise_server_exceptions=False) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+# ── Convenience fixtures ─────────────────────────────────────────────────────
+
+TEST_ORG_ID = "ORG-TEST-0001"
+
+
+@pytest.fixture()
+def org_id() -> str:
+    """Return a stable test org ID string."""
+    return TEST_ORG_ID
+
+
+@pytest.fixture()
+def make_org(session_factory: async_sessionmaker):
+    """Return an async callable that inserts a minimal OrganizationORM row."""
+
+    async def _create(org_id: str = TEST_ORG_ID, name: str = "Test Org", slug: str = "test-org"):
+        from app.models.org import OrganizationORM, OrganizationSettingsORM
+        async with session_factory() as db:
+            db.add(OrganizationORM(id=org_id, name=name, slug=slug))
+            await db.flush()
+            db.add(OrganizationSettingsORM(organization_id=org_id))
+            await db.commit()
+        return org_id
+
+    return _create

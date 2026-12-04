@@ -27,15 +27,53 @@ from app.api.stripe_webhook import router as stripe_router
 from app.api.platform_admin import router as platform_admin_router
 from app.core.middleware import AuthMiddleware, StructuredLogMiddleware, RateLimitMiddleware, UsageTrackingMiddleware
 from app.core.metrics import request_duration
+from app.core.logging_config import configure_logging
 from app.db.seed import run as run_seed
 import time
+import logging
+
+# Configure structured JSON logging before anything else logs
+configure_logging()
+logger = logging.getLogger("app.startup")
+
+_DEV_SECRETS = {
+    "dev-only-jwt-secret-change-me-32chars",
+    "dev-only-platform-admin-secret-32ch",
+}
+
+
+def _assert_production_secrets() -> None:
+    """Fail fast if production is started with known development placeholder secrets."""
+    from app.core.config import settings
+    env = settings.ENVIRONMENT.lower()
+    if env not in ("production", "staging"):
+        return
+    if settings.JWT_SECRET in _DEV_SECRETS:
+        raise RuntimeError(
+            "JWT_SECRET is set to a development placeholder. "
+            "Generate a real secret before deploying to production."
+        )
+    if settings.PLATFORM_ADMIN_SECRET in _DEV_SECRETS:
+        raise RuntimeError(
+            "PLATFORM_ADMIN_SECRET is set to a development placeholder. "
+            "Generate a real secret before deploying to production."
+        )
+    if not settings.QDRANT_URL:
+        raise RuntimeError(
+            "QDRANT_URL must be set in production. "
+            "The local .qdrant file path fallback is not available in production."
+        )
+    logger.info("startup_checks=passed environment=%s", env)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _assert_production_secrets()
+    logger.info("startup event=lifespan_start")
     # Run idempotent seed on every startup (safe — skips if already seeded)
     await run_seed()
     yield
+    logger.info("startup event=lifespan_shutdown")
 
 
 app = FastAPI(
@@ -150,7 +188,89 @@ async def serve_widget_js():
 
 @app.get("/health")
 def health():
+    """Liveness probe — process is alive."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+async def health_ready():
+    """Readiness probe — verifies every required dependency is reachable.
+
+    Returns 200 when all checks pass, 503 when any check fails.
+    The response body lists the status of each dependency so operators
+    can tell at a glance which one is down.
+    """
+    import asyncio
+    from fastapi.responses import JSONResponse
+
+    checks: dict[str, str] = {}
+    failed = False
+
+    # ── PostgreSQL ────────────────────────────────────────────────────────────
+    try:
+        from sqlalchemy import text
+        from app.db.database import SessionLocal
+        async with SessionLocal() as db:
+            await db.execute(text("SELECT 1"))
+        checks["postgres"] = "ok"
+    except Exception as exc:
+        checks["postgres"] = f"error: {exc}"
+        failed = True
+
+    # ── Redis ─────────────────────────────────────────────────────────────────
+    try:
+        from app.core.config import settings
+        if settings.REDIS_URL:
+            import redis.asyncio as aioredis  # type: ignore
+            r = aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=3)
+            await r.ping()
+            await r.aclose()
+            checks["redis"] = "ok"
+        else:
+            checks["redis"] = "not_configured"
+    except Exception as exc:
+        checks["redis"] = f"error: {exc}"
+        failed = True
+
+    # ── Qdrant ────────────────────────────────────────────────────────────────
+    try:
+        from app.core.config import settings
+        if settings.QDRANT_URL:
+            import httpx
+            async with httpx.AsyncClient(timeout=5) as client:
+                resp = await client.get(f"{settings.QDRANT_URL}/healthz")
+            if resp.status_code == 200:
+                checks["qdrant"] = "ok"
+            else:
+                checks["qdrant"] = f"error: HTTP {resp.status_code}"
+                failed = True
+        else:
+            checks["qdrant"] = "local_fallback"
+    except Exception as exc:
+        checks["qdrant"] = f"error: {exc}"
+        failed = True
+
+    # ── Alembic migration state ───────────────────────────────────────────────
+    try:
+        from sqlalchemy import text
+        from app.db.database import SessionLocal
+        async with SessionLocal() as db:
+            result = await db.execute(
+                text("SELECT version_num FROM alembic_version LIMIT 1")
+            )
+            row = result.fetchone()
+            checks["migrations"] = row[0] if row else "no_migration_run"
+    except Exception as exc:
+        checks["migrations"] = f"error: {exc}"
+        # Migration table missing is a warning, not fatal for the readiness check
+        # (the migrate service handles it before backend starts)
+
+    status_code = 503 if failed else 200
+    body = {
+        "status": "degraded" if failed else "ready",
+        "checks": checks,
+    }
+    return JSONResponse(content=body, status_code=status_code)
 
 
 @app.get("/metrics")

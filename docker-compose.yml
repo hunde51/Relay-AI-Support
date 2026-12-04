@@ -1,45 +1,59 @@
+# RelayAI — Docker Compose
+#
+# Prerequisites:
+#   cp .env.example .env   # and fill in real secrets
+#   docker compose up --build
+#
+# Services and startup order:
+#   db + redis + qdrant  →  migrate  →  backend + celery_worker  →  frontend
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://relayai:relayai@db:5432/relayai
+  REDIS_URL: redis://redis:6379/0
+  QDRANT_URL: http://qdrant:6333
+  JWT_SECRET: ${JWT_SECRET}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  PLATFORM_ADMIN_SECRET: ${PLATFORM_ADMIN_SECRET}
+  PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
+  PLATFORM_ADMIN_NAME: ${PLATFORM_ADMIN_NAME:-Platform Admin}
+  PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  EMAIL_FROM: ${EMAIL_FROM:-noreply@example.com}
+  EMAIL_ENCRYPTION_KEY: ${EMAIL_ENCRYPTION_KEY:-}
+  GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}
+  GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+  OUTLOOK_CLIENT_ID: ${OUTLOOK_CLIENT_ID:-}
+  OUTLOOK_CLIENT_SECRET: ${OUTLOOK_CLIENT_SECRET:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_PRICE_TO_PLAN: ${STRIPE_PRICE_TO_PLAN:-}
+  STORAGE_BACKEND: local
+  UPLOAD_DIR: /app/uploads
+
 services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://relayai:relayai@db:5432/relayai
-      - REDIS_URL=redis://redis:6379/0
-      - JWT_SECRET=${JWT_SECRET:-dev-only-jwt-secret-change-me-32chars}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    restart: unless-stopped
+
+  # ── Infrastructure ──────────────────────────────────────────────────────────
 
   db:
     image: postgres:16-alpine
     environment:
-      - POSTGRES_USER=relayai
-      - POSTGRES_PASSWORD=relayai
-      - POSTGRES_DB=relayai
+      POSTGRES_USER: relayai
+      POSTGRES_PASSWORD: relayai
+      POSTGRES_DB: relayai
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U relayai -d relayai"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
       start_period: 10s
     restart: unless-stopped
 
@@ -47,63 +61,150 @@ services:
     image: redis:7-alpine
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.6
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:6333/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  # ── Database migration (runs once, then exits) ──────────────────────────────
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: alembic upgrade head
+    environment:
+      <<: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # ── Application ─────────────────────────────────────────────────────────────
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    # Override the default CMD so the backend does NOT re-run migrations
+    # (the 'migrate' service already did that).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    ports:
+      - "8000:8000"
+    environment:
+      <<: *backend-env
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
 
   celery_worker:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    command: celery -A app.background.celery_app worker --loglevel=info --concurrency=4
-    env_file:
-      - .env
+    command: >
+      celery -A app.background.celery_app worker
+        --loglevel=info
+        --concurrency=4
+        --queues=celery
+        --hostname=worker@%h
     environment:
-      - DATABASE_URL=postgresql+asyncpg://relayai:relayai@db:5432/relayai
-      - REDIS_URL=redis://redis:6379/0
-      - JWT_SECRET=${JWT_SECRET:-dev-only-jwt-secret-change-me-32chars}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      <<: *backend-env
+    volumes:
+      - uploads:/app/uploads
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.background.celery_app inspect ping -d worker@$$HOSTNAME --timeout 5 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
-  qdrant:
-    image: qdrant/qdrant:latest
-    ports:
-      - "6333:6333"
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: >
+      celery -A app.background.celery_app beat
+        --loglevel=info
+        --scheduler celery.beat:PersistentScheduler
+    environment:
+      <<: *backend-env
     volumes:
-      - qdrant_data:/qdrant/storage
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
+      - celerybeat_schedule:/app/celerybeat
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     ports:
-      - "5173:5173"
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5173/health"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/ || exit 1"]
       interval: 15s
       timeout: 5s
-      retries: 3
+      retries: 4
       start_period: 30s
     restart: unless-stopped
 
 volumes:
   pgdata:
+  redis_data:
   qdrant_data:
+  uploads:
+  celerybeat_schedule:
