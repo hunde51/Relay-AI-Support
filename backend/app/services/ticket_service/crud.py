@@ -25,7 +25,8 @@ async def create_ticket(
         db, data, current_user=current_user, source=source, customer_id=customer_id,
         organization_id=org_id,
     )
-    await manager.broadcast_ticket({"event": "ticket_created", "ticket_id": ticket.id, "status": ticket.status})
+    if org_id:
+        await manager.broadcast_ticket(org_id, {"event": "ticket_created", "ticket_id": ticket.id, "status": ticket.status})
     await _fire_webhook(db, ticket, "ticket.created")
     if org_id:
         await increment_tickets_created(db, org_id)
@@ -43,6 +44,6 @@ async def get_ticket(db: AsyncSession, ticket_id: str):
 async def update_ticket(db: AsyncSession, ticket_id: str, data: TicketUpdate):
     ticket = await ticket_repository.update(db, ticket_id, data)
     if ticket:
-        await manager.broadcast_ticket({"event": "ticket_updated", "ticket_id": ticket.id, "status": ticket.status})
+        await manager.broadcast_ticket(ticket.organization_id or "", {"event": "ticket_updated", "ticket_id": ticket.id, "status": ticket.status})
         await _fire_webhook(db, ticket, "ticket.updated")
     return ticket

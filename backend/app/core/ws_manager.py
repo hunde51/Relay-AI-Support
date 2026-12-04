@@ -1,72 +1,117 @@
-from fastapi import WebSocket
+"""WebSocket connection manager — org-scoped broadcasts.
+
+Every ticket event, AI stream, and notification is scoped to a single
+organization. A user from Org A cannot receive Org B's events.
+
+Design
+------
+- Ticket clients register with their org_id.
+- AI stream clients register with (org_id, ticket_id).
+- Notification clients register with (org_id, user_id).
+- Widget clients authenticate via a signed session token that embeds
+  the ticket_id and org_id; they register with (org_id, ticket_id).
+
+No broadcast method accepts an unscoped payload — every caller must
+supply the org_id so the manager can restrict delivery.
+"""
+from __future__ import annotations
+
 import json
+import logging
+from collections import defaultdict
+
+from fastapi import WebSocket
+
+logger = logging.getLogger("app.ws")
 
 
 class ConnectionManager:
-    def __init__(self):
-        self._ticket_clients: list[WebSocket] = []
-        self._ai_clients: dict[str, list[WebSocket]] = {}  # ticket_id → clients
-        self._notification_clients: list[WebSocket] = []
-        self._widget_clients: dict[str, list[WebSocket]] = {}  # ticket_id → widget visitor clients
+    def __init__(self) -> None:
+        # org_id -> list[WebSocket]
+        self._ticket_clients: dict[str, list[WebSocket]] = defaultdict(list)
+        # (org_id, ticket_id) -> list[WebSocket]
+        self._ai_clients: dict[tuple[str, str], list[WebSocket]] = defaultdict(list)
+        # (org_id, user_id) -> list[WebSocket]
+        self._notification_clients: dict[tuple[str, str], list[WebSocket]] = defaultdict(list)
+        # (org_id, ticket_id) -> list[WebSocket]
+        self._widget_clients: dict[tuple[str, str], list[WebSocket]] = defaultdict(list)
 
-    async def connect_tickets(self, ws: WebSocket):
+    # ── Connect / disconnect ─────────────────────────────────────────────────
+
+    async def connect_tickets(self, ws: WebSocket, org_id: str) -> None:
         await ws.accept()
-        self._ticket_clients.append(ws)
+        self._ticket_clients[org_id].append(ws)
 
-    def disconnect_tickets(self, ws: WebSocket):
-        self._ticket_clients.remove(ws)
+    def disconnect_tickets(self, ws: WebSocket, org_id: str) -> None:
+        clients = self._ticket_clients.get(org_id, [])
+        if ws in clients:
+            clients.remove(ws)
 
-    async def connect_ai(self, ws: WebSocket, ticket_id: str):
+    async def connect_ai(self, ws: WebSocket, org_id: str, ticket_id: str) -> None:
         await ws.accept()
-        self._ai_clients.setdefault(ticket_id, []).append(ws)
+        self._ai_clients[(org_id, ticket_id)].append(ws)
 
-    def disconnect_ai(self, ws: WebSocket, ticket_id: str):
-        if ticket_id in self._ai_clients:
-            self._ai_clients[ticket_id].remove(ws)
+    def disconnect_ai(self, ws: WebSocket, org_id: str, ticket_id: str) -> None:
+        clients = self._ai_clients.get((org_id, ticket_id), [])
+        if ws in clients:
+            clients.remove(ws)
 
-    async def connect_widget(self, ws: WebSocket, ticket_id: str):
+    async def connect_notifications(self, ws: WebSocket, org_id: str, user_id: str) -> None:
         await ws.accept()
-        self._widget_clients.setdefault(ticket_id, []).append(ws)
+        self._notification_clients[(org_id, user_id)].append(ws)
 
-    def disconnect_widget(self, ws: WebSocket, ticket_id: str):
-        if ticket_id in self._widget_clients:
-            clients = self._widget_clients[ticket_id]
-            if ws in clients:
-                clients.remove(ws)
+    def disconnect_notifications(self, ws: WebSocket, org_id: str, user_id: str) -> None:
+        clients = self._notification_clients.get((org_id, user_id), [])
+        if ws in clients:
+            clients.remove(ws)
 
-    async def connect_notifications(self, ws: WebSocket):
+    async def connect_widget(self, ws: WebSocket, org_id: str, ticket_id: str) -> None:
         await ws.accept()
-        self._notification_clients.append(ws)
+        self._widget_clients[(org_id, ticket_id)].append(ws)
 
-    def disconnect_notifications(self, ws: WebSocket):
-        if ws in self._notification_clients:
-            self._notification_clients.remove(ws)
+    def disconnect_widget(self, ws: WebSocket, org_id: str, ticket_id: str) -> None:
+        clients = self._widget_clients.get((org_id, ticket_id), [])
+        if ws in clients:
+            clients.remove(ws)
 
-    async def broadcast_ticket(self, data: dict):
-        for ws in list(self._ticket_clients):
-            await ws.send_text(json.dumps(data))
+    # ── Broadcast (org-scoped) ───────────────────────────────────────────────
 
-    async def broadcast_notification(self, data: dict):
-        for ws in list(self._notification_clients):
-            await ws.send_text(json.dumps(data))
+    async def broadcast_ticket(self, org_id: str, data: dict) -> None:
+        """Send a ticket event to all portal clients in this org only."""
+        payload = json.dumps(data)
+        for ws in list(self._ticket_clients.get(org_id, [])):
+            await _safe_send(ws, payload)
 
-    async def stream_ai_step(self, ticket_id: str, step: dict):
-        for ws in list(self._ai_clients.get(ticket_id, [])):
-            await ws.send_text(json.dumps(step))
-        for ws in list(self._widget_clients.get(ticket_id, [])):
-            await ws.send_text(json.dumps(step))
+    async def broadcast_notification(self, org_id: str, user_id: str, data: dict) -> None:
+        """Send a notification to a specific user in this org."""
+        payload = json.dumps(data)
+        for ws in list(self._notification_clients.get((org_id, user_id), [])):
+            await _safe_send(ws, payload)
 
-    async def stream_tool_call(self, ticket_id: str, call: dict):
-        """Stream tool call events to AI clients for a ticket."""
-        for ws in list(self._ai_clients.get(ticket_id, [])):
-            await ws.send_text(json.dumps({"tool_call": call}))
-        for ws in list(self._widget_clients.get(ticket_id, [])):
-            await ws.send_text(json.dumps({"tool_call": call}))
+    async def stream_ai_step(self, org_id: str, ticket_id: str, step: dict) -> None:
+        """Stream an AI step event to portal + widget clients for this ticket."""
+        payload = json.dumps(step)
+        for ws in list(self._ai_clients.get((org_id, ticket_id), [])):
+            await _safe_send(ws, payload)
+        for ws in list(self._widget_clients.get((org_id, ticket_id), [])):
+            await _safe_send(ws, payload)
 
-    async def stream_widget_event(self, ticket_id: str, event: dict):
-        """Stream an event to widget clients for a ticket."""
-        for ws in list(self._widget_clients.get(ticket_id, [])):
-            await ws.send_text(json.dumps(event))
+    async def stream_tool_call(self, org_id: str, ticket_id: str, call: dict) -> None:
+        payload = json.dumps({"tool_call": call})
+        for ws in list(self._ai_clients.get((org_id, ticket_id), [])):
+            await _safe_send(ws, payload)
+
+    async def stream_widget_event(self, org_id: str, ticket_id: str, event: dict) -> None:
+        payload = json.dumps(event)
+        for ws in list(self._widget_clients.get((org_id, ticket_id), [])):
+            await _safe_send(ws, payload)
+
+
+async def _safe_send(ws: WebSocket, payload: str) -> None:
+    try:
+        await ws.send_text(payload)
+    except Exception as exc:
+        logger.debug("ws send failed: %s", exc)
 
 
 manager = ConnectionManager()
