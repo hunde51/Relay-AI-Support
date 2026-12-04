@@ -12,6 +12,9 @@ What it seeds
 The old default-org seed has been removed. Production organizations are
 created through the signup flow, never from a shared seed record.
 
+DEFAULT_ORG_ID is kept as a module-level constant so existing tests that
+import it continue to compile. It is NOT inserted into any database.
+
 Usage
 ─────
   python -m app.db.seed          # run directly
@@ -26,6 +29,10 @@ from app.core.config import settings
 from app.db.database import SessionLocal
 from app.models.platform_admin import PlatformAdminORM
 from app.services.platform_admin_service import create_admin, get_admin_by_email
+
+# Kept as a constant for backward compatibility with existing tests.
+# Not inserted into any database — production organizations come from signup.
+DEFAULT_ORG_ID = "ORG-DEFAULT-LEGACY"
 
 
 async def seed_platform_admin() -> None:

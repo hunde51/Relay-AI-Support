@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator
+import os
 import sys
 
 
@@ -50,7 +51,11 @@ class Settings(BaseSettings):
     STRIPE_WEBHOOK_SECRET: str = ""
     STRIPE_PRICE_TO_PLAN: str = ""  # comma-separated: price_id:plan,price_id2:plan2
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        # Allow tests to suppress .env file loading by setting ENV_FILE=none
+        env_file=None if os.environ.get("ENV_FILE") == "none" else ".env",
+        extra="ignore",
+    )
 
     @field_validator("JWT_SECRET")
     def jwt_must_be_strong(cls, v: str):

@@ -27,7 +27,9 @@ class AIPatch(BaseModel):
 
 
 class PlanLimitPatch(BaseModel):
-    plan: Optional[str] = None
+    # Plan name is intentionally NOT here — only the platform admin can change
+    # a company's plan (via POST /platform-admin/api/companies/{id}/plan).
+    # Customers can only read their plan via GET /settings/plan.
     monthly_ticket_limit: Optional[int] = None
     api_rate_limit: Optional[int] = None
     max_knowledge_docs: Optional[int] = None
@@ -84,22 +86,20 @@ async def patch_plan_settings(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_portal_roles("admin")),
 ):
-    """Update plan and/or limit fields. Admin only."""
+    """Update org-level quota overrides. Admin only.
+
+    NOTE: The plan name itself can only be changed by a platform admin via
+    POST /platform-admin/api/companies/{id}/plan.
+    Attempts to change the plan via this endpoint are silently ignored
+    because PlanLimitPatch no longer carries a 'plan' field.
+    """
     org_id = current_user["organization_id"]
 
-    if data.plan is not None:
-        try:
-            validate_plan(data.plan)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
-        org = await _get_org(db, org_id)
-        org.plan = data.plan
-
-    settings = await _get_ai_settings(db, org_id)
+    settings_obj = await _get_ai_settings(db, org_id)
     for field in ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs"):
         val = getattr(data, field, None)
         if val is not None:
-            setattr(settings, field, val)
+            setattr(settings_obj, field, val)
 
     await db.commit()
 
@@ -327,13 +327,14 @@ def _require_admin_or_manager(user: dict):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 async def _get_org(db: AsyncSession, org_id: str) -> OrganizationORM:
+    """Return the OrganizationORM for the given org_id.
+
+    NEVER auto-creates an org. Missing org_id is always a caller/auth error.
+    """
     result = await db.execute(select(OrganizationORM).where(OrganizationORM.id == org_id))
     org = result.scalar_one_or_none()
     if not org:
-        org = OrganizationORM(id=org_id, name="RelayAI Support", slug="default" if org_id == "ORG-DEFAULT000000" else org_id.lower().replace("ORG-", "org-").replace("_", "-"))
-        db.add(org)
-        await db.commit()
-        await db.refresh(org)
+        raise HTTPException(status_code=404, detail="Organization not found")
     return org
 
 
