@@ -27,6 +27,7 @@ from app.api.stripe_webhook import router as stripe_router
 from app.api.platform_admin import router as platform_admin_router
 from app.core.middleware import AuthMiddleware, StructuredLogMiddleware, RateLimitMiddleware, UsageTrackingMiddleware
 from app.core.metrics import request_duration
+from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.db.seed import run as run_seed
 import time
@@ -176,9 +177,16 @@ async def _prometheus_duration(request: Request, call_next):
 
 app.add_middleware(
     CORSMiddleware,
+    # Dev: localhost SPA ports. Prod: the configured FRONTEND_URL only.
+    allow_origins=[
+        settings.FRONTEND_URL.rstrip("/"),
+        "http://localhost:5173",
+        "http://localhost:3000",
+    ],
     allow_origin_regex=r"http://localhost:\d+",
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id"],
+    allow_credentials=False,
 )
 
 app.include_router(tickets_router)

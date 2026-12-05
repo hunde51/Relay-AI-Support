@@ -53,10 +53,15 @@ def test_anonymous_portal_requests_rejected(client):
 
 
 def test_forged_jwt_without_persisted_membership_rejected(client):
-    tok = client.post(
-        "/auth/token",
-        json={"user_id": "USR-GHOST", "organization_id": "ORG-GHOST", "role": "admin"},
-    ).json()["access_token"]
+    import jwt as pyjwt
+
+    # Mint a token directly with the app's secret — no dev endpoint needed.
+    from app.core.config import settings
+    tok = pyjwt.encode(
+        {"sub": "USR-GHOST", "org": "ORG-GHOST", "role": "admin"},
+        settings.JWT_SECRET,
+        algorithm="HS256",
+    )
     resp = client.get("/dashboard/developer-overview", headers={"Authorization": f"Bearer {tok}"})
     assert resp.status_code == 401
 

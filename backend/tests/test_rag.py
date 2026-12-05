@@ -74,17 +74,33 @@ async def test_search_knowledge_applies_score_threshold():
 
 
 @pytest.mark.asyncio
-async def test_search_knowledge_no_org_no_filter():
+async def test_search_knowledge_requires_org_id():
+    """Unscoped search must be REJECTED — tenant isolation guard."""
     mock_store = MagicMock()
     mock_store.similarity_search_with_score.return_value = []
 
     with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-        results = await search_knowledge(query="test")
+        with pytest.raises(ValueError, match="organization_id is required"):
+            await search_knowledge(query="test")
 
-    assert results == []
+    # The vector store must never even be called for an unscoped search
+    mock_store.similarity_search_with_score.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_search_knowledge_scoped_filter_always_applied():
+    mock_store = MagicMock()
+    mock_store.similarity_search_with_score.return_value = []
+
+    with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+        await search_knowledge(query="test", organization_id="ORG-A")
+
     call_args = mock_store.similarity_search_with_score.call_args
     assert call_args is not None
-    assert call_args.kwargs.get("filter") is None
+    filter_obj = call_args.kwargs.get("filter")
+    assert filter_obj is not None, "organization filter must always be applied"
+    conds = getattr(filter_obj, "must", None)
+    assert conds, "filter must contain an organization_id condition"
 
 
 class TestJobModelTracking:
@@ -151,15 +167,10 @@ class TestChecksumSkip:
         r_ingest = client.post(f"/knowledge/documents/{doc_id1}/ingest", headers=headers)
         assert r_ingest.status_code == 200
 
-        # Upload same content again with the same source
+        # Upload same content again — REJECTED at upload time (org-wide checksum dedup)
         r2 = client.post("/knowledge/documents/upload", params={"source_id": source_id}, files={"file": ("test2.txt", b"hello world")}, headers=headers)
-        assert r2.status_code == 201
-        doc_id2 = r2.json()["id"]
-
-        # Ingest again — should be skipped due to checksum match (same source_id + checksum)
-        r_skip = client.post(f"/knowledge/documents/{doc_id2}/ingest", headers=headers)
-        assert r_skip.status_code == 200
-        assert r_skip.json().get("skipped") is True
+        assert r2.status_code == 409
+        assert r2.json()["detail"]["code"] == "duplicate_document"
 
 
 class TestCitationsAPI:

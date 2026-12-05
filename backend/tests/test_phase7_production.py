@@ -135,13 +135,44 @@ def test_health_endpoint(client, session_factory):
 
 
 def test_dev_token_still_works(client, session_factory):
-    """The dev /auth/token endpoint should still issue valid JWTs."""
+    """The dev /auth/token endpoint issues JWTs for REAL persisted users only."""
+    import asyncio
+
+    async def _seed():
+        from app.models.org import OrganizationORM, OrganizationSettingsORM, UserORM
+        async with session_factory() as db:
+            db.add(OrganizationORM(id="ORG-DEV2", name="Dev Org", slug="dev-org2"))
+            await db.flush()
+            db.add(OrganizationSettingsORM(organization_id="ORG-DEV2"))
+            db.add(UserORM(
+                id="USR-DEV",
+                organization_id="ORG-DEV2",
+                name="Dev User",
+                email="dev@relayai.test",
+                role="admin",
+                password_hash="x",
+                is_active=True,
+            ))
+            await db.commit()
+
+    asyncio.run(_seed())
+
     resp = client.post("/auth/token", json={
         "user_id": "USR-DEV",
-        "organization_id": "ORG-DEV",
+        "organization_id": "ORG-DEV2",
         "role": "admin",
     })
     assert resp.status_code == 200
     data = resp.json()
     assert data["access_token"] is not None
     assert data["role"] == "admin"
+
+
+def test_dev_token_rejects_forged_identity(client):
+    """Unknown user/org -> 404. Dev tokens cannot mint identities out of thin air."""
+    resp = client.post("/auth/token", json={
+        "user_id": "USR-NOPE",
+        "organization_id": "ORG-NOPE",
+        "role": "admin",
+    })
+    assert resp.status_code == 404

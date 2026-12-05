@@ -402,7 +402,21 @@ async def invoke_tool(
         raise RuntimeError(f"Unknown tool: {tool_name}")
 
     if not ai_run_id:
-        new_run = AIRunORM(ticket_id=ticket_id or "")
+        # Organization is required — the run must be tenant-attributed.
+        org_for_run = arguments.get("organization_id")
+        if not org_for_run:
+            # Derive from the ticket when available
+            t_res = await db.execute(
+                select(TicketORM.organization_id).where(TicketORM.id == ticket_id)
+            )
+            row = t_res.first()
+            org_for_run = row[0] if row else None
+        if not org_for_run:
+            raise ValueError(
+                "Cannot start an AI run without organization_id "
+                "(tenant attribution required)"
+            )
+        new_run = AIRunORM(organization_id=org_for_run, ticket_id=ticket_id or "")
         db.add(new_run)
         await db.flush()
         ai_run_id = new_run.id
