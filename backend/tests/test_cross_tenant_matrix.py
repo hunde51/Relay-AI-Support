@@ -184,14 +184,21 @@ class TestAccessMatrix:
     def test_non_admin_cannot_modify_team(self, client, session_factory):
         """User without admin permission modifies team → 403."""
         a = _signup(client, "Alpha M7", "am7@alpha.io")
-        dev_headers = _make_agent(client, a, session_factory, role="developer")
+        creds = _make_member(session_factory, a["org_id"], "developer", "dev@alpham7.test")
+        dev_headers = _login(client, creds)
 
+        # Developer tries to invite someone — must be denied
         r = client.post(
             "/invitations",
             json={"email": "victim@alpha.io", "role": "developer"},
             headers=dev_headers,
         )
         assert r.status_code == 403, f"developer invited someone: {r.status_code}"
+
+        # Developer cannot revoke another member either (admin-only)
+        r2 = client.get("/invitations", headers=dev_headers)
+        # listing requires admin/manager too
+        assert r2.status_code == 403
 
 
 # ══════════════════════════════════════════════════════════════════════════════
