@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -60,7 +60,7 @@ class KnowledgeChunkORM(Base):
     token_count: Mapped[str | None] = mapped_column(String)
     embedding_id: Mapped[str | None] = mapped_column(String)
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSON)
-    created_at: Mapped[datetime] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(String, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None).isoformat())
 
     document: Mapped["KnowledgeDocumentORM"] = relationship(back_populates="chunks")
 

@@ -1,4 +1,5 @@
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -140,6 +141,7 @@ async def ingest_document_file(
                 token_count=str(len(chunk_text.split())),
                 embedding_id=chunk_id,
                 metadata_json={"source": source_name or title},
+                created_at=datetime.now(UTC).replace(tzinfo=None).isoformat(),
             )
         )
 
