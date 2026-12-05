@@ -15,11 +15,27 @@ ALLOWED_CONTENT_TYPES = {
     "text/x-markdown",
     "application/pdf",
     "application/octet-stream",
+    "",  # some clients omit content type for .txt uploads
 }
+
+# Magic bytes for real file-signature verification
+_PDF_MAGIC = b"%PDF-"
+
+
+def _sniff_signature(content: bytes) -> str:
+    """Best-effort file signature detection."""
+    if content.startswith(_PDF_MAGIC):
+        return "application/pdf"
+    # Try text
+    try:
+        content[:1024].decode("utf-8")
+        return "text/plain"
+    except UnicodeDecodeError:
+        return "application/octet-stream"
 
 
 def validate_upload(filename: str | None, content_type: str | None, size_bytes: int) -> str:
-    """Validate file extension, content type, and size. Returns normalized extension."""
+    """Validate extension, content type, size, and signature. Returns normalized extension."""
     ext = os.path.splitext(filename or "")[1].lower() or ".txt"
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
@@ -37,6 +53,43 @@ def validate_upload(filename: str | None, content_type: str | None, size_bytes: 
         )
 
     return ext
+
+
+def validate_content_signature(ext: str, content_type: str | None, content: bytes) -> None:
+    """Verify the declared type and actual bytes agree with the extension.
+
+    Called AFTER the full body has been read but BEFORE storage.
+    Raises HTTPException 415 on mismatch.
+    """
+    ct = (content_type or "").split(";")[0].strip().lower()
+
+    # PDFs must look like PDFs (magic bytes) regardless of the declared type
+    if ext == ".pdf":
+        if not content.startswith(_PDF_MAGIC):
+            raise HTTPException(
+                status_code=415,
+                detail="File content is not a valid PDF.",
+            )
+        if ct and ct not in ALLOWED_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=415,
+                detail=f"Unsupported content type '{ct}' for PDF upload.",
+            )
+        return
+
+    # Text-ish extensions (.txt/.md): declared type must be allowed AND content decodable
+    if ct and ct not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported content type '{ct}'. Allowed: text/plain, text/markdown.",
+        )
+    try:
+        content[:4096].decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            status_code=415,
+            detail="File is not valid UTF-8 text.",
+        )
 
 
 def save_document_bytes(

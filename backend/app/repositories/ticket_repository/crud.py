@@ -92,6 +92,21 @@ async def get_by_id(db: AsyncSession, ticket_id: str) -> TicketORM | None:
     return result.scalar_one_or_none()
 
 
+async def get_by_id_scoped(db: AsyncSession, ticket_id: str, organization_id: str) -> TicketORM | None:
+    """Fetch a ticket with the tenant predicate baked in.
+
+    This is the preferred read path: it cannot return another org's ticket
+    even when a caller forgets a follow-up ownership check.
+    """
+    result = await db.execute(
+        select(TicketORM).where(
+            TicketORM.id == ticket_id,
+            TicketORM.organization_id == organization_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
 async def update(db: AsyncSession, ticket_id: str, data: TicketUpdate) -> TicketORM | None:
     ticket = await get_by_id(db, ticket_id)
     if not ticket:

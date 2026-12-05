@@ -123,9 +123,29 @@ class DevTokenRequest(BaseModel):
 
 
 @router.post("/auth/token", response_model=TokenResponse)
-def issue_token(req: DevTokenRequest):
+async def issue_token(req: DevTokenRequest, db: AsyncSession = Depends(get_db)):
+    """Dev-only token mint. NEVER available in production or staging.
+
+    Two gates:
+    1. ENVIRONMENT must be development/test (request-time check).
+    2. The user and org must actually exist in the DB — a dev token can
+       never mint an identity that doesn't exist.
+    """
     if getattr(settings, "ENVIRONMENT", "development").lower() not in ("development", "dev", "test"):
         raise HTTPException(status_code=404, detail="Not found")
+
+    # Identity must be real — prevents forging arbitrary org membership
+    u_res = await db.execute(
+        select(UserORM).where(
+            UserORM.id == req.user_id,
+            UserORM.organization_id == req.organization_id,
+            UserORM.is_active == True,  # noqa: E712
+        )
+    )
+    user = u_res.scalar_one_or_none()
+    if not user or user.role != req.role:
+        raise HTTPException(status_code=404, detail="Not found")
+
     token = _make_jwt(req.user_id, req.organization_id, req.role)
     return {"access_token": token, "token_type": "bearer",
             "user_id": req.user_id, "organization_id": req.organization_id, "role": req.role}

@@ -340,26 +340,27 @@ def test_settings_plan_endpoint(client):
     assert data["plan"] == "starter"
 
 
-def test_settings_plan_patch_updates_plan(client, session_factory):
+def test_settings_plan_patch_cannot_change_plan_name(client):
+    """Customers must NOT be able to change their own plan (privilege escalation)."""
     headers = _admin_headers(client)
 
-    # PATCH plan to pro
+    # 'plan' field no longer exists on PlanLimitPatch — unknown fields are ignored
+    # by pydantic (model has no 'plan' field), so the patch succeeds but the plan
+    # is unchanged.
     resp = client.patch("/settings/plan", json={"plan": "pro"}, headers=headers)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["plan"] == "pro"
+    assert data["plan"] == "starter", "plan name must not be customer-changeable"
 
-    # Verify via GET
+    # Verify via GET — still starter
     resp2 = client.get("/settings/plan", headers=headers)
-    assert resp2.json()["plan"] == "pro"
-
-    # Reset back to starter
-    client.patch("/settings/plan", json={"plan": "starter"}, headers=headers)
+    assert resp2.json()["plan"] == "starter"
 
 
 def test_settings_plan_patch_rejects_invalid_plan(client):
+    """Plan-limit fields must be valid integers; junk values are rejected."""
     headers = _admin_headers(client)
-    resp = client.patch("/settings/plan", json={"plan": "nonexistent"}, headers=headers)
+    resp = client.patch("/settings/plan", json={"monthly_ticket_limit": "not-a-number"}, headers=headers)
     assert resp.status_code == 422  # validation error
 
 

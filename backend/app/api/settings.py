@@ -7,12 +7,23 @@ from typing import Optional
 from app.db.database import get_db
 from app.db.models import OrganizationORM, OrganizationSettingsORM, NotificationSettingsORM, IntegrationORM, WidgetKeyORM
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import (
+    ROLE_AI_APPROVAL,
+    ROLE_AI_WRITE,
+    ROLE_BILLING_OVERRIDE,
+    ROLE_EMAIL_INTEGRATION,
+    ROLE_KB_WRITE,
+    ROLE_KEY_WRITE,
+    ROLE_SETTINGS_WRITE,
+    ROLE_TICKET_WRITE,
+    ROLE_WIDGET_KEY,
+    ROLE_WIDGET_REVOKE,
+)
 from app.services import widget_key_service
 from app.services.billing_service import get_org_plan, get_org_limits, validate_plan, get_usage_vs_limits
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_SETTINGS_WRITE_ROLES = ("admin", "manager")
 
 
 class WorkspacePatch(BaseModel):
@@ -54,7 +65,7 @@ async def get_workspace(
 async def patch_workspace(
     data: WorkspacePatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
 ):
     org = await _get_org(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
@@ -127,7 +138,7 @@ async def get_ai_settings(
 async def patch_ai_settings(
     data: AIPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
 ):
     s = await _get_ai_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
@@ -158,7 +169,7 @@ async def get_notification_settings(
 async def patch_notification_settings(
     data: NotificationPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
 ):
     s = await _get_notification_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
@@ -198,7 +209,7 @@ async def patch_integration(
     integration_id: str,
     data: IntegrationPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_SETTINGS_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
 ):
     result = await db.execute(
         select(IntegrationORM).where(
@@ -242,7 +253,7 @@ class WidgetKeyResponse(BaseModel):
 @router.get("/widget")
 async def list_widget_keys(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
 ):
     org_id = current_user["organization_id"]
     keys = await widget_key_service.list_widget_keys(db, org_id)
@@ -264,7 +275,7 @@ async def list_widget_keys(
 async def create_widget_key(
     data: WidgetKeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
 ):
     org_id = current_user["organization_id"]
     key, full_key = await widget_key_service.create_widget_key(
@@ -286,7 +297,7 @@ async def update_widget_key_endpoint(
     key_id: str,
     data: WidgetKeyUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
 ):
     org_id = current_user["organization_id"]
     key = await widget_key_service.update_widget_key(
@@ -311,7 +322,7 @@ async def update_widget_key_endpoint(
 async def revoke_widget_key_endpoint(
     key_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_REVOKE)),
 ):
     org_id = current_user["organization_id"]
     ok = await widget_key_service.revoke_widget_key(db, key_id, org_id)

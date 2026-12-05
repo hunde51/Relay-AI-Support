@@ -10,7 +10,7 @@ class AIRunORM(Base):
     __tablename__ = "ai_runs"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: make_id("AIR"))
-    organization_id: Mapped[str | None] = mapped_column(ForeignKey("organizations.id"))
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
     ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), nullable=False)
     status: Mapped[str] = mapped_column(String, default="queued", nullable=False)
     final_decision: Mapped[str | None] = mapped_column(String)

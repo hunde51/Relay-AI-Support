@@ -17,7 +17,10 @@ class KnowledgeSourceORM(TimestampMixin, Base):
 
     documents: Mapped[list["KnowledgeDocumentORM"]] = relationship(back_populates="source")
 
-    __table_args__ = (Index("ix_knowledge_sources_organization_id", "organization_id"),)
+    __table_args__ = (
+        Index("ix_knowledge_sources_organization_id", "organization_id"),
+        UniqueConstraint("organization_id", "name", name="uq_knowledge_sources_org_name"),
+    )
 
 
 class KnowledgeDocumentORM(TimestampMixin, Base):
@@ -39,7 +42,10 @@ class KnowledgeDocumentORM(TimestampMixin, Base):
     source: Mapped["KnowledgeSourceORM"] = relationship(back_populates="documents")
     chunks: Mapped[list["KnowledgeChunkORM"]] = relationship(back_populates="document")
 
-    __table_args__ = (Index("ix_knowledge_documents_organization_id", "organization_id"),)
+    __table_args__ = (
+        Index("ix_knowledge_documents_organization_id", "organization_id"),
+        UniqueConstraint("organization_id", "checksum", name="uq_knowledge_documents_org_checksum"),
+    )
 
 
 class KnowledgeChunkORM(Base):

@@ -40,9 +40,12 @@ async def _get_run_org_id(db, ai_run_id: str | None) -> str | None:
     return run.organization_id if run else None
 
 
-async def _get_ticket_or_none(db, ticket_id: str | None) -> TicketORM | None:
+async def _get_ticket_or_none(db, ticket_id: str | None, organization_id: str | None = None) -> TicketORM | None:
     if not ticket_id:
         return None
+    # Org-scoped when the org is known (always required for external-facing reads)
+    if organization_id:
+        return await ticket_service.get_ticket(db, ticket_id, organization_id=organization_id)
     return await ticket_service.get_ticket(db, ticket_id)
 
 
@@ -54,7 +57,7 @@ async def _get_customer_or_none(db, customer_id: str | None) -> CustomerORM | No
 
 
 async def _handler_get_ticket(db, args: dict):
-    ticket = await _get_ticket_or_none(db, args.get("ticket_id"))
+    ticket = await _get_ticket_or_none(db, args.get("ticket_id"), args.get("organization_id"))
     if not ticket:
         raise ValueError("ticket not found")
     return {
@@ -270,6 +273,8 @@ async def _handler_search_knowledge(db, args: dict):
     top_k = int(args.get("top_k", 4))
     org = args.get("organization_id")
     source = args.get("source")
+    if not org:
+        raise ValueError("organization_id is required for knowledge search (tenant isolation)")
     results = await rag_service.search_knowledge(query, top_k=top_k, organization_id=org, source_filter=source)
     return {"results": results}
 
@@ -293,7 +298,7 @@ async def _handler_create_internal_note(db, args: dict):
 
 
 async def _handler_draft_customer_reply(db, args: dict):
-    ticket = await _get_ticket_or_none(db, args.get("ticket_id"))
+    ticket = await _get_ticket_or_none(db, args.get("ticket_id"), args.get("organization_id"))
     if not ticket:
         raise ValueError("ticket not found")
     query = f"{ticket.title}\n{ticket.message}"

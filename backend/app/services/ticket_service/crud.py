@@ -37,7 +37,9 @@ async def get_all_tickets(db: AsyncSession, filters: TicketFilters, current_user
     return await ticket_repository.get_all(db, filters, current_user=current_user)
 
 
-async def get_ticket(db: AsyncSession, ticket_id: str):
+async def get_ticket(db: AsyncSession, ticket_id: str, organization_id: str | None = None):
+    if organization_id:
+        return await ticket_repository.get_by_id_scoped(db, ticket_id, organization_id)
     return await ticket_repository.get_by_id(db, ticket_id)
 
 

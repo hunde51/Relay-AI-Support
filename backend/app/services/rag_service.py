@@ -171,28 +171,33 @@ async def search_knowledge(
     score_threshold: float = 0.5,
 ) -> list[dict]:
     """
-    Vector similarity search.
+    Vector similarity search — STRICTLY organization-scoped.
+
+    organization_id is REQUIRED. A missing org_id raises ValueError instead of
+    silently searching across all tenants (critical multi-tenancy guard).
     Returns results with chunk_id, document_id, source, content, score.
-    Filters by organization_id and optionally source via Qdrant payload filter.
     Results below score_threshold are excluded.
     """
+    if not organization_id:
+        # Never allow an unscoped search — this would leak every org's knowledge.
+        raise ValueError(
+            "organization_id is required for knowledge search "
+            "(tenant isolation guard)"
+        )
+
     store = get_vector_store()
 
-    # Build Qdrant filter if needed
-    filter_obj = None
-    if organization_id or source_filter:
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
+    # Build Qdrant filter — organization filter is always applied
+    from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-        conditions = []
-        if organization_id:
-            conditions.append(
-                FieldCondition(key="organization_id", match=MatchValue(value=organization_id))
-            )
-        if source_filter:
-            conditions.append(
-                FieldCondition(key="source", match=MatchValue(value=source_filter))
-            )
-        filter_obj = Filter(must=conditions)
+    conditions: list = [
+        FieldCondition(key="organization_id", match=MatchValue(value=organization_id))
+    ]
+    if source_filter:
+        conditions.append(
+            FieldCondition(key="source", match=MatchValue(value=source_filter))
+        )
+    filter_obj = Filter(must=conditions)
 
     results = store.similarity_search_with_score(query, k=top_k, filter=filter_obj)
 

@@ -66,8 +66,32 @@ def _assert_production_secrets() -> None:
     logger.info("startup_checks=passed environment=%s", env)
 
 
+def _assert_environment_explicit() -> None:
+    """Production containers must set ENVIRONMENT explicitly.
+
+    ENVIRONMENT silently defaulting to 'development' would keep the dev
+    token endpoint (/auth/token) reachable in production. Fail the boot
+    instead.
+    """
+    import os
+    from app.core.config import settings
+
+    env = settings.ENVIRONMENT.lower()
+    if env in ("production", "staging"):
+        # Explicit and safe — production paths are gated.
+        return
+    # Non-production: allowed, but the raw env var must be present when the
+    # process looks like a containerised deployment (docker-compose sets it).
+    if not os.environ.get("ENVIRONMENT") and os.environ.get("DOCKER_CONTAINER"):
+        raise RuntimeError(
+            "ENVIRONMENT must be set explicitly (production|staging|development|test). "
+            "A silent 'development' default in production keeps dev auth shortcuts reachable."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _assert_environment_explicit()
     _assert_production_secrets()
     logger.info("startup event=lifespan_start")
     # Run idempotent seed on every startup (safe — skips if already seeded)

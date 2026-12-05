@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import ROLE_TICKET_WRITE
 from app.db.database import get_db
 from app.db.models import CustomerORM, TicketEventORM, TicketORM
 
@@ -63,7 +64,7 @@ async def list_customers(
 async def create_customer(
     data: CustomerCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager", "agent")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     c = CustomerORM(
         organization_id=current_user["organization_id"],

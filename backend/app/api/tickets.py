@@ -6,6 +6,18 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import (
+    ROLE_AI_APPROVAL,
+    ROLE_AI_WRITE,
+    ROLE_BILLING_OVERRIDE,
+    ROLE_EMAIL_INTEGRATION,
+    ROLE_KB_WRITE,
+    ROLE_KEY_WRITE,
+    ROLE_SETTINGS_WRITE,
+    ROLE_TICKET_WRITE,
+    ROLE_WIDGET_KEY,
+    ROLE_WIDGET_REVOKE,
+)
 from app.db.database import get_db
 from app.models.ticket import TicketCategory, TicketPriority, TicketStatus
 from app.schemas.ticket import (
@@ -22,12 +34,12 @@ from app.services import ticket_service
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
-_TICKET_WRITE_ROLES = ("admin", "developer", "manager", "agent")
 
 
 async def _get_org_ticket_or_404(db: AsyncSession, ticket_id: str, organization_id: str):
-    ticket = await ticket_service.get_ticket(db, ticket_id)
-    if not ticket or ticket.organization_id != organization_id:
+    # Tenant predicate baked into the query — cannot leak cross-org tickets.
+    ticket = await ticket_service.get_ticket(db, ticket_id, organization_id=organization_id)
+    if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     return ticket
 
@@ -36,7 +48,7 @@ async def _get_org_ticket_or_404(db: AsyncSession, ticket_id: str, organization_
 async def create_ticket(
     data: TicketCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     return await ticket_service.create_ticket(db, data, current_user=current_user)
 
@@ -88,7 +100,7 @@ async def update_ticket(
     ticket_id: str,
     data: TicketUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.update_ticket(db, ticket_id, data)
@@ -99,7 +111,7 @@ async def add_message(
     ticket_id: str,
     data: MessageCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.add_message(db, ticket_id, data)
@@ -134,7 +146,7 @@ async def assign_ticket(
     ticket_id: str,
     data: AssignRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.assign_ticket(db, ticket_id, data.assignee_id)
@@ -144,7 +156,7 @@ async def assign_ticket(
 async def resolve_ticket(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.resolve_ticket(db, ticket_id)
@@ -154,7 +166,7 @@ async def resolve_ticket(
 async def close_ticket(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.close_ticket(db, ticket_id)
@@ -164,7 +176,7 @@ async def close_ticket(
 async def escalate_ticket(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_TICKET_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TICKET_WRITE)),
 ):
     await _get_org_ticket_or_404(db, ticket_id, current_user["organization_id"])
     return await ticket_service.escalate_ticket(db, ticket_id)

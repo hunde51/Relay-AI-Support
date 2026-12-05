@@ -214,13 +214,21 @@ Output schema:
 
 async def retrieve_knowledge(state: AgentState) -> AgentState:
     query = f"{state['title']} {state['message']}"
-    # Use the tool service to perform a knowledge search so the call is persisted and streamed
-    try:
-        res = await invoke_tool(state["db"], state.get("ai_run_id", ""), state.get("ticket_id"), "search_knowledge", {"query": query, "top_k": 4, "organization_id": state.get("organization_id")})
-        results = res.get("results", [])
-    except Exception:
-        # Fallback to direct search if tool invocation fails
-        results = await search_knowledge(query, top_k=4, organization_id=state["organization_id"])
+    org_id = state.get("organization_id") or ""
+    if not org_id:
+        # Never search unscoped — tenant isolation guard
+        results = []
+    else:
+        # Use the tool service to perform a knowledge search so the call is persisted and streamed
+        try:
+            res = await invoke_tool(state["db"], state.get("ai_run_id", ""), state.get("ticket_id"), "search_knowledge", {"query": query, "top_k": 4, "organization_id": org_id})
+            results = res.get("results", [])
+        except Exception:
+            # Fallback to direct search if tool invocation fails (org-scoped)
+            try:
+                results = await search_knowledge(query, top_k=4, organization_id=org_id)
+            except Exception:
+                results = []
 
     step = await _emit(state, "retrieve_knowledge",
         f"Retrieved {len(results)} chunks, has_relevant_knowledge={bool(results)}")

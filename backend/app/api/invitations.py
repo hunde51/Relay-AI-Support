@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user, _hash_password, _make_jwt
+from app.core.rbac import ROLE_BILLING_OVERRIDE, ROLE_INVITE, ROLE_TEAM_MANAGE
 from app.db.database import get_db
 from app.db.models import (
     InvitationORM,
@@ -87,7 +88,7 @@ def _invite_response(inv: InvitationORM) -> InviteResponse:
 @router.get("")
 async def list_invitations(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_INVITE)),
 ):
     """List pending invitations for the organization (admin/manager only)."""
     org_id = current_user["organization_id"]
@@ -100,7 +101,7 @@ async def create_invitation(
     data: InviteCreateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_INVITE)),
 ):
     """Send an invitation to join the organization (admin/manager only)."""
     org_id = current_user["organization_id"]
@@ -136,7 +137,7 @@ async def create_invitation(
 async def revoke_invitation(
     invitation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_BILLING_OVERRIDE)),
 ):
     """Revoke a pending invitation (admin only)."""
     org_id = current_user["organization_id"]
@@ -200,7 +201,7 @@ async def accept_invitation(
 @router.get("/members")
 async def list_members(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin", "developer", "manager")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_TEAM_MANAGE)),
 ):
     """List organization members (admin/developer/manager)."""
     org_id = current_user["organization_id"]

@@ -12,7 +12,9 @@ from app.db.models import InvitationORM, UserORM, OrganizationORM, make_id, utc_
 
 INVITE_TOKEN_BYTES = 32
 INVITE_EXPIRY_DAYS = 7
-ALLOWED_ROLES = ("admin", "developer", "viewer", "manager", "agent")
+from app.core.rbac import INVITABLE_ROLES
+
+ALLOWED_ROLES = INVITABLE_ROLES
 
 
 def _generate_token() -> tuple[str, str]:

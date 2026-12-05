@@ -3,6 +3,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import (
+    ROLE_AI_APPROVAL,
+    ROLE_AI_WRITE,
+    ROLE_BILLING_OVERRIDE,
+    ROLE_EMAIL_INTEGRATION,
+    ROLE_KB_WRITE,
+    ROLE_KEY_WRITE,
+    ROLE_SETTINGS_WRITE,
+    ROLE_TICKET_WRITE,
+    ROLE_WIDGET_KEY,
+    ROLE_WIDGET_REVOKE,
+)
 from app.db.database import get_db
 from app.db.models import (
     AIResponseORM,
@@ -16,8 +28,6 @@ from app.services import ai_service
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
-_AI_WRITE_ROLES = ("admin", "developer", "manager", "agent")
-_AI_APPROVAL_ROLES = ("admin", "manager")
 
 
 async def _assert_ticket_org(db: AsyncSession, ticket_id: str, org_id: str) -> TicketORM:
@@ -62,7 +72,7 @@ async def invoke_tool_api(
     tool_name: str,
     payload: dict,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_AI_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_AI_WRITE)),
 ):
     from app.services.tool_service import invoke_tool
 
@@ -94,7 +104,7 @@ async def invoke_tool_api(
 async def run_ai(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_AI_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_AI_WRITE)),
 ):
     await _assert_ticket_org(db, ticket_id, current_user["organization_id"])
     return await ai_service.run_ai_on_ticket(db, ticket_id)
@@ -298,7 +308,7 @@ async def approve_action(
     action_id: str,
     payload: dict | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_AI_APPROVAL_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_AI_APPROVAL)),
 ):
     await _assert_action_org(db, action_id, current_user["organization_id"])
     action = await ai_service.approve_action(db, action_id, current_user["user_id"])
@@ -312,7 +322,7 @@ async def reject_action(
     action_id: str,
     payload: dict | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_AI_APPROVAL_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_AI_APPROVAL)),
 ):
     await _assert_action_org(db, action_id, current_user["organization_id"])
     action = await ai_service.reject_action(db, action_id, current_user["user_id"])
@@ -326,7 +336,7 @@ async def execute_action(
     action_id: str,
     payload: dict | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_AI_APPROVAL_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_AI_APPROVAL)),
 ):
     await _assert_action_org(db, action_id, current_user["organization_id"])
     result = await ai_service.execute_suggested_action(db, action_id, current_user["user_id"])

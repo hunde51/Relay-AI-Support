@@ -5,13 +5,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import (
+    ROLE_AI_APPROVAL,
+    ROLE_AI_WRITE,
+    ROLE_BILLING_OVERRIDE,
+    ROLE_EMAIL_INTEGRATION,
+    ROLE_KB_WRITE,
+    ROLE_KEY_WRITE,
+    ROLE_SETTINGS_WRITE,
+    ROLE_TICKET_WRITE,
+    ROLE_WIDGET_KEY,
+    ROLE_WIDGET_REVOKE,
+)
 from app.db.database import get_db
 from app.db.models import ApiKeyORM, utc_now
 from app.services import api_key_service
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
-_KEY_WRITE_ROLES = ("admin", "developer", "manager")
 
 
 def _key_response(key: ApiKeyORM, full_key: str | None = None) -> dict:
@@ -55,7 +66,7 @@ async def list_keys(
 async def create_key(
     data: CreateKeyRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KEY_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KEY_WRITE)),
 ):
     org_id = current_user["organization_id"]
     user_id = current_user.get("user_id")
@@ -98,7 +109,7 @@ async def revoke_key(
 async def rotate_key(
     key_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KEY_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KEY_WRITE)),
 ):
     org_id = current_user["organization_id"]
     result = await api_key_service.rotate_api_key(

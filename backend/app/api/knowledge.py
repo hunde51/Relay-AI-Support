@@ -8,6 +8,18 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_roles, require_portal_user
+from app.core.rbac import (
+    ROLE_AI_APPROVAL,
+    ROLE_AI_WRITE,
+    ROLE_BILLING_OVERRIDE,
+    ROLE_EMAIL_INTEGRATION,
+    ROLE_KB_WRITE,
+    ROLE_KEY_WRITE,
+    ROLE_SETTINGS_WRITE,
+    ROLE_TICKET_WRITE,
+    ROLE_WIDGET_KEY,
+    ROLE_WIDGET_REVOKE,
+)
 from app.core.config import settings
 from app.db.database import get_db
 from app.db.models import (
@@ -21,7 +33,6 @@ from app.services.billing_service import check_knowledge_doc_limit
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
-_KB_WRITE_ROLES = ("admin", "developer", "manager")
 
 
 class SearchRequest(BaseModel):
@@ -67,7 +78,7 @@ async def create_source(
     source_type: str = Query("manual_upload"),
     body: Optional[SourceCreateRequest] = Body(None),
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
     resolved_name = (body.name if body else name) or ""
     resolved_type = body.source_type if body else source_type
@@ -90,7 +101,7 @@ async def create_source(
 async def delete_source(
     source_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
     org_id = current_user["organization_id"]
     res = await db.execute(
@@ -139,14 +150,37 @@ async def upload_document(
     file: UploadFile = File(...),
     source_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
     org_id = current_user["organization_id"]
     await check_knowledge_doc_limit(db, org_id)
 
     content = await file.read()
     ext = storage_service.validate_upload(file.filename, file.content_type, len(content))
+    # Enforce declared-vs-actual content agreement (magic bytes + UTF-8)
+    storage_service.validate_content_signature(ext, file.content_type, content)
     checksum = hashlib.sha256(content).hexdigest()
+
+    # Reject duplicate content within this org (upload-time dedup)
+    dup = (
+        await db.execute(
+            select(KnowledgeDocumentORM)
+            .where(
+                KnowledgeDocumentORM.organization_id == org_id,
+                KnowledgeDocumentORM.checksum == checksum,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "duplicate_document",
+                "message": "A document with identical content already exists in this workspace.",
+                "existing_document_id": dup.id,
+            },
+        )
 
     if not source_id:
         existing_default = (
@@ -196,11 +230,16 @@ async def upload_document(
     provider, storage_key, storage_path = storage_service.save_document_bytes(
         org_id, doc.id, ext, content
     )
-    doc.storage_provider = provider
-    doc.storage_key = storage_key
-    doc.storage_path = storage_path
-
-    await db.commit()
+    try:
+        doc.storage_provider = provider
+        doc.storage_key = storage_key
+        doc.storage_path = storage_path
+        await db.commit()
+    except Exception:
+        # Roll back the DB row AND remove the orphaned disk file
+        await db.rollback()
+        storage_service.delete_document_object(provider, storage_key, storage_path)
+        raise
     await db.refresh(doc)
     return _fmt_doc(doc)
 
@@ -220,7 +259,7 @@ async def ingest_document(
     document_id: str,
     force: bool = False,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
     org_id = current_user["organization_id"]
     doc = await _get_doc_or_404(db, document_id, org_id)
@@ -314,7 +353,7 @@ async def ingest_document(
 async def delete_document(
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*_KB_WRITE_ROLES)),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
     doc = await _get_doc_or_404(db, document_id, current_user["organization_id"])
     await _delete_document_data(db, doc)
@@ -429,8 +468,14 @@ async def get_chunk(
 
 @router.post("/ingest-docs")
 async def ingest_sample_docs(
-    current_user: dict = Depends(require_portal_roles("admin")),
+    current_user: dict = Depends(require_portal_roles(*ROLE_KB_WRITE)),
 ):
+    """Seed sample documents — development/test only.
+
+    Gated by ENVIRONMENT: never available in production or staging.
+    """
+    if settings.ENVIRONMENT.lower() in ("production", "staging"):
+        raise HTTPException(status_code=404, detail="Not found")
     return await rag_service.ingest_documents(organization_id=current_user["organization_id"])
 
 

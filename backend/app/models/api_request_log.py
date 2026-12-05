@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, make_id, utc_now
@@ -24,5 +24,5 @@ class ApiRequestLogORM(Base):
     __table_args__ = (
         Index("ix_api_request_logs_org_created", "organization_id", "created_at"),
         Index("ix_api_request_logs_api_key_id", "api_key_id"),
-        Index("ix_api_request_logs_request_id", "request_id"),
+        UniqueConstraint("request_id", name="uq_api_request_logs_request_id"),
     )

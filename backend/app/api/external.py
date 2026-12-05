@@ -184,7 +184,7 @@ async def external_get_ticket(
         )
         raise HTTPException(status_code=403, detail="tickets:read scope required")
 
-    ticket = await ticket_service.get_ticket(db, ticket_id)
+    ticket = await ticket_service.get_ticket(db, ticket_id, organization_id=current_user["organization_id"])
     if not ticket:
         await _log_outcome(
             db, request, current_user,
