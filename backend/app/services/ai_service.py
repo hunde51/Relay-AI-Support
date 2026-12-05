@@ -255,7 +255,7 @@ async def approve_action(db: AsyncSession, action_id: str, actor_user_id: str | 
     await db.commit()
     await db.refresh(action)
 
-    await manager.broadcast_ticket({
+    await manager.broadcast_ticket(org_id or "", {
         "event": "ai_action_approved",
         "ticket_id": action.ticket_id,
         "action_id": action.id,
@@ -301,7 +301,7 @@ async def reject_action(db: AsyncSession, action_id: str, actor_user_id: str | N
     await db.commit()
     await db.refresh(action)
 
-    await manager.broadcast_ticket({
+    await manager.broadcast_ticket(org_id or "", {
         "event": "ai_action_rejected",
         "ticket_id": action.ticket_id,
         "action_id": action.id,
@@ -334,6 +334,13 @@ async def execute_suggested_action(db: AsyncSession, action_id: str, executor_us
     org_id = await _get_action_org_id(db, action)
     payload = action.payload or {}
     ticket_id = action.ticket_id
+
+    # Re-verify ticket ownership at execution time — prevents stale/corrupt
+    # action records from mutating a ticket that belongs to a different org.
+    if ticket_id and org_id:
+        t_check = await db.get(TicketORM, ticket_id)
+        if not t_check or t_check.organization_id != org_id:
+            return {"error": "Ticket ownership mismatch — action cannot be executed"}
 
     audit_attempt = AuditLogORM(
         organization_id=org_id,
@@ -376,7 +383,7 @@ async def execute_suggested_action(db: AsyncSession, action_id: str, executor_us
         db.add(audit_success)
         await db.commit()
 
-        await manager.broadcast_ticket({
+        await manager.broadcast_ticket(org_id or "", {
             "event": "ai_action_executed",
             "ticket_id": ticket_id,
             "action_id": action.id,

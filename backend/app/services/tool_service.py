@@ -445,6 +445,7 @@ async def invoke_tool(
             await db.commit()
 
             await manager.stream_tool_call(
+                run_org_id or "",
                 ticket_id or "",
                 {
                     "id": call.id,
@@ -460,7 +461,7 @@ async def invoke_tool(
     db.add(call)
     await db.flush()
 
-    await manager.stream_tool_call(ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "running", "arguments": arguments})
+    await manager.stream_tool_call(run_org_id or "", ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "running", "arguments": arguments})
 
     try:
         handler = entry["handler"]
@@ -470,12 +471,12 @@ async def invoke_tool(
         call.status = "completed"
         await db.commit()
 
-        await manager.stream_tool_call(ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "completed", "result": result})
+        await manager.stream_tool_call(run_org_id or "", ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "completed", "result": result})
         return result
     except Exception as e:
         call.status = "failed"
         call.error = str(e)
         await db.commit()
-        await manager.stream_tool_call(ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "failed", "error": str(e)})
+        await manager.stream_tool_call(run_org_id or "", ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "failed", "error": str(e)})
         raise
 

@@ -102,7 +102,7 @@ async def _emit(
     db.add(orm)
     await db.flush()
 
-    await manager.stream_ai_step(state["ticket_id"], step)
+    await manager.stream_ai_step(state.get("organization_id", ""), state["ticket_id"], step)
     return step
 
 
@@ -584,7 +584,7 @@ async def notify_frontend(state: AgentState) -> AgentState:
         db.add(notification)
         await db.commit()
 
-    await manager.broadcast_ticket({
+    await manager.broadcast_ticket(state.get("organization_id", ""), {
         "event": "ai_run_completed",
         "ticket_id": state["ticket_id"],
         "run_id": state["ai_run_id"],
