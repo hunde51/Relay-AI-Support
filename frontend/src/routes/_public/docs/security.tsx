@@ -87,7 +87,8 @@ def verify_signature(secret: str, raw_body: bytes, header_sig: str) -> bool:
       <section id="client-guidance" className="space-y-3">
         <h2 className="text-xl font-semibold text-[#191919]">Keeping secrets off public clients</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
-          Never ship <code className="font-mono text-xs">relay_...</code> API keys inside browser
+          Never ship <code className="font-mono text-xs">relayai_live_…</code> or{" "}
+          <code className="font-mono text-xs">relayai_test_…</code> API keys inside browser
           bundles, mobile binaries, or public repositories. Route requests from your frontend to
           your own backend, and let your backend authenticate to RelayAI.
         </p>

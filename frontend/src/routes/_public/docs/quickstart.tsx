@@ -57,11 +57,12 @@ function QuickstartPage() {
         <h2 className="text-xl font-semibold text-[#191919]">2. Generate an API key</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
           Using the bearer token returned by login or signup (or inside Workspace Settings after
-          signing in), create a company API key. Keys default to{" "}
-          <code className="font-mono text-xs">
-            [&quot;tickets:read&quot;, &quot;tickets:write&quot;]
-          </code>{" "}
-          and are shown only once in the response.
+          signing in), create a company API key. Choose the scopes explicitly (there is no
+          default grant) and an environment: <code className="font-mono text-xs">test</code> keys
+          (<code className="font-mono text-xs">relayai_test_…</code>) only see test data,{" "}
+          <code className="font-mono text-xs">production</code> keys
+          (<code className="font-mono text-xs">relayai_live_…</code>) only see production data. The
+          secret is shown only once in the response.
         </p>
         <CodeBlock
           title="cURL — POST /api-keys"
@@ -69,14 +70,14 @@ function QuickstartPage() {
           code={`curl -X POST http://localhost:8000/api-keys \\
   -H "Authorization: Bearer <ACCESS_TOKEN>" \\
   -H "Content-Type: application/json" \\
-  -d '{"name": "Production Backend", "scopes": ["tickets:read", "tickets:write"]}'`}
+  -d '{"name": "Production Backend", "environment": "production", "scopes": ["tickets:read", "tickets:write"]}'`}
         />
         <div
           role="note"
           className="rounded-lg border border-[#9C3D32]/30 bg-[#9C3D32]/[0.04] p-4 text-xs leading-relaxed text-[#191919]"
         >
           <strong>Keep secrets on your backend:</strong> Store the returned{" "}
-          <code className="font-mono">relay_...</code> secret in server environment variables or a
+          <code className="font-mono">relayai_live_…</code> / <code className="font-mono">relayai_test_…</code> secret in server environment variables or a
           secret manager. Never embed API keys in browser JavaScript or public mobile apps.
         </div>
       </section>
