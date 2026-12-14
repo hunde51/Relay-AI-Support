@@ -199,7 +199,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.core.ticket_policy import TicketRuleError  # noqa: E402
 
-_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets")
+_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers")
 
 
 @app.exception_handler(TicketRuleError)
@@ -211,7 +211,7 @@ async def _ticket_rule_error(request: Request, exc: TicketRuleError):
 
 @app.exception_handler(RequestValidationError)
 async def _validation_error(request: Request, exc: RequestValidationError):
-    """Ticket routes answer 422 with the standard envelope; other routes keep FastAPI's list."""
+    """Ticket and customer routes answer 422 with the standard envelope; other routes keep FastAPI's list."""
     if not request.url.path.startswith(_ENVELOPE_PREFIXES):
         return await request_validation_exception_handler(request, exc)
     errors = exc.errors()

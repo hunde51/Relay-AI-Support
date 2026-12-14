@@ -157,7 +157,7 @@ See §5.
 - A failed email delivery shows an "email not delivered" badge.
 - There is an Internal note toggle. The reply box is disabled on closed tickets.
 - `sender_type` is no longer sent.
-- `tsc` still has the 4 errors that exist at HEAD; ESLint reports 0 errors on the changed files, the same as HEAD.
+- `tsc` still has the 4 errors that exist at HEAD. **Correction (doc 15):** the ESLint comparison first reported here used the `unix` formatter, which is not installed, so it counted nothing. Re-run with the default formatter: the only new findings are `prettier/prettier` formatting in `tickets.$id.tsx` (108 → 121; the file was never prettier-formatted); no other rule. `client.ts` and `queries.ts` formatting was cleaned up in doc 15.
 
 ## 4. Endpoints and error codes
 

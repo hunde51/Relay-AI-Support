@@ -961,16 +961,10 @@ def _closure_cutoff(now: datetime) -> datetime:
     return now - timedelta(days=kp.CLOSURE_RETENTION_DAYS)
 
 
-async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None) -> dict:
-    """Delete the knowledge of organizations closed for more than 30 days.
-
-    Closed = suspended by a platform admin with a pending closure request
-    (doc 13 §2.9). Only knowledge data is removed; billing, audit and
-    security records are untouched.
-    """
-    now = now or utc_now()
-    cutoff = _closure_cutoff(now)
-    orgs = (
+async def closed_organization_ids(db: AsyncSession, now: datetime | None = None) -> list[str]:
+    """Organizations closed for more than 30 days (doc 13 §2.9); shared with the customer purge (doc 15)."""
+    cutoff = _closure_cutoff(now or utc_now())
+    return list((
         await db.execute(
             select(OrganizationORM.id).where(
                 OrganizationORM.status != "active",
@@ -979,7 +973,17 @@ async def purge_closed_organizations(db: AsyncSession, now: datetime | None = No
                 or_(OrganizationORM.suspended_at.is_(None), OrganizationORM.suspended_at <= cutoff),
             )
         )
-    ).scalars().all()
+    ).scalars().all())
+
+
+async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None) -> dict:
+    """Delete the knowledge of organizations closed for more than 30 days.
+
+    Closed = suspended by a platform admin with a pending closure request
+    (doc 13 §2.9). Only knowledge data is removed; billing, audit and
+    security records are untouched.
+    """
+    orgs = await closed_organization_ids(db, now)
     summary = {"organizations": 0, "documents_deleted": 0, "documents_pending": 0}
     for org_id in orgs:
         doc_ids = (

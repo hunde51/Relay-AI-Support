@@ -2,6 +2,7 @@
 
 import json
 import logging
+from email.utils import parseaddr
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -12,15 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.encrypt import decrypt_token, encrypt_token
 from app.db.models import (
-    CustomerORM,
     EmailIntegrationORM,
     EmailMessageORM,
     TicketMessageORM,
     TicketORM,
 )
+from app.core import customer_policy as cp
 from app.core import ticket_policy as tp
 from app.schemas.ticket import MessageCreate, TicketCreate
-from app.services import ticket_service
+from app.services import customer_service, ticket_service
 
 logger = logging.getLogger(__name__)
 
@@ -332,7 +333,7 @@ async def _process_outlook_message(
     created = await ingest_inbound_email(
         db, integration,
         provider="email_outlook", message_id=msg_id, thread_id=thread_id,
-        from_email=from_addr.lower().strip(), from_name=from_name or from_addr,
+        from_email=from_addr.lower().strip(), from_name=from_name,
         subject=subject, body=body,
     )
     await _outlook_mark_read(headers, msg_id)
@@ -377,7 +378,26 @@ async def ingest_inbound_email(
     Returns True when a ticket or message was created.
     """
     org_id = integration.organization_id
-    customer = await _upsert_customer(db, org_id, from_email, from_name)
+    integration_id, integration_address = integration.id, integration.email_address
+    # Doc 15: the shared resolver (normalised + validated email, race-safe, never
+    # overwrites an existing customer's name). Committed on its own: the sender is
+    # a real contact even if the ticket is refused below (ticket limit).
+    try:
+        customer, _ = await customer_service.resolve_or_create(
+            db, organization_id=org_id, environment=cp.EMAIL_ENVIRONMENT,
+            email=from_email, name=from_name, source=provider,
+        )
+    except cp.CustomerRuleError as exc:
+        await db.rollback()
+        logger.warning("Inbound email %s for org %s skipped: %s", message_id, org_id, exc.code)
+        db.add(EmailMessageORM(
+            email_integration_id=integration_id, provider_message_id=message_id, provider_thread_id=thread_id,
+            from_address=(from_email or "")[:320], to_address=integration_address,
+            subject=tp.clip_title(subject, fallback=tp.NO_SUBJECT), body_text=body, direction="inbound",
+            ticket_id=None,
+        ))
+        await db.commit()
+        return False
     await db.commit()
 
     record = dict(
@@ -497,40 +517,20 @@ async def _outlook_send_reply(access: str, thread_id: str, body: str, in_reply_t
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-async def _upsert_customer(db: AsyncSession, org_id: str, email: str, display_name: str) -> CustomerORM:
-    existing = await db.execute(
-        select(CustomerORM).where(
-            CustomerORM.organization_id == org_id,
-            CustomerORM.email == email,
-        )
-    )
-    customer = existing.scalar_one_or_none()
-    if customer:
-        return customer
-    customer = CustomerORM(
-        organization_id=org_id,
-        name=display_name,
-        email=email,
-    )
-    db.add(customer)
-    await db.flush()
-    return customer
-
-
 def _display_name(from_header: str) -> str:
-    """'Jane Doe <jane@x.com>' → 'Jane Doe' (falls back to the address)."""
-    if "<" in from_header:
-        name = from_header.split("<")[0].strip().strip('"').strip()
-        if name:
-            return name
-    return _parse_email(from_header)
+    """'"Doe, Jane" <jane@x.com>' → 'Doe, Jane'; '' when there is no display name (doc 15).
+
+    The customer resolver turns an empty name into the part before ``@``, so
+    "Name <email>" is never stored as a name.
+    """
+    name, _addr = parseaddr(from_header or "")
+    return name.strip()
 
 
 def _parse_email(from_header: str) -> str:
-    """Extract email address from a 'Name <email>' header."""
-    if "<" in from_header:
-        return from_header.split("<")[1].rstrip(">").lower().strip()
-    return from_header.lower().strip()
+    """Extract the address from a From header ('Name <email>' or a bare address)."""
+    _name, addr = parseaddr(from_header or "")
+    return (addr or from_header or "").strip().lower()
 
 
 def _extract_gmail_body(msg: dict) -> str:

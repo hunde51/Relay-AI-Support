@@ -6,7 +6,8 @@ Only scopes backed by an existing ``/v1`` endpoint can be granted
 are refused at creation (``scope_not_available``) so a key never carries a
 permission that silently means nothing. Existing keys keep whatever they
 were stored with; reserved scopes on them are inert because no route checks
-them.
+them. When a reserved scope becomes grantable, a migration removes it from
+existing keys first, so no key silently gains access (doc 15: customers:*).
 """
 from __future__ import annotations
 
@@ -40,6 +41,8 @@ ALL_SCOPES: frozenset[str] = frozenset(s.value for s in APIKeyScope)
 GRANTABLE_SCOPES: frozenset[str] = frozenset({
     APIKeyScope.TICKETS_READ.value,
     APIKeyScope.TICKETS_WRITE.value,
+    APIKeyScope.CUSTOMERS_READ.value,   # /v1/customers (doc 15)
+    APIKeyScope.CUSTOMERS_WRITE.value,  # /v1/customers create/update (doc 15)
     APIKeyScope.KNOWLEDGE_READ.value,
 })
 

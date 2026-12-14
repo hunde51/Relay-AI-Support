@@ -85,7 +85,8 @@ def test_customer_crud(client, auth_headers):
 
     lst = client.get("/customers", headers=auth_headers)
     assert lst.status_code == 200
-    assert any(c["id"] == cid for c in lst.json())
+    # doc 15: paginated {items, total, page, page_size, pages}
+    assert any(c["id"] == cid for c in lst.json()["items"])
 
 
 def test_customer_tickets_and_timeline(client, auth_headers):
@@ -94,11 +95,11 @@ def test_customer_tickets_and_timeline(client, auth_headers):
 
     tickets_resp = client.get(f"/customers/{cid}/tickets", headers=auth_headers)
     assert tickets_resp.status_code == 200
-    assert isinstance(tickets_resp.json(), list)
+    assert isinstance(tickets_resp.json()["items"], list)  # doc 15: paginated
 
     timeline_resp = client.get(f"/customers/{cid}/timeline", headers=auth_headers)
     assert timeline_resp.status_code == 200
-    assert isinstance(timeline_resp.json(), list)
+    assert isinstance(timeline_resp.json()["items"], list)  # doc 15: paginated
 
 
 def test_customer_not_found(client, auth_headers):

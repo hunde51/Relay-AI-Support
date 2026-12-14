@@ -128,6 +128,20 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
                 </td>
               </tr>
               <tr>
+                <td className="px-4 py-3 font-mono text-xs">customers:read</td>
+                <td className={td}>
+                  <code className={code}>GET /v1/customers</code>,{" "}
+                  <code className={code}>GET /v1/customers/{"{customer_id}"}</code>
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-3 font-mono text-xs">customers:write</td>
+                <td className={td}>
+                  <code className={code}>POST /v1/customers</code>,{" "}
+                  <code className={code}>PATCH /v1/customers/{"{customer_id}"}</code>
+                </td>
+              </tr>
+              <tr>
                 <td className="px-4 py-3 font-mono text-xs">knowledge:read</td>
                 <td className={td}>
                   <code className={code}>GET /v1/knowledge/documents</code>,{" "}
@@ -138,12 +152,11 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
           </table>
         </div>
         <p className={p}>
-          <code className={code}>customers:read</code>,{" "}
-          <code className={code}>customers:write</code>,{" "}
           <code className={code}>knowledge:write</code>, <code className={code}>webhooks:read</code>
           , <code className={code}>webhooks:write</code> and{" "}
           <code className={code}>usage:read</code> are reserved for upcoming endpoints and cannot be
-          granted yet.
+          granted yet. Keys created before the customer endpoints existed do not carry{" "}
+          <code className={code}>customers:*</code>; rotate or create a key to add them.
         </p>
       </section>
 

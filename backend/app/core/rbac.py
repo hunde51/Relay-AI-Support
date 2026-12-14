@@ -39,8 +39,10 @@ class Permission(str, Enum):
     BILLING_MANAGE = "billing:manage"            # plan limits / overrides
     AI_ACTIONS_APPROVE = "ai:approve"            # approve/reject/execute customer-affecting AI actions
     WIDGET_KEYS_REVOKE = "widget_keys:revoke"
+    CUSTOMERS_ADMIN = "customers:admin"          # merge / erase customers (doc 15)
     # Technical work (admin + developer)
-    TICKETS_WRITE = "tickets:write"              # tickets, messages, customers
+    TICKETS_WRITE = "tickets:write"              # tickets and messages
+    CUSTOMERS_WRITE = "customers:write"          # create / update / archive customers (doc 15)
     AI_RUN = "ai:run"                            # run the AI pipeline / tools on a ticket
     KNOWLEDGE_WRITE = "knowledge:write"
     API_KEYS_WRITE = "api_keys:write"            # create / rotate / revoke (org-owned keys)
@@ -51,6 +53,7 @@ class Permission(str, Enum):
 
 _DEVELOPER_PERMISSIONS = frozenset({
     Permission.TICKETS_WRITE,
+    Permission.CUSTOMERS_WRITE,
     Permission.AI_RUN,
     Permission.KNOWLEDGE_WRITE,
     Permission.API_KEYS_WRITE,

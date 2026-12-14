@@ -95,6 +95,27 @@ function ApiReferencePage() {
                   <code className="font-mono text-xs">account</code>.
                 </td>
               </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">customer_id</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (optional)</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  An existing customer in the key&apos;s environment; otherwise{" "}
+                  <code className="font-mono text-xs">422 invalid_customer</code>.
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">customer</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">object (optional)</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  <code className="font-mono text-xs">
+                    {"{"}email, name?, external_id?{"}"}
+                  </code>{" "}
+                  — found or created in the key&apos;s environment. Use either{" "}
+                  <code className="font-mono text-xs">customer_id</code> or{" "}
+                  <code className="font-mono text-xs">customer</code>; without both the ticket is
+                  not linked.
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -148,6 +169,82 @@ function ApiReferencePage() {
           <code className="font-mono text-xs">tickets:read</code> scope. Returns{" "}
           <code className="font-mono text-xs">403 Forbidden</code> if the ticket belongs to a
           different organization, or <code className="font-mono text-xs">404</code> if not found.
+        </p>
+      </section>
+
+      <section id="customers" className="space-y-4">
+        <h2 className="text-xl font-semibold text-[#191919]">Customers</h2>
+        <p className="text-sm leading-relaxed text-[#696969]">
+          Customers are scoped to the API key&apos;s organization and environment: a test key never
+          sees production customers. Emails are trimmed and lowercased; one customer per email, and
+          per <code className="font-mono text-xs">external_id</code> when you set one.
+        </p>
+        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+              <tr>
+                <th className="px-4 py-2.5 font-medium">Endpoint</th>
+                <th className="px-4 py-2.5 font-medium">Scope</th>
+                <th className="px-4 py-2.5 font-medium">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">GET /v1/customers</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:read</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  Paginated{" "}
+                  <code className="font-mono text-xs">
+                    {"{"}items, total, page, page_size, pages{"}"}
+                  </code>
+                  . Filters: <code className="font-mono text-xs">search</code> (≤ 200 chars),{" "}
+                  <code className="font-mono text-xs">external_id</code>,{" "}
+                  <code className="font-mono text-xs">status</code> (default active),{" "}
+                  <code className="font-mono text-xs">sort</code>,{" "}
+                  <code className="font-mono text-xs">page_size</code> 1–100 (default 25).
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">
+                  GET /v1/customers/{"{customer_id}"}
+                </td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:read</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  404 for customers of other organizations or environments. A merged customer
+                  answers with <code className="font-mono text-xs">status: "merged"</code> and{" "}
+                  <code className="font-mono text-xs">merged_into_id</code>.
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">POST /v1/customers</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:write</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  Find or create by <code className="font-mono text-xs">external_id</code>, then{" "}
+                  <code className="font-mono text-xs">email</code>. 201 when created, 200 with the
+                  existing customer otherwise (existing values are kept; empty ones are filled). An
+                  external id and an email that belong to two different customers →{" "}
+                  <code className="font-mono text-xs">409 customer_identity_conflict</code>.
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-2.5 font-mono text-xs">
+                  PATCH /v1/customers/{"{customer_id}"}
+                </td>
+                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:write</td>
+                <td className="px-4 py-2.5 text-[#696969]">
+                  Change <code className="font-mono text-xs">name</code>,{" "}
+                  <code className="font-mono text-xs">email</code>,{" "}
+                  <code className="font-mono text-xs">company</code>,{" "}
+                  <code className="font-mono text-xs">external_id</code> or{" "}
+                  <code className="font-mono text-xs">metadata</code> (JSON object, ≤ 16 KB). A
+                  clash → <code className="font-mono text-xs">409 customer_exists</code>.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="text-sm leading-relaxed text-[#696969]">
+          Merging and erasing customers are available in the portal only.
         </p>
       </section>
 

@@ -134,7 +134,8 @@ def test_unknown_and_reserved_scopes_rejected(client, org):
     for scope in sorted(RESERVED_SCOPES):
         r = client.post("/api-keys", json={"name": "x", "scopes": [scope]}, headers=org["h"])
         assert r.status_code == 422 and code(r) == "scope_not_available", scope
-    assert GRANTABLE_SCOPES == {"tickets:read", "tickets:write", "knowledge:read"}
+    # doc 15: customers:read / customers:write are backed by /v1/customers now.
+    assert GRANTABLE_SCOPES == {"tickets:read", "tickets:write", "customers:read", "customers:write", "knowledge:read"}
 
 
 def _required_scopes(dependant) -> set:
@@ -556,7 +557,7 @@ def test_legacy_relay_keys_keep_working_until_expiry(client, org, session_factor
             db.add(ApiKeyORM(
                 id="AK-LEGACY", organization_id=org["organization_id"], name="legacy",
                 key_prefix="ab12cd34", key_hash=hashlib.sha256(legacy.encode()).hexdigest(),
-                scopes=["tickets:read", "tickets:write", "customers:write"], environment="production",
+                scopes=["tickets:read", "tickets:write", "webhooks:write"], environment="production",
                 is_active=True, expires_at=utc_now() + timedelta(days=365),
             ))
             await db.commit()
@@ -566,7 +567,7 @@ def test_legacy_relay_keys_keep_working_until_expiry(client, org, session_factor
     # rotation of a legacy key issues a new-format key with the same scopes
     new = client.post("/api-keys/AK-LEGACY/rotate", headers=org["h"]).json()
     assert new["key"].startswith("relayai_live_")
-    assert new["scopes"] == ["tickets:read", "tickets:write", "customers:write"]
+    assert new["scopes"] == ["tickets:read", "tickets:write", "webhooks:write"]
 
 
 # ══════════════════════════════════════════════════════════════════════════════

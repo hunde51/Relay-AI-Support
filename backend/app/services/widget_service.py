@@ -1,61 +1,19 @@
 """Widget-specific business logic — ticket creation, customer upsert, origin enforcement."""
 from __future__ import annotations
 
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from dataclasses import replace
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import ticket_policy as tp
 from app.core.ticket_policy import Actor
 
-from app.models.customer import CustomerORM
-from app.models.base import make_id
+from app.core import customer_policy as cp
+from app.services import customer_service
 from app.services.ticket_service import add_message, create_ticket, get_ticket
 from app.services.ai_service import run_ai_on_ticket
 from app.schemas.ticket import TicketCreate, MessageCreate
 from app.services.widget_session import create_session
-
-
-async def upsert_customer(
-    db: AsyncSession, organization_id: str, name: str, email: str
-) -> CustomerORM:
-    """Find the org's customer by email (trimmed, lowercased) or create it.
-
-    Race-safe: a concurrent insert of the same email hits the
-    (organization_id, email) unique constraint; we then return the winner.
-    """
-    email = (email or "").strip().lower()
-    name = " ".join((name or "").split())[: tp.NAME_MAX] or email
-
-    async def _find():
-        return (await db.execute(
-            select(CustomerORM).where(
-                CustomerORM.organization_id == organization_id,
-                func.lower(CustomerORM.email) == email,
-            ).order_by(CustomerORM.created_at.asc()).limit(1)
-        )).scalar_one_or_none()
-
-    customer = await _find()
-    if customer:
-        return customer
-
-    customer = CustomerORM(
-        id=make_id("CUS"),
-        organization_id=organization_id,
-        name=name,
-        email=email,
-    )
-    db.add(customer)
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        existing = await _find()
-        if existing is None:
-            raise
-        return existing
-    await db.refresh(customer)
-    return customer
 
 
 async def create_widget_ticket(
@@ -70,7 +28,12 @@ async def create_widget_ticket(
     """Create a ticket from a widget submission. Returns ticket info + session token."""
     _ = browser_context  # available for future metadata use
 
-    customer = await upsert_customer(db, organization_id, visitor_name, visitor_email)
+    # Visitor input is unverified (doc 15 §2): link by email, never overwrite the
+    # customer's data, and mark the ticket's first event identity_verified=false.
+    customer, _ = await customer_service.resolve_or_create(
+        db, organization_id=organization_id, environment=cp.WIDGET_ENVIRONMENT,
+        email=visitor_email, name=visitor_name, source="widget",
+    )
 
     body = tp.clip_body(message)
     ticket_data = TicketCreate(
@@ -86,7 +49,7 @@ async def create_widget_ticket(
         source="widget",
         customer_id=customer.id,
         organization_id=organization_id,
-        actor=actor,
+        actor=replace(actor, metadata={**actor.metadata, "identity_verified": False}),
     )
 
     # Create the initial message from this customer

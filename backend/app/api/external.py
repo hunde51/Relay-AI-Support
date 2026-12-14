@@ -17,7 +17,9 @@ import uuid
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,18 +29,19 @@ from app.core import knowledge_policy as kp
 from app.core.api_scopes import APIKeyScope
 from app.core.errors import api_error
 from app.core import ticket_policy as tp
-from app.core.identity import IdentityValidationError, validate_email
+from app.core import customer_policy as cp
+from app.core.customer_policy import CustomerRuleError
 from app.core.ticket_policy import Actor, TicketRuleError
 from app.db.database import get_db
 from app.models.knowledge import KnowledgeDocumentORM, KnowledgeSourceORM
 from app.models.org import OrganizationORM
 from app.models.ticket import TicketCategory, TicketPriority
+from app.schemas.customer import CustomerRef, CustomerUpdate, ExternalCustomerCreate
 from app.schemas.ticket import TicketCreate, TicketResponse, TicketText, TicketTitle
-from app.services import rag_service, ticket_service
+from app.services import customer_service, rag_service, ticket_service
 from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
-from app.services.widget_service import upsert_customer
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +166,11 @@ class ExternalTicketCreate(BaseModel):
     message: TicketText
     priority: TicketPriority = TicketPriority.medium
     category: TicketCategory = TicketCategory.general
-    # Optional: link the ticket to a customer (created if new, email trimmed + lowercased).
+    # Optional link to a customer (doc 15): an existing ``customer_id`` OR a ``customer``
+    # object resolved/created in the key's environment. ``customer_email`` /
+    # ``customer_name`` (doc 14) remain as a deprecated shorthand for ``customer``.
+    customer_id: Optional[str] = Field(default=None, max_length=64)
+    customer: Optional[CustomerRef] = None
     customer_email: Optional[str] = Field(default=None, max_length=320)
     customer_name: Optional[str] = Field(default=None, max_length=tp.NAME_MAX)
 
@@ -186,15 +193,24 @@ async def external_create_ticket(
         title=data.title, message=data.message, priority=data.priority, category=data.category,
     )
     try:
-        customer_id = None
-        if data.customer_email:
+        ref = data.customer
+        if ref is None and data.customer_email:
+            ref = CustomerRef(email=data.customer_email, name=data.customer_name or None)
+        if ref is not None and data.customer_id:
+            raise TicketRuleError("invalid_customer", 422,
+                                  message="Give either customer_id or customer, not both.")
+        customer_id = data.customer_id
+        if ref is not None:
             try:
-                email = validate_email(data.customer_email)
-            except IdentityValidationError as exc:
-                raise TicketRuleError("invalid_customer", 422, message=exc.message)
-            customer = await upsert_customer(
-                db, current_user["organization_id"], (data.customer_name or "").strip() or email, email,
-            )
+                customer, _ = await customer_service.resolve_or_create(
+                    db, organization_id=current_user["organization_id"],
+                    environment=current_user["environment"], email=ref.email, name=ref.name,
+                    external_id=ref.external_id, source="api", fill_empty=True,
+                )
+            except CustomerRuleError as exc:
+                if exc.code == "invalid_email":
+                    raise TicketRuleError("invalid_customer", 422, message=exc.message)
+                raise
             customer_id = customer.id
         ticket, replayed = await ticket_service.create_ticket_idempotent(
             db, ticket_data,
@@ -204,8 +220,8 @@ async def external_create_ticket(
             environment=current_user["environment"],
             customer_id=customer_id,
             idempotency_key=idempotency_key,
-            hash_extra={"customer_email": (data.customer_email or "").strip().lower() or None,
-                        "customer_name": data.customer_name},
+            hash_extra={"customer_id": data.customer_id,
+                        "customer": ref.model_dump() if ref is not None else None},
         )
     except TicketRuleError as exc:
         await db.rollback()
@@ -246,6 +262,105 @@ async def external_get_ticket(
     await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return ticket
+
+
+# ── Customers (doc 15): customers:read / customers:write, key's organization + environment ──
+
+async def _customer_call(db: AsyncSession, request: Request, principal: dict, coro):
+    """Run a customer_service call; rule errors are logged with their code, then re-raised."""
+    try:
+        return await coro
+    except TicketRuleError as exc:  # CustomerRuleError included
+        await db.rollback()
+        await _log_outcome(db, request, principal, status_code=exc.status_code, error_code=exc.code)
+        raise
+
+
+def _v1_customer(customer_dict: dict) -> dict:
+    data = dict(customer_dict)
+    data.pop("organization_id", None)
+    return data
+
+
+@router.get("/customers")
+async def external_list_customers(
+    request: Request,
+    response: Response,
+    search: Optional[str] = Query(None, max_length=cp.SEARCH_MAX),
+    external_id: Optional[str] = Query(None, max_length=cp.EXTERNAL_ID_MAX),
+    status: Literal["active", "archived", "merged", "erased", "all"] = Query("active"),
+    sort: Literal["created_at_desc", "created_at_asc", "name_asc"] = Query("created_at_desc"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(cp.PAGE_SIZE_DEFAULT, ge=1, le=cp.PAGE_SIZE_MAX),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.CUSTOMERS_READ)),
+):
+    result = await customer_service.list_customers(
+        db, current_user["organization_id"], environment=current_user["environment"], status=status,
+        search=search, external_id=external_id, sort=sort, page=page, page_size=page_size,
+    )
+    await _log_outcome(db, request, current_user, status_code=200)
+    _set_rate_headers(response, request)
+    return {**result, "items": [_v1_customer(c) for c in result["items"]]}
+
+
+@router.get("/customers/{customer_id}")
+async def external_get_customer(
+    customer_id: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.CUSTOMERS_READ)),
+):
+    customer = await _customer_call(db, request, current_user, customer_service.get_customer(
+        db, current_user["organization_id"], customer_id, environment=current_user["environment"],
+    ))
+    await _log_outcome(db, request, current_user, status_code=200)
+    _set_rate_headers(response, request)
+    return _v1_customer(await customer_service.customer_dict(db, customer))
+
+
+@router.post("/customers", status_code=201)
+async def external_create_customer(
+    data: ExternalCustomerCreate,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.CUSTOMERS_WRITE)),
+):
+    """Resolve or create: 201 when created, 200 with the existing customer otherwise.
+
+    Existing data is not overwritten; only empty fields are filled in.
+    """
+    customer, created = await _customer_call(db, request, current_user, customer_service.resolve_or_create(
+        db, organization_id=current_user["organization_id"], environment=current_user["environment"],
+        email=data.email, name=data.name, external_id=data.external_id, company=data.company,
+        metadata=data.metadata, source="api", fill_empty=True,
+    ))
+    await db.commit()
+    status_code = 201 if created else 200
+    await _log_outcome(db, request, current_user, status_code=status_code)
+    _set_rate_headers(response, request)
+    response.status_code = status_code
+    return _v1_customer(await customer_service.customer_dict(db, customer))
+
+
+@router.patch("/customers/{customer_id}")
+async def external_update_customer(
+    customer_id: str,
+    data: CustomerUpdate,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.CUSTOMERS_WRITE)),
+):
+    customer = await _customer_call(db, request, current_user, customer_service.update_customer(
+        db, current_user["organization_id"], customer_id, data.changes(),
+        environment=current_user["environment"],
+    ))
+    await _log_outcome(db, request, current_user, status_code=200)
+    _set_rate_headers(response, request)
+    return _v1_customer(await customer_service.customer_dict(db, customer))
 
 
 @router.get("/knowledge/documents")

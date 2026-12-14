@@ -80,23 +80,19 @@ async def get_or_create_record(db: AsyncSession, organization_id: str, period: s
     if record:
         return record
 
-    record = UsageRecordORM(
-        organization_id=organization_id,
-        period=period,
+    # Doc 15: concurrent first requests of a period raced here (IntegrityError → 500).
+    # INSERT … ON CONFLICT DO NOTHING keeps the transaction usable; then read the row.
+    await _insert_record_if_missing(db, organization_id, period)
+    result = await db.execute(
+        select(UsageRecordORM).where(
+            UsageRecordORM.organization_id == organization_id,
+            UsageRecordORM.period == period,
+        ).execution_options(populate_existing=True)
     )
-    db.add(record)
-    await db.flush()
-    return record
+    return result.scalar_one()
 
 
-async def lock_record(db: AsyncSession, organization_id: str, period: str | None = None) -> UsageRecordORM:
-    """Create the org+period record if missing (race-free) and lock it for this transaction.
-
-    ``INSERT … ON CONFLICT DO NOTHING`` + ``SELECT … FOR UPDATE``: concurrent
-    callers serialise on the row, so a check-then-increment done under this
-    lock cannot be overtaken (doc 14, ticket limit).
-    """
-    period = period or get_current_period()
+async def _insert_record_if_missing(db: AsyncSession, organization_id: str, period: str) -> None:
     dialect = db.bind.dialect.name if db.bind is not None else "sqlite"
     if dialect == "postgresql":
         from sqlalchemy.dialects.postgresql import insert as dialect_insert
@@ -107,6 +103,17 @@ async def lock_record(db: AsyncSession, organization_id: str, period: str | None
         .values(organization_id=organization_id, period=period)
         .on_conflict_do_nothing(index_elements=["organization_id", "period"])
     )
+
+
+async def lock_record(db: AsyncSession, organization_id: str, period: str | None = None) -> UsageRecordORM:
+    """Create the org+period record if missing (race-free) and lock it for this transaction.
+
+    ``INSERT … ON CONFLICT DO NOTHING`` + ``SELECT … FOR UPDATE``: concurrent
+    callers serialise on the row, so a check-then-increment done under this
+    lock cannot be overtaken (doc 14, ticket limit).
+    """
+    period = period or get_current_period()
+    await _insert_record_if_missing(db, organization_id, period)
     result = await db.execute(
         select(UsageRecordORM)
         .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period)
@@ -182,11 +189,19 @@ async def increment_api_requests(
 ) -> UsageRecordORM:
     """Increment API request counter for the org's current period."""
     period = period or get_current_period()
-    record = await get_or_create_record(db, organization_id, period)
-    record.api_requests = (record.api_requests or 0) + count
-    await db.flush()
-    await db.refresh(record)
-    return record
+    await get_or_create_record(db, organization_id, period)
+    # Atomic increment (doc 15): concurrent requests no longer lose counts.
+    await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period)
+        .values(api_requests=func.coalesce(UsageRecordORM.api_requests, 0) + count, updated_at=utc_now())
+    )
+    result = await db.execute(
+        select(UsageRecordORM).where(
+            UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period,
+        ).execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
 
 
 async def get_usage_summary(db: AsyncSession, organization_id: str, period: str | None = None) -> dict:

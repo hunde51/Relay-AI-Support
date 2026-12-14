@@ -1,8 +1,19 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { ArrowLeft, Mail, Building2, Ticket, Calendar, ExternalLink } from "lucide-react";
-import { ApiError, api } from "@/lib/api/client";
-import { useCustomer, useCustomerTickets } from "@/lib/queries";
+import { useState } from "react";
+import {
+  ArrowLeft,
+  Mail,
+  Building2,
+  Ticket,
+  Calendar,
+  ExternalLink,
+  Archive,
+  ArchiveRestore,
+} from "lucide-react";
+import { toast } from "sonner";
+import { ApiError, api, getApiErrorMessage } from "@/lib/api/client";
+import { useArchiveCustomer, useCustomer, useCustomerTickets } from "@/lib/queries";
 import { StatusBadge, PriorityBadge, CategoryBadge } from "@/dashboards/developer/components/tickets/TicketBadges";
 
 export const Route = createFileRoute("/_app/customers/$id")({
@@ -34,8 +45,11 @@ export const Route = createFileRoute("/_app/customers/$id")({
 
 function CustomerDetail() {
   const initial = Route.useLoaderData() as { id: string };
+  const [page, setPage] = useState(1);
   const { data: customer, isLoading } = useCustomer(initial.id);
-  const { data: tickets = [], isLoading: ticketsLoading } = useCustomerTickets(initial.id);
+  const { data: ticketPage, isLoading: ticketsLoading } = useCustomerTickets(initial.id, page);
+  const tickets = ticketPage?.items ?? [];
+  const archive = useArchiveCustomer(initial.id);
 
   if (isLoading || !customer) {
     return (
@@ -68,14 +82,59 @@ function CustomerDetail() {
             {customer.external_id && (
               <div className="mt-2 text-xs font-mono text-muted-foreground">External ID: {customer.external_id}</div>
             )}
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded bg-muted px-1.5 py-0.5 uppercase tracking-wide text-muted-foreground">
+                {customer.status}
+              </span>
+              {customer.environment === "test" && (
+                <span className="rounded bg-warning/15 px-1.5 py-0.5 uppercase tracking-wide text-warning">
+                  test
+                </span>
+              )}
+              {customer.status === "merged" && customer.merged_into_id && (
+                <Link
+                  to="/customers/$id"
+                  params={{ id: customer.merged_into_id }}
+                  className="text-primary"
+                >
+                  Merged into {customer.merged_into_id} →
+                </Link>
+              )}
+            </div>
           </div>
+          {(customer.status === "active" || customer.status === "archived") && (
+            <button
+              onClick={() =>
+                archive.mutate(customer.status === "active", {
+                  onError: (err) => toast.error(getApiErrorMessage(err)),
+                })
+              }
+              disabled={archive.isPending}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-40"
+            >
+              {customer.status === "active" ? (
+                <>
+                  <Archive className="h-3.5 w-3.5" /> Archive
+                </>
+              ) : (
+                <>
+                  <ArchiveRestore className="h-3.5 w-3.5" /> Unarchive
+                </>
+              )}
+            </button>
+          )}
         </div>
       </motion.div>
 
       <div className="mt-6">
         <div className="flex items-center gap-2 mb-3">
           <Ticket className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Ticket history</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+            Ticket history
+          </h2>
+          {ticketPage && (
+            <span className="text-xs text-muted-foreground">({ticketPage.total})</span>
+          )}
         </div>
 
         {ticketsLoading ? (
@@ -89,7 +148,7 @@ function CustomerDetail() {
           </div>
         ) : (
           <div className="divide-y divide-border rounded-xl border border-border bg-card overflow-hidden">
-            {(tickets as Array<{ id: string; title: string; status: string; priority: string; category: string; created_at: string }>).map((t) => (
+            {tickets.map((t) => (
               <Link key={t.id} to="/tickets/$id" params={{ id: t.id }}
                 className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 px-4 md:px-5 py-3 text-sm hover:bg-accent/40 transition-colors">
                 <div className="min-w-0 flex-1">
@@ -104,6 +163,27 @@ function CustomerDetail() {
                 <ExternalLink className="h-3.5 w-3.5 text-muted-foreground shrink-0 hidden sm:block" />
               </Link>
             ))}
+          </div>
+        )}
+        {ticketPage && ticketPage.pages > 1 && (
+          <div className="mt-3 flex items-center justify-center gap-3 text-xs text-muted-foreground">
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+              className="rounded-md border border-border px-3 py-1.5 disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span>
+              Page {page} of {ticketPage.pages}
+            </span>
+            <button
+              disabled={page >= ticketPage.pages}
+              onClick={() => setPage((p) => p + 1)}
+              className="rounded-md border border-border px-3 py-1.5 disabled:opacity-40"
+            >
+              Next
+            </button>
           </div>
         )}
       </div>

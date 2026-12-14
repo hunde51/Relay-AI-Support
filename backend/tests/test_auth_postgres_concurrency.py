@@ -434,3 +434,103 @@ def test_concurrent_identical_idempotency_keys_create_one_ticket():
         assert await _count(factory, TicketORM, TicketORM.organization_id == org_id) == 2
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Customers (doc 15) ───────────────────────────────────────────────────────
+
+async def _live_key(client, owner, scopes=("customers:read", "customers:write", "tickets:write")):
+    r = await client.post("/api-keys", json={"name": "c", "environment": "production", "scopes": list(scopes)},
+                          headers=_bearer(owner))
+    assert r.status_code == 201, r.text
+    return r.json()["key"]
+
+
+def test_concurrent_customer_upserts_create_one_customer():
+    """N parallel /v1 upserts and /v1 ticket creates for one email (different casing):
+    INSERT … ON CONFLICT DO NOTHING + re-select → exactly one customer."""
+    from app.models.customer import CustomerORM
+    from app.models.ticket import TicketORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Cust Race", "owner@cust-race.example.com")).json()
+        org_id = owner["organization_id"]
+        key = await _live_key(client, owner)
+        h = {"X-API-Key": key}
+        results = await asyncio.gather(*[
+            client.post("/v1/customers", json={"email": f"{'RACE' if i % 2 else 'race'}@Example.com"}, headers=h)
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [200] * (CONCURRENCY - 1) + [201], [r.text for r in results]
+        assert len({r.json()["id"] for r in results}) == 1
+
+        tickets = await asyncio.gather(*[
+            client.post("/v1/tickets", json={"title": f"t{i}", "message": "m",
+                                             "customer": {"email": "Ticket.Race@example.com"}}, headers=h)
+            for i in range(CONCURRENCY)
+        ])
+        assert [r.status_code for r in tickets] == [201] * CONCURRENCY, [r.text for r in tickets]
+        assert len({r.json()["customer_id"] for r in tickets}) == 1
+        assert await _count(factory, CustomerORM, CustomerORM.organization_id == org_id) == 2
+        assert await _count(factory, TicketORM, TicketORM.organization_id == org_id) == CONCURRENCY
+        # The first /v1 calls of the period race to create the usage row; the atomic
+        # increment keeps every request counted (doc 15, usage_service fix).
+        from app.models.usage import UsageRecordORM
+        async with factory() as db:
+            usage = (await db.execute(select(UsageRecordORM).where(UsageRecordORM.organization_id == org_id))).scalar_one()
+        assert usage.api_requests == 2 * CONCURRENCY
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_merge_and_update_stay_consistent():
+    """Merge source→target while the source is edited: row locks order them, so either
+    the edit lands first and the merge follows, or the merge wins and the edit gets 409."""
+    from app.models.customer import CustomerORM
+    from app.models.ticket import TicketORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Merge Race", "owner@merge-race.example.com")).json()
+        h = _bearer(owner)
+        target = (await client.post("/customers", json={"email": "target@x.io"}, headers=h)).json()
+        source = (await client.post("/customers", json={"email": "source@x.io"}, headers=h)).json()
+        await client.post("/tickets", json={"title": "t", "message": "m", "customer_id": source["id"]}, headers=h)
+        merge, edit = await asyncio.gather(
+            client.post(f"/customers/{target['id']}/merge", json={"source_customer_id": source["id"]}, headers=h),
+            client.patch(f"/customers/{source['id']}", json={"company": "EditCo"}, headers=h),
+        )
+        assert merge.status_code == 200, merge.text
+        assert edit.status_code in (200, 409), edit.text
+        if edit.status_code == 409:
+            assert edit.json()["detail"]["code"] == "customer_merged"
+        async with factory() as db:
+            src = await db.get(CustomerORM, source["id"])
+            tgt = await db.get(CustomerORM, target["id"])
+        assert src.status == "merged" and src.merged_into_id == target["id"]
+        # the edit, when it landed first, was carried into the empty target field by the merge
+        assert tgt.company == ("EditCo" if edit.status_code == 200 else None)
+        assert await _count(factory, TicketORM, TicketORM.customer_id == source["id"]) == 0
+        assert await _count(factory, TicketORM, TicketORM.customer_id == target["id"]) == 1
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_merges_of_one_source_one_wins():
+    from app.models.customer import CustomerORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Merge Twice", "owner@merge-twice.example.com")).json()
+        h = _bearer(owner)
+        ids = [(await client.post("/customers", json={"email": f"c{i}@x.io"}, headers=h)).json()["id"] for i in range(3)]
+        source, a, b = ids
+        r1, r2 = await asyncio.gather(
+            client.post(f"/customers/{a}/merge", json={"source_customer_id": source}, headers=h),
+            client.post(f"/customers/{b}/merge", json={"source_customer_id": source}, headers=h),
+        )
+        assert sorted((r1.status_code, r2.status_code)) == [200, 409], (r1.text, r2.text)
+        async with factory() as db:
+            src = await db.get(CustomerORM, source)
+        winner = a if r1.status_code == 200 else b
+        assert src.status == "merged" and src.merged_into_id == winner
+
+    asyncio.run(_with_temp_database(body))

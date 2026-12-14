@@ -24,6 +24,8 @@ class TicketUpdate(BaseModel):
     status: Optional[TicketStatus] = None
     priority: Optional[TicketPriority] = None
     category: Optional[TicketCategory] = None
+    # Doc 15: change the linked customer (null unlinks); same organization and environment.
+    customer_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class TicketFilters(BaseModel):

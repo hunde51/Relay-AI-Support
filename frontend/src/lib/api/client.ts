@@ -417,13 +417,24 @@ export type WebhookEndpoint = {
 
 export type WebhookEndpointWithSecret = WebhookEndpoint & { secret: string };
 
+export type CustomerStatus = "active" | "archived" | "merged" | "erased";
+
 export type ApiCustomer = {
   id: string;
   name: string;
   email: string;
   company: string | null;
   external_id: string | null;
+  metadata: Record<string, unknown> | null;
   organization_id: string;
+  environment: "test" | "production";
+  status: CustomerStatus;
+  /** Set when status is "merged": the customer this record now lives in. */
+  merged_into_id: string | null;
+  archived_at: string | null;
+  erased_at: string | null;
+  ticket_count: number;
+  last_ticket_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -434,7 +445,26 @@ export type ApiCustomerTicket = {
   status: string;
   priority: string;
   category: string;
+  environment?: string;
   created_at: string;
+};
+
+/** Paginated list shape shared by /customers, /customers/{id}/tickets and /timeline (doc 15). */
+export type Paginated<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+};
+
+export type CustomerListParams = {
+  search?: string;
+  status?: CustomerStatus | "all";
+  environment?: "test" | "production";
+  sort?: "created_at_desc" | "created_at_asc" | "name_asc";
+  page?: number;
+  page_size?: number;
 };
 
 export type WebhookDelivery = {
@@ -666,7 +696,8 @@ export const api = {
       }),
 
     /** Active admins and developers of the organization. */
-    assignees: (): Promise<TicketAssignee[]> => request<TicketAssignee[]>(`${BASE}/tickets/assignees`),
+    assignees: (): Promise<TicketAssignee[]> =>
+      request<TicketAssignee[]>(`${BASE}/tickets/assignees`),
   },
 
   dashboard: {
@@ -791,16 +822,32 @@ export const api = {
   },
 
   customers: {
-    list: (search?: string): Promise<ApiCustomer[]> => {
-      const q = search ? `?search=${encodeURIComponent(search)}` : "";
-      return request<ApiCustomer[]>(`${BASE}/customers${q}`);
+    /** Paginated (doc 15): defaults to active production customers, 25 per page. */
+    list: (params: CustomerListParams = {}): Promise<Paginated<ApiCustomer>> => {
+      const q = new URLSearchParams();
+      if (params.search) q.set("search", params.search);
+      if (params.status) q.set("status", params.status);
+      if (params.environment) q.set("environment", params.environment);
+      if (params.sort) q.set("sort", params.sort);
+      if (params.page) q.set("page", String(params.page));
+      if (params.page_size) q.set("page_size", String(params.page_size));
+      const qs = q.toString();
+      return request<Paginated<ApiCustomer>>(`${BASE}/customers${qs ? `?${qs}` : ""}`);
     },
     get: (id: string): Promise<ApiCustomer> =>
       request<ApiCustomer>(`${BASE}/customers/${id}`),
-    getTickets: (id: string): Promise<ApiCustomerTicket[]> =>
-      request<ApiCustomerTicket[]>(`${BASE}/customers/${id}/tickets`),
-    getTimeline: (id: string): Promise<RecentActivity[]> =>
-      request<RecentActivity[]>(`${BASE}/customers/${id}/timeline`),
+    getTickets: (id: string, page = 1, pageSize = 25): Promise<Paginated<ApiCustomerTicket>> =>
+      request<Paginated<ApiCustomerTicket>>(
+        `${BASE}/customers/${id}/tickets?page=${page}&page_size=${pageSize}`,
+      ),
+    getTimeline: (id: string, page = 1, pageSize = 50): Promise<Paginated<RecentActivity>> =>
+      request<Paginated<RecentActivity>>(
+        `${BASE}/customers/${id}/timeline?page=${page}&page_size=${pageSize}`,
+      ),
+    archive: (id: string): Promise<ApiCustomer> =>
+      request<ApiCustomer>(`${BASE}/customers/${id}/archive`, { method: "POST" }),
+    unarchive: (id: string): Promise<ApiCustomer> =>
+      request<ApiCustomer>(`${BASE}/customers/${id}/unarchive`, { method: "POST" }),
   },
 
   apiKeys: {

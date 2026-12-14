@@ -10,10 +10,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import customer_service
 from app.core import ticket_policy as tp
 from app.core.ticket_policy import Actor, TicketRuleError
 from app.models.base import utc_now
-from app.models.customer import CustomerORM
 from app.models.ticket import TicketIdempotencyKeyORM, TicketORM
 from app.repositories import ticket_repository
 from app.repositories import ticket_repository as repo
@@ -76,14 +76,6 @@ async def _allocate_id(db: AsyncSession) -> str:
     raise TicketRuleError("ticket_id_unavailable", 503)
 
 
-async def _check_customer(db: AsyncSession, organization_id: str, customer_id: str) -> None:
-    found = (await db.execute(
-        select(CustomerORM.id).where(CustomerORM.id == customer_id, CustomerORM.organization_id == organization_id)
-    )).first()
-    if not found:
-        raise TicketRuleError("invalid_customer", 422)
-
-
 async def create_ticket_idempotent(
     db: AsyncSession,
     data: TicketCreate,
@@ -111,7 +103,10 @@ async def create_ticket_idempotent(
         raise ValueError(f"unknown ticket source {source!r}")
     customer_id = data.customer_id or customer_id
     if customer_id:
-        await _check_customer(db, organization_id, customer_id)
+        # Doc 15: same organization AND environment, not erased; merged → its target.
+        customer_id = await customer_service.resolve_link(
+            db, organization_id, environment, customer_id, actor_user_id=actor.user_id,
+        )
     key = validate_idempotency_key(idempotency_key)
     req_hash = request_hash(data, hash_extra) if key else None
 
@@ -236,7 +231,17 @@ async def update_ticket(
     if data.status is not None:
         changed |= await apply_status(db, fx, ticket, getattr(data.status, "value", data.status), actor)
 
-    fields: dict[str, str] = {}
+    fields: dict[str, str | None] = {}
+    if "customer_id" in data.model_fields_set:
+        new_customer = data.customer_id
+        if new_customer:
+            new_customer = await customer_service.resolve_link(
+                db, ticket.organization_id, ticket.environment, new_customer, actor_user_id=actor.user_id,
+            )
+        if new_customer != ticket.customer_id:
+            repo.add_event(db, ticket, actor, "customer_changed", ticket.customer_id, new_customer)
+            ticket.customer_id = new_customer
+            fields["customer_id"] = new_customer
     for name in ("priority", "category"):
         value = getattr(data, name)
         if value is None:

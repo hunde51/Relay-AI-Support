@@ -215,11 +215,14 @@ def test_garbage_token_gets_401(client):
 
 @pytest.mark.parametrize("role,expected", [
     ("admin", {"invite": 201, "members": 200, "settings": 200, "plan_ok": True, "api_key": 201,
-               "ticket_write": 201, "ticket_read": 200}),
+               "ticket_write": 201, "ticket_read": 200,
+               "customer_read": 200, "customer_write": 201, "customer_admin": 204}),
     ("developer", {"invite": 403, "members": 403, "settings": 403, "plan_ok": False, "api_key": 201,
-                   "ticket_write": 201, "ticket_read": 200}),
+                   "ticket_write": 201, "ticket_read": 200,
+                   "customer_read": 200, "customer_write": 201, "customer_admin": 403}),
     ("viewer", {"invite": 403, "members": 403, "settings": 403, "plan_ok": False, "api_key": 403,
-                "ticket_write": 403, "ticket_read": 200}),
+                "ticket_write": 403, "ticket_read": 200,
+                "customer_read": 200, "customer_write": 403, "customer_admin": 403}),
 ])
 def test_permission_matrix(client, org, outbox, role, expected):
     h = H(org[role]["access_token"])
@@ -231,6 +234,12 @@ def test_permission_matrix(client, org, outbox, role, expected):
     assert client.post("/api-keys", json={"name": f"k-{role}", "scopes": ["tickets:read", "tickets:write"]}, headers=h).status_code == expected["api_key"]
     assert client.post("/tickets", json={"title": "T", "message": "M"}, headers=h).status_code == expected["ticket_write"]
     assert client.get("/tickets", headers=h).status_code == expected["ticket_read"]
+    # Customers (doc 15): read = everyone, write = admin + developer, merge/erase = admin.
+    cust = client.post("/customers", json={"email": f"m-{role}@cust.example.com"},
+                       headers=H(org["admin"]["access_token"])).json()
+    assert client.get("/customers", headers=h).status_code == expected["customer_read"]
+    assert client.post("/customers", json={"email": f"w-{role}@cust.example.com"}, headers=h).status_code == expected["customer_write"]
+    assert client.delete(f"/customers/{cust['id']}", headers=h).status_code == expected["customer_admin"]
 
 
 def test_forbidden_uses_error_envelope(client, org):

@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api/client";
+import { api, type CustomerListParams } from "./api/client";
 
 // ── Query keys ────────────────────────────────────────────────────────────────
 export const keys = {
@@ -17,18 +17,18 @@ export const keys = {
   kbSearch:         (q: string) => ["kb", "search", q] as const,
   kbJobs: (id: string) => ["kb", "jobs", id] as const,
   kbVersions: (id: string) => ["kb", "versions", id] as const,
-  analyticsCategories:     ["analytics", "categories"] as const,
-  analyticsResolution:     ["analytics", "resolution"] as const,
-  analyticsAutoRate:       ["analytics", "auto-rate"] as const,
-  analyticsPeakHours:      ["analytics", "peak-hours"] as const,
-  settingsWorkspace:       ["settings", "workspace"] as const,
-  settingsAI:              ["settings", "ai"] as const,
-  settingsNotifications:   ["settings", "notifications"] as const,
-  settingsIntegrations:    ["settings", "integrations"] as const,
-  customers:        (q?: string) => ["customers", q ?? ""] as const,
-  customer:         (id: string) => ["customer", id] as const,
-  customerTickets:  (id: string) => ["customer", id, "tickets"] as const,
-  apiKeys:          ["api-keys"] as const,
+  analyticsCategories: ["analytics", "categories"] as const,
+  analyticsResolution: ["analytics", "resolution"] as const,
+  analyticsAutoRate: ["analytics", "auto-rate"] as const,
+  analyticsPeakHours: ["analytics", "peak-hours"] as const,
+  settingsWorkspace: ["settings", "workspace"] as const,
+  settingsAI: ["settings", "ai"] as const,
+  settingsNotifications: ["settings", "notifications"] as const,
+  settingsIntegrations: ["settings", "integrations"] as const,
+  customers: (params?: object) => ["customers", params ?? {}] as const,
+  customer: (id: string) => ["customer", id] as const,
+  customerTickets: (id: string, page = 1) => ["customer", id, "tickets", page] as const,
+  apiKeys: ["api-keys"] as const,
   webhookEndpoints: ["webhooks", "endpoints"] as const,
   webhookDeliveries:["webhooks", "deliveries"] as const,
   widgetKeys:       ["settings", "widget"] as const,
@@ -160,7 +160,11 @@ export const useReopenTicket = (id: string) => {
 };
 
 export const useTicketAssignees = () =>
-  useQuery({ queryKey: ["tickets", "assignees"], queryFn: () => api.tickets.assignees(), staleTime: 60_000 });
+  useQuery({
+    queryKey: ["tickets", "assignees"],
+    queryFn: () => api.tickets.assignees(),
+    staleTime: 60_000,
+  });
 
 export const useAssignTicket = (id: string) => {
   const qc = useQueryClient();
@@ -174,10 +178,11 @@ export const useAssignTicket = (id: string) => {
 };
 
 // ── Customers ──────────────────────────────────────────────────────────────────
-export const useCustomers = (search?: string) =>
+export const useCustomers = (params: CustomerListParams = {}) =>
   useQuery({
-    queryKey: keys.customers(search),
-    queryFn: () => api.customers.list(search),
+    queryKey: keys.customers(params),
+    queryFn: () => api.customers.list(params),
+    placeholderData: (previous) => previous,
   });
 
 export const useCustomer = (id: string) =>
@@ -187,12 +192,25 @@ export const useCustomer = (id: string) =>
     enabled: Boolean(id),
   });
 
-export const useCustomerTickets = (id: string) =>
+export const useCustomerTickets = (id: string, page = 1) =>
   useQuery({
-    queryKey: keys.customerTickets(id),
-    queryFn: () => api.customers.getTickets(id),
+    queryKey: keys.customerTickets(id, page),
+    queryFn: () => api.customers.getTickets(id, page),
     enabled: Boolean(id),
+    placeholderData: (previous) => previous,
   });
+
+export const useArchiveCustomer = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (archived: boolean) =>
+      archived ? api.customers.archive(id) : api.customers.unarchive(id),
+    onSuccess: (updated) => {
+      qc.setQueryData(keys.customer(id), updated);
+      qc.invalidateQueries({ queryKey: ["customers"] });
+    },
+  });
+};
 
 // ── Knowledge ─────────────────────────────────────────────────────────────────
 export const useKBDocuments = () =>
