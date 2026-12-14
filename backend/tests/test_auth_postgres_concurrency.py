@@ -194,3 +194,44 @@ def test_concurrent_mutual_admin_demotion_keeps_one_admin(monkeypatch):
         assert admins == 1
 
     asyncio.run(_with_temp_database(body))
+
+
+def _bearer(body):
+    return {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def test_concurrent_key_creation_cannot_exceed_active_limit(monkeypatch):
+    from app.core.config import settings
+    from app.models.api_key import ApiKeyORM
+
+    monkeypatch.setattr(settings, "API_KEY_MAX_ACTIVE_TEST", 3)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Key Cap", "owner@key-cap.example.com")).json()
+        results = await asyncio.gather(*[
+            client.post("/api-keys", json={"name": f"k{i}", "environment": "test", "scopes": ["tickets:read"]},
+                        headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(201) == 3 and codes.count(409) == CONCURRENCY - 3, codes
+        assert await _count(factory, ApiKeyORM, ApiKeyORM.organization_id == owner["organization_id"]) == 3
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_rotation_of_one_key_issues_one_replacement():
+    from app.models.api_key import ApiKeyORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Key Rotate", "owner@key-rotate.example.com")).json()
+        key = (await client.post("/api-keys", json={"name": "k", "scopes": ["tickets:read"]},
+                                 headers=_bearer(owner))).json()
+        results = await asyncio.gather(*[
+            client.post(f"/api-keys/{key['id']}/rotate", headers=_bearer(owner)) for _ in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(201) == 1 and codes.count(409) == CONCURRENCY - 1, codes
+        assert await _count(factory, ApiKeyORM, ApiKeyORM.rotated_from_key_id == key["id"]) == 1
+
+    asyncio.run(_with_temp_database(body))

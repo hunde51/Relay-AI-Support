@@ -30,17 +30,17 @@ function AuthenticationDocsPage() {
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">Authentication</h1>
         <p className="text-base leading-relaxed text-[#696969]">
-          Your backend calls <code className={code}>/v1/*</code> with an API key that belongs to your
-          company, not to the employee who created it. Admins and developers create, rotate and revoke
-          keys under <strong>API keys</strong> in the portal.
+          Your backend calls <code className={code}>/v1/*</code> with an API key that belongs to
+          your company, not to the employee who created it. Admins and developers create, rotate and
+          revoke keys under <strong>API keys</strong> in the portal.
         </p>
       </header>
 
       <section id="api-key-header" className="space-y-3">
         <h2 className={h2}>Sending the key</h2>
         <p className={p}>
-          Send the key in the <code className={code}>X-API-Key</code> header on every request. Keys in
-          query strings are never accepted. A missing, unknown, expired or revoked key gets{" "}
+          Send the key in the <code className={code}>X-API-Key</code> header on every request. Keys
+          in query strings are never accepted. A missing, unknown, expired or revoked key gets{" "}
           <code className={code}>401</code>; a valid key without the needed scope gets{" "}
           <code className={code}>403</code>.
         </p>
@@ -58,8 +58,8 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
         <h2 className={h2}>Test and production keys</h2>
         <p className={p}>
           Both kinds of key use the same base URL, but they see separate data. A test key only reads
-          and creates test tickets and only searches test knowledge; a production key never sees test
-          data. Use test keys while you build and in CI.
+          and creates test tickets and only searches test knowledge; a production key never sees
+          test data. Use test keys while you build and in CI.
         </p>
         <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
           <table className="w-full text-left text-sm">
@@ -75,14 +75,18 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
             <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
               <tr>
                 <td className={td}>Test</td>
-                <td className={td}><code className={code}>relayai_test_</code></td>
+                <td className={td}>
+                  <code className={code}>relayai_test_</code>
+                </td>
                 <td className={td}>30 days</td>
                 <td className={td}>90 days</td>
                 <td className={td}>10</td>
               </tr>
               <tr>
                 <td className={td}>Production</td>
-                <td className={td}><code className={code}>relayai_live_</code></td>
+                <td className={td}>
+                  <code className={code}>relayai_live_</code>
+                </td>
                 <td className={td}>90 days</td>
                 <td className={td}>365 days</td>
                 <td className={td}>10</td>
@@ -91,8 +95,8 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
           </table>
         </div>
         <p className={p}>
-          Every key expires. Create a replacement before the expiry date shown in the portal; expired
-          keys are rejected and cannot be extended.
+          Every key expires. Create a replacement before the expiry date shown in the portal;
+          expired keys are rejected and cannot be extended.
         </p>
       </section>
 
@@ -113,11 +117,15 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
             <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
               <tr>
                 <td className="px-4 py-3 font-mono text-xs">tickets:write</td>
-                <td className={td}><code className={code}>POST /v1/tickets</code></td>
+                <td className={td}>
+                  <code className={code}>POST /v1/tickets</code>
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-3 font-mono text-xs">tickets:read</td>
-                <td className={td}><code className={code}>GET /v1/tickets/{"{ticket_id}"}</code></td>
+                <td className={td}>
+                  <code className={code}>GET /v1/tickets/{"{ticket_id}"}</code>
+                </td>
               </tr>
               <tr>
                 <td className="px-4 py-3 font-mono text-xs">knowledge:read</td>
@@ -130,10 +138,12 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
           </table>
         </div>
         <p className={p}>
-          <code className={code}>customers:read</code>, <code className={code}>customers:write</code>,{" "}
-          <code className={code}>knowledge:write</code>, <code className={code}>webhooks:read</code>,{" "}
-          <code className={code}>webhooks:write</code> and <code className={code}>usage:read</code> are
-          reserved for upcoming endpoints and cannot be granted yet.
+          <code className={code}>customers:read</code>,{" "}
+          <code className={code}>customers:write</code>,{" "}
+          <code className={code}>knowledge:write</code>, <code className={code}>webhooks:read</code>
+          , <code className={code}>webhooks:write</code> and{" "}
+          <code className={code}>usage:read</code> are reserved for upcoming endpoints and cannot be
+          granted yet.
         </p>
       </section>
 
@@ -161,10 +171,23 @@ RELAYAI_BASE_URL=https://api.relayai.io/v1
 !.env.example`}
         />
         <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
-          <li>Keep <code className={code}>.env</code> out of version control; commit a <code className={code}>.env.example</code> with placeholder values instead.</li>
-          <li>In deployments, use your platform&apos;s secret store (for example AWS Secrets Manager, GCP Secret Manager, Vault, Kubernetes secrets, or the environment-secret settings of your host) rather than files.</li>
-          <li>Never put a key in frontend JavaScript, a mobile app bundle, a public repository, a URL, or logs. Browsers and apps should call your backend, and your backend calls RelayAI.</li>
-          <li>Use separate keys per service and per environment so one can be rotated without touching the others.</li>
+          <li>
+            Keep <code className={code}>.env</code> out of version control; commit a{" "}
+            <code className={code}>.env.example</code> with placeholder values instead.
+          </li>
+          <li>
+            In deployments, use your platform&apos;s secret store (for example AWS Secrets Manager,
+            GCP Secret Manager, Vault, Kubernetes secrets, or the environment-secret settings of
+            your host) rather than files.
+          </li>
+          <li>
+            Never put a key in frontend JavaScript, a mobile app bundle, a public repository, a URL,
+            or logs. Browsers and apps should call your backend, and your backend calls RelayAI.
+          </li>
+          <li>
+            Use separate keys per service and per environment so one can be rotated without touching
+            the others.
+          </li>
         </ul>
       </section>
 
@@ -215,14 +238,23 @@ export async function openTicket(title, message) {
       <section id="rotation-revocation" className="space-y-3">
         <h2 className={h2}>Rotating a key</h2>
         <p className={p}>
-          Rotation issues a new secret with the same name, scopes and environment, and a fresh expiry.
+          Rotation issues a new secret with the same name, scopes and environment, and a fresh
+          expiry.
         </p>
         <ol className="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
-          <li>Click <strong>Rotate</strong> on the key (or call <code className={code}>POST /api-keys/{"{key_id}"}/rotate</code>) and copy the new secret.</li>
-          <li>Update <code className={code}>RELAYAI_API_KEY</code> in your secret store and redeploy or restart your service.</li>
           <li>
-            Production keys: the old key keeps working for up to 24 hours (never past its own expiry),
-            so you can deploy without downtime. Test keys: the old key stops working immediately.
+            Click <strong>Rotate</strong> on the key (or call{" "}
+            <code className={code}>POST /api-keys/{"{key_id}"}/rotate</code>) and copy the new
+            secret.
+          </li>
+          <li>
+            Update <code className={code}>RELAYAI_API_KEY</code> in your secret store and redeploy
+            or restart your service.
+          </li>
+          <li>
+            Production keys: the old key keeps working for up to 24 hours (never past its own
+            expiry), so you can deploy without downtime. Test keys: the old key stops working
+            immediately.
           </li>
         </ol>
       </section>
@@ -231,10 +263,11 @@ export async function openTicket(title, message) {
         <h2 className={h2}>If a key leaks</h2>
         <p className={p}>
           Revoke it at once with <strong>Revoke</strong> in the portal (or{" "}
-          <code className={code}>DELETE /api-keys/{"{key_id}"}</code>). Revocation takes effect on the
-          next request, including for a key that is still in its rotation grace period. Then create a
-          new key, update your secret store, remove the secret from wherever it leaked (for example
-          rewrite git history), and review the key&apos;s usage in the portal for unexpected requests.
+          <code className={code}>DELETE /api-keys/{"{key_id}"}</code>). Revocation takes effect on
+          the next request, including for a key that is still in its rotation grace period. Then
+          create a new key, update your secret store, remove the secret from wherever it leaked (for
+          example rewrite git history), and review the key&apos;s usage in the portal for unexpected
+          requests.
         </p>
       </section>
 
@@ -243,9 +276,9 @@ export async function openTicket(title, message) {
         <p className={p}>
           Your plan sets a per-minute request limit for the whole company; all keys share it, so
           adding keys does not add capacity. Each key also has its own per-minute limit (lower for
-          test keys) so one integration cannot use up the company&apos;s allowance. Over the limit you
-          get <code className={code}>429</code> with <code className={code}>Retry-After</code> and{" "}
-          <code className={code}>X-RateLimit-Scope</code> (<code className={code}>key</code> or{" "}
+          test keys) so one integration cannot use up the company&apos;s allowance. Over the limit
+          you get <code className={code}>429</code> with <code className={code}>Retry-After</code>{" "}
+          and <code className={code}>X-RateLimit-Scope</code> (<code className={code}>key</code> or{" "}
           <code className={code}>organization</code>). Successful responses carry{" "}
           <code className={code}>X-RateLimit-Limit</code> and{" "}
           <code className={code}>X-RateLimit-Remaining</code>.
@@ -255,9 +288,9 @@ export async function openTicket(title, message) {
       <section id="user-vs-machine-auth" className="space-y-3">
         <h2 className={h2}>Machine keys vs. user sessions</h2>
         <p className={p}>
-          People sign in to the portal and get short-lived session tokens for managing settings, keys
-          and knowledge. Those tokens are not accepted on <code className={code}>/v1</code>; server-to-server
-          integrations always use <code className={code}>X-API-Key</code>.
+          People sign in to the portal and get short-lived session tokens for managing settings,
+          keys and knowledge. Those tokens are not accepted on <code className={code}>/v1</code>;
+          server-to-server integrations always use <code className={code}>X-API-Key</code>.
         </p>
       </section>
     </div>
