@@ -12,6 +12,15 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     REDIS_URL: str | None = None
 
+    # Portal session lifetimes
+    ACCESS_TOKEN_TTL_MINUTES: int = 15
+    REFRESH_TOKEN_TTL_DAYS: int = 7
+
+    # Failed-login throttling (per normalized email + client IP)
+    LOGIN_MAX_FAILED_ATTEMPTS: int = 5
+    LOGIN_FAILURE_WINDOW_SECONDS: int = 900
+    LOGIN_LOCKOUT_SECONDS: int = 900
+
     # SMTP settings (for transactional emails)
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -63,6 +72,23 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET must be at least 32 characters")
         return v
 
+    @field_validator("ACCESS_TOKEN_TTL_MINUTES")
+    def access_ttl_must_be_short(cls, v: int):
+        if not 1 <= v <= 30:
+            raise ValueError("ACCESS_TOKEN_TTL_MINUTES must be between 1 and 30")
+        return v
+
+    @field_validator(
+        "REFRESH_TOKEN_TTL_DAYS",
+        "LOGIN_MAX_FAILED_ATTEMPTS",
+        "LOGIN_FAILURE_WINDOW_SECONDS",
+        "LOGIN_LOCKOUT_SECONDS",
+    )
+    def must_be_positive(cls, v: int):
+        if v < 1:
+            raise ValueError("must be a positive integer")
+        return v
+
     @field_validator("DATABASE_URL")
     def db_url_must_be_valid(cls, v: str):
         if not v.startswith(("postgresql", "sqlite", "mysql")):
@@ -88,6 +114,11 @@ except Exception as e:
         JWT_SECRET = "dev-only-jwt-secret-change-me-32chars"
         GEMINI_API_KEY = None
         REDIS_URL = None
+        ACCESS_TOKEN_TTL_MINUTES = 15
+        REFRESH_TOKEN_TTL_DAYS = 7
+        LOGIN_MAX_FAILED_ATTEMPTS = 5
+        LOGIN_FAILURE_WINDOW_SECONDS = 900
+        LOGIN_LOCKOUT_SECONDS = 900
         SMTP_HOST = ""
         SMTP_PORT = 587
         SMTP_USER = ""

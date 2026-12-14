@@ -62,7 +62,7 @@ def test_signup_rollback_on_failure(client, session_factory):
         "org_name": "RollbackOrg",
         "admin_email": "rollback@test.com",
         "admin_name": "Rollback",
-        "password": "Pass1234!",
+        "password": "Password1234!",
     })
     assert resp.status_code == 201
 
@@ -71,7 +71,7 @@ def test_signup_rollback_on_failure(client, session_factory):
         "org_name": "RollbackOrg2",
         "admin_email": "rollback@test.com",
         "admin_name": "Rollback2",
-        "password": "Pass5678!",
+        "password": "Password5678!",
     })
     assert resp2.status_code == 409
 
@@ -90,7 +90,7 @@ def test_org_signup_atomic_creates_settings(client, session_factory):
         "org_name": "AtomicOrg",
         "admin_email": "atomic@test.com",
         "admin_name": "Atomic",
-        "password": "Pass1234!",
+        "password": "Password1234!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]

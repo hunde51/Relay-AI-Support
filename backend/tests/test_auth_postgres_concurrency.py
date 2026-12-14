@@ -1,0 +1,112 @@
+"""Stage B — real concurrent signups against PostgreSQL (opt-in).
+
+SQLite serialises writers, so the in-memory suite can only *simulate* the race
+between signup's pre-checks and its INSERTs. This module fires genuinely
+concurrent requests at a throwaway PostgreSQL database to prove the unique
+indexes + IntegrityError handling hold under contention.
+
+Opt in by pointing RELAYAI_TEST_PG_URL at a server whose role may CREATE
+DATABASE, e.g. ``postgresql+asyncpg://user:pass@127.0.0.1/postgres``. A fresh
+database ``relayai_authtest_<random>`` is created and dropped; the database
+named in the URL is only used to issue CREATE/DROP DATABASE.
+"""
+import asyncio
+import os
+import secrets
+
+import pytest
+from sqlalchemy import func, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+PG_URL = os.environ.get("RELAYAI_TEST_PG_URL")
+pytestmark = pytest.mark.skipif(not PG_URL, reason="RELAYAI_TEST_PG_URL not set")
+
+STRONG = "CorrectHorse-42!"
+CONCURRENCY = 8
+
+
+async def _with_temp_database(body):
+    import httpx
+
+    from app.db.database import Base, get_db
+    from app.main import app
+
+    admin_url = make_url(PG_URL)
+    db_name = f"relayai_authtest_{secrets.token_hex(4)}"
+    admin_engine = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
+    async with admin_engine.connect() as conn:
+        await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+    engine = create_async_engine(admin_url.set(database=db_name), pool_size=CONCURRENCY + 2)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+
+        async def _override_get_db():
+            async with factory() as session:
+                yield session
+
+        app.dependency_overrides[get_db] = _override_get_db
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                await body(client, factory)
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+    finally:
+        await engine.dispose()
+        async with admin_engine.connect() as conn:
+            await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+        await admin_engine.dispose()
+
+
+async def _count(factory, model, *where):
+    async with factory() as db:
+        return (await db.execute(select(func.count()).select_from(model).where(*where))).scalar_one()
+
+
+def _signup(client, org_name, email):
+    return client.post("/organizations", json={
+        "org_name": org_name, "admin_email": email, "admin_name": "Owner", "password": STRONG,
+    })
+
+
+def test_concurrent_signups_same_email_exactly_one_wins():
+    from app.models.org import OrganizationORM, OrganizationSettingsORM, UserORM
+
+    async def body(client, factory):
+        responses = await asyncio.gather(*[
+            _signup(client, f"Concurrent Co {i}", "Same@Concurrent.example.com")
+            for i in range(CONCURRENCY)
+        ])
+        statuses = sorted(r.status_code for r in responses)
+        assert statuses == [201] + [409] * (CONCURRENCY - 1), statuses
+        for r in responses:
+            if r.status_code == 409:
+                assert r.json()["detail"]["code"] == "email_already_registered"
+                assert "duplicate key" not in r.text and "constraint" not in r.text
+        assert await _count(factory, UserORM, UserORM.email == "same@concurrent.example.com") == 1
+        # Losers' organizations (and their settings rows) were rolled back.
+        assert await _count(factory, OrganizationORM) == 1
+        assert await _count(factory, OrganizationSettingsORM) == 1
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_signups_same_org_name_exactly_one_wins():
+    from app.models.org import OrganizationORM, UserORM
+
+    async def body(client, factory):
+        responses = await asyncio.gather(*[
+            _signup(client, "Contested Name", f"owner{i}@contested.example.com")
+            for i in range(CONCURRENCY)
+        ])
+        statuses = sorted(r.status_code for r in responses)
+        assert statuses == [201] + [409] * (CONCURRENCY - 1), statuses
+        assert all(r.json()["detail"]["code"] == "organization_exists"
+                   for r in responses if r.status_code == 409)
+        assert await _count(factory, OrganizationORM) == 1
+        assert await _count(factory, UserORM) == 1
+
+    asyncio.run(_with_temp_database(body))

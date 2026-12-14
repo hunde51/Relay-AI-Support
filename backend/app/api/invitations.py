@@ -4,7 +4,15 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_portal_roles, require_portal_user, _hash_password, _make_jwt
+from app.api.auth import (
+    require_portal_roles,
+    require_portal_user,
+    _hash_password,
+    _make_jwt,
+    validation_error,
+)
+from app.core.errors import api_error
+from app.core.identity import IdentityValidationError, validate_password
 from app.core.rbac import ROLE_BILLING_OVERRIDE, ROLE_INVITE, ROLE_TEAM_MANAGE
 from app.db.database import get_db
 from app.db.models import (
@@ -111,6 +119,10 @@ async def create_invitation(
         invitation, plain_token = await invitation_service.create_invitation(
             db, org_id, data.email, data.role, invited_by_user_id=user_id,
         )
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "email")
+    except invitation_service.InvitationConflict as exc:
+        raise api_error(request, 409, exc.code, exc.message, {"email": exc.message})
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
@@ -123,7 +135,7 @@ async def create_invitation(
     org_name = org.name if org else "RelayAI"
     inviter_name = inviter.name if inviter else "An admin"
     send_invitation_email(
-        to=data.email,
+        to=invitation.email,
         org_name=org_name,
         inviter_name=inviter_name,
         role=data.role,
@@ -174,16 +186,22 @@ async def validate_invitation(
 @router.post("/accept", response_model=InviteAcceptResponse)
 async def accept_invitation(
     data: InviteAcceptRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Accept an invitation and create a user account (public)."""
-    if len(data.password) < 6:
-        raise HTTPException(status_code=422, detail="Password must be at least 6 characters")
+    try:
+        validate_password(data.password)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "password")
 
     password_hash = _hash_password(data.password)
-    result = await invitation_service.accept_invitation(
-        db, data.token, data.name.strip(), password_hash
-    )
+    try:
+        result = await invitation_service.accept_invitation(
+            db, data.token, data.name.strip(), password_hash
+        )
+    except invitation_service.InvitationConflict as exc:
+        raise api_error(request, 409, exc.code, exc.message, {"email": exc.message})
     if not result:
         raise HTTPException(status_code=400, detail="Invalid or expired invitation token")
 

@@ -35,12 +35,36 @@ class UserORM(TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String, default="agent", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # JWT security version — incremented to invalidate outstanding tokens
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
 
     organization: Mapped["OrganizationORM"] = relationship(back_populates="users")
 
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
+        # Global email uniqueness — login resolves email -> exactly one user
+        Index("ix_users_email_unique", "email", unique=True),
         Index("ix_users_organization_id", "organization_id"),
+    )
+
+
+class RefreshSessionORM(TimestampMixin, Base):
+    """Rotating refresh-token sessions. Only hashes are stored."""
+
+    __tablename__ = "refresh_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: make_id("RSN"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String, nullable=False, unique=True, index=True)
+    status: Mapped[str] = mapped_column(String, default="active", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rotated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        Index("ix_refresh_sessions_user_id", "user_id"),
+        Index("ix_refresh_sessions_organization_id", "organization_id"),
     )
 
 

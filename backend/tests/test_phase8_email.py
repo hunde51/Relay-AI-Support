@@ -106,7 +106,7 @@ def test_store_integration(client, session_factory):
         "org_name": "EmailTest",
         "admin_email": "email@test.com",
         "admin_name": "Email Tester",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -143,7 +143,7 @@ def test_poll_gmail_creates_ticket(client, session_factory):
         "org_name": "PollGmail",
         "admin_email": "pollgmail@test.com",
         "admin_name": "Poll",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -222,7 +222,7 @@ def test_poll_duplicate_email_not_reingested(client, session_factory):
         "org_name": "DedupTest",
         "admin_email": "dedup@test.com",
         "admin_name": "Dedup",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -287,7 +287,7 @@ def test_disconnect_removes_integration(client, session_factory):
         "org_name": "DisconnectTest",
         "admin_email": "disc@test.com",
         "admin_name": "Disc",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -324,7 +324,7 @@ def test_org_scoping_enforced(client, session_factory):
         "org_name": "OrgA",
         "admin_email": "orga@test.com",
         "admin_name": "A",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp_a.status_code == 201
     org_a_id = resp_a.json()["organization_id"]
@@ -334,7 +334,7 @@ def test_org_scoping_enforced(client, session_factory):
         "org_name": "OrgB",
         "admin_email": "orgb@test.com",
         "admin_name": "B",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp_b.status_code == 201
     org_b_id = resp_b.json()["organization_id"]
@@ -368,7 +368,7 @@ def test_last_error_updates_on_poll_failure(client, session_factory):
         "org_name": "ErrorTest",
         "admin_email": "error@test.com",
         "admin_name": "Error",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -416,7 +416,7 @@ def test_send_reply_gmail(client, session_factory):
         "org_name": "ReplyGmail",
         "admin_email": "replygmail@test.com",
         "admin_name": "Reply",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -506,7 +506,7 @@ def test_send_reply_outlook(client, session_factory):
         "org_name": "ReplyOutlook",
         "admin_email": "replyoutlook@test.com",
         "admin_name": "Reply",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -573,7 +573,7 @@ def test_send_reply_non_email_ticket_returns_false(client, session_factory):
         "org_name": "NonEmail",
         "admin_email": "nonemail@test.com",
         "admin_name": "Non",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -610,7 +610,7 @@ def test_get_valid_access_token_refreshes_expired(client, session_factory):
         "org_name": "TokenTest",
         "admin_email": "token@test.com",
         "admin_name": "Token",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -655,7 +655,7 @@ def test_list_integrations_api(client, session_factory):
         "org_name": "ListTest",
         "admin_email": "list@test.com",
         "admin_name": "List",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -690,7 +690,7 @@ def test_get_integration_by_id_api(client, session_factory):
         "org_name": "GetOneTest",
         "admin_email": "getone@test.com",
         "admin_name": "GetOne",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -721,7 +721,7 @@ def test_patch_integration_toggle_active(client, session_factory):
         "org_name": "PatchTest",
         "admin_email": "patch@test.com",
         "admin_name": "Patch",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]
@@ -752,7 +752,7 @@ def test_poll_endpoint_api(client, session_factory):
         "org_name": "PollAPI",
         "admin_email": "pollapi@test.com",
         "admin_name": "Poll",
-        "password": "Pass123!",
+        "password": "Password123!",
     })
     assert resp.status_code == 201
     org_id = resp.json()["organization_id"]

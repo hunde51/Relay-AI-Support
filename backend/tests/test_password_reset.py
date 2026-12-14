@@ -10,7 +10,7 @@ from app.models.base import utc_now
 from app.models.password_reset import PasswordResetTokenORM
 
 
-def _create_org_user(client, email: str = "reset-user@example.com", password: str = "OldPass123!"):
+def _create_org_user(client, email: str = "reset-user@example.com", password: str = "OldPassword123!"):
     resp = client.post(
         "/organizations",
         json={

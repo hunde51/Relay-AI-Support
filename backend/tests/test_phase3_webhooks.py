@@ -22,7 +22,7 @@ def test_signup_creates_org_and_admin(client: TestClient):
         "org_name": "Acme Corp",
         "admin_email": "admin@acme.com",
         "admin_name": "Alice",
-        "password": "secret123",
+        "password": "SecretPassword123",
     })
     assert resp.status_code == 201
     data = resp.json()
@@ -34,7 +34,7 @@ def test_signup_creates_org_and_admin(client: TestClient):
 def test_signup_duplicate_email_returns_409(client: TestClient):
     payload = {
         "org_name": "Dup Corp", "admin_email": "dup@test.com",
-        "admin_name": "Bob", "password": "pass123",
+        "admin_name": "Bob", "password": "PassPassword123",
     }
     client.post("/organizations", json=payload)
     resp = client.post("/organizations", json=payload)
@@ -46,9 +46,9 @@ def test_signup_duplicate_email_returns_409(client: TestClient):
 def test_login_with_correct_password(client: TestClient):
     client.post("/organizations", json={
         "org_name": "Login Corp", "admin_email": "login@test.com",
-        "admin_name": "Carol", "password": "mypassword",
+        "admin_name": "Carol", "password": "MyPassword-123",
     })
-    resp = client.post("/auth/login", json={"email": "login@test.com", "password": "mypassword"})
+    resp = client.post("/auth/login", json={"email": "login@test.com", "password": "MyPassword-123"})
     assert resp.status_code == 200
     assert "access_token" in resp.json()
 
@@ -56,7 +56,7 @@ def test_login_with_correct_password(client: TestClient):
 def test_login_wrong_password_returns_401(client: TestClient):
     client.post("/organizations", json={
         "org_name": "Wrong Corp", "admin_email": "wrong@test.com",
-        "admin_name": "Dave", "password": "correct",
+        "admin_name": "Dave", "password": "CorrectPassword1",
     })
     resp = client.post("/auth/login", json={"email": "wrong@test.com", "password": "incorrect"})
     assert resp.status_code == 401

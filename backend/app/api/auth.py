@@ -3,11 +3,21 @@ from pydantic import BaseModel, EmailStr
 from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
+import logging
 import re
 import secrets
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
+from app.core.errors import api_error
+from app.core.identity import (
+    IdentityValidationError,
+    normalize_email,
+    password_exceeds_bcrypt_limit,
+    validate_email,
+    validate_password,
+)
 from app.db.database import get_db
 from app.models.base import utc_now
 from app.models.org import OrganizationORM, UserORM, OrganizationSettingsORM, NotificationSettingsORM
@@ -16,7 +26,13 @@ from app.services.email_sender import is_email_configured, send_password_reset_e
 import jwt
 from passlib.context import CryptContext
 
+logger = logging.getLogger("app.auth")
+
 _pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+_dummy_hash: str | None = None
+
+INVALID_CREDENTIALS_MESSAGE = "Invalid email or password"
+SUSPENDED_MESSAGE = "This account has been suspended. Contact support for assistance."
 
 
 def _hash_password(password: str) -> str:
@@ -25,6 +41,23 @@ def _hash_password(password: str) -> str:
 
 def _verify_password(plain: str, hashed: str) -> bool:
     return _pwd_ctx.verify(plain, hashed)
+
+
+def _burn_password_check(plain: str) -> None:
+    """Run one bcrypt verification against a throwaway hash.
+
+    Used when the account does not exist so that the response time of a failed
+    login does not reveal whether the email is registered.
+    """
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = _pwd_ctx.hash(secrets.token_urlsafe(24))
+    _pwd_ctx.verify(plain, _dummy_hash)
+
+
+def validation_error(request: Request | None, exc: IdentityValidationError, field: str):
+    """Translate a shared identity-validation failure into the 422 envelope."""
+    return api_error(request, 422, exc.code, exc.message, {field: exc.message})
 
 
 def _make_jwt(user_id: str, org_id: str, role: str) -> str:
@@ -74,7 +107,7 @@ async def require_portal_user(
     if getattr(org, "status", "active") == "suspended":
         raise HTTPException(
             status_code=403,
-            detail="This account has been suspended. Contact support for assistance.",
+            detail=SUSPENDED_MESSAGE,
         )
 
     return {
@@ -159,11 +192,34 @@ class LoginRequest(BaseModel):
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(UserORM).where(UserORM.email == req.email, UserORM.is_active == True))  # noqa: E712
+async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    def _invalid():
+        return api_error(request, 401, "invalid_credentials", INVALID_CREDENTIALS_MESSAGE)
+
+    email = normalize_email(req.email)
+    # bcrypt would silently truncate anything past 72 bytes; such a password can
+    # never have been set under the current policy, so reject it generically.
+    if not email or not req.password or password_exceeds_bcrypt_limit(req.password):
+        raise _invalid()
+
+    result = await db.execute(select(UserORM).where(UserORM.email == email, UserORM.is_active == True))  # noqa: E712
     user = result.scalar_one_or_none()
-    if not user or not user.password_hash or not _verify_password(req.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+    if not user or not user.password_hash:
+        _burn_password_check(req.password)
+        raise _invalid()
+    if not _verify_password(req.password, user.password_hash):
+        raise _invalid()
+
+    # Organization status is checked only after the credentials are proven, so
+    # suspension state is never disclosed to someone who doesn't know the password.
+    org = (
+        await db.execute(select(OrganizationORM).where(OrganizationORM.id == user.organization_id))
+    ).scalar_one_or_none()
+    if not org:
+        raise _invalid()
+    if getattr(org, "status", "active") == "suspended":
+        raise api_error(request, 403, "organization_suspended", SUSPENDED_MESSAGE)
+
     token = _make_jwt(user.id, user.organization_id, user.role)
     return {"access_token": token, "token_type": "bearer",
             "user_id": user.id, "organization_id": user.organization_id, "role": user.role}
@@ -191,34 +247,99 @@ def _slugify(name: str) -> str:
     return slug[:48] + "-" + base64.urlsafe_b64encode(name.encode())[:6].decode().lower()
 
 
+EMAIL_TAKEN_MESSAGE = "An account with this email address already exists."
+ORG_EXISTS_MESSAGE = "An organization with this name already exists."
+
+_EMAIL_CONSTRAINTS = ("ix_users_email_unique", "uq_users_organization_email", "users.email")
+_SLUG_CONSTRAINTS = ("ix_organizations_slug", "organizations_slug_key", "organizations.slug")
+
+
+def _integrity_target(exc: IntegrityError) -> str | None:
+    """Identify which unique constraint a signup insert violated.
+
+    Prefers the driver's structured constraint name (asyncpg); otherwise falls
+    back to the first line of the driver message (SQLite: "UNIQUE constraint
+    failed: users.email"). Only the first line is inspected so the offending
+    *value* (in Postgres' DETAIL line) can never influence the classification.
+    """
+    orig = getattr(exc, "orig", None)
+    name = None
+    for candidate in (orig, getattr(orig, "__cause__", None)):
+        name = getattr(candidate, "constraint_name", None)
+        if name:
+            break
+    if not name:
+        lines = str(orig if orig is not None else exc).splitlines()
+        name = lines[0] if lines else ""
+    text = name.lower()
+    if any(c in text for c in _EMAIL_CONSTRAINTS):
+        return "email"
+    if any(c in text for c in _SLUG_CONSTRAINTS):
+        return "slug"
+    return None
+
+
 @router.post("/organizations", status_code=201, response_model=SignupResponse)
-async def signup(req: SignupRequest, db: AsyncSession = Depends(get_db)):
-    from app.models.base import make_id
-
-    # check email not already taken (within same transaction)
-    existing = await db.execute(select(UserORM).where(UserORM.email == req.admin_email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Email already registered")
-
+async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
     try:
-        org = OrganizationORM(name=req.org_name, slug=_slugify(req.org_name))
+        admin_email = validate_email(req.admin_email)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "admin_email")
+    try:
+        validate_password(req.password)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "password")
+
+    def _email_taken():
+        return api_error(request, 409, "email_already_registered", EMAIL_TAKEN_MESSAGE,
+                         {"admin_email": EMAIL_TAKEN_MESSAGE})
+
+    def _org_exists():
+        return api_error(request, 409, "organization_exists", ORG_EXISTS_MESSAGE,
+                         {"org_name": ORG_EXISTS_MESSAGE})
+
+    slug = _slugify(req.org_name)
+
+    # Fast-path checks for a friendly error. They are NOT the guarantee: two
+    # concurrent signups can both pass them, so the unique indexes plus the
+    # IntegrityError handler below are what actually enforce uniqueness.
+    if (await db.execute(select(UserORM.id).where(UserORM.email == admin_email))).first():
+        raise _email_taken()
+    if (await db.execute(select(OrganizationORM.id).where(OrganizationORM.slug == slug))).first():
+        raise _org_exists()
+
+    password_hash = _hash_password(req.password)
+    try:
+        org = OrganizationORM(name=req.org_name, slug=slug)
         db.add(org)
         await db.flush()
 
         user = UserORM(
             organization_id=org.id,
             name=req.admin_name,
-            email=req.admin_email,
+            email=admin_email,
             role="admin",
-            password_hash=_hash_password(req.password),
+            password_hash=password_hash,
         )
         db.add(user)
         db.add(OrganizationSettingsORM(organization_id=org.id))
         db.add(NotificationSettingsORM(organization_id=org.id))
         await db.commit()
+    except IntegrityError as exc:
+        # Org, admin user and settings are one transaction: roll all of it back.
+        await db.rollback()
+        target = _integrity_target(exc)
+        if target == "email":
+            raise _email_taken()
+        if target == "slug":
+            raise _org_exists()
+        logger.warning("signup integrity conflict on unrecognised constraint")
+        raise api_error(request, 409, "signup_conflict",
+                        "The organization could not be created because of a conflicting record.")
     except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="Organization creation failed")
+        logger.exception("organization signup failed")
+        raise api_error(request, 500, "signup_failed", "Organization creation failed")
 
     token = _make_jwt(user.id, org.id, "admin")
     return {
@@ -285,8 +406,9 @@ async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends
             detail="Password reset email delivery is not configured on this server.",
         )
 
+    email = normalize_email(str(req.email))
     result = await db.execute(
-        select(UserORM).where(UserORM.email == str(req.email), UserORM.is_active == True)  # noqa: E712
+        select(UserORM).where(UserORM.email == email, UserORM.is_active == True)  # noqa: E712
     )
     user = result.scalar_one_or_none()
 
@@ -313,7 +435,7 @@ async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends
 
         base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
         reset_link = f"{base_url}/reset-password?token={raw_token}"
-        send_password_reset_email(str(req.email), reset_link)
+        send_password_reset_email(email, reset_link)
 
     return ForgotPasswordResponse(message=_GENERIC_FORGOT_MSG)
 
@@ -330,9 +452,11 @@ async def validate_reset_token(
 
 
 @router.post("/auth/reset-password", response_model=ResetPasswordResponse)
-async def reset_password(req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
-    if len(req.new_password) < 8:
-        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
+async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    try:
+        validate_password(req.new_password)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "new_password")
 
     record = await _find_valid_reset_token(db, req.token)
     if not record:
