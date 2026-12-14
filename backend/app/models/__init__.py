@@ -27,6 +27,7 @@ from app.models.ticket import (  # noqa: F401
 from app.models.knowledge import (  # noqa: F401
     KnowledgeSourceORM,
     KnowledgeDocumentORM,
+    KnowledgeDocumentVersionORM,
     KnowledgeChunkORM,
     KnowledgeIngestionJobORM,
 )

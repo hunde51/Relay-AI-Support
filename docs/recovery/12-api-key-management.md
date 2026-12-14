@@ -94,7 +94,7 @@ production) with CHECKs; duplicate-content rule per (org, environment, checksum)
 while test-environment rows exist. Verified on a throwaway PostgreSQL database (seeded legacy keys,
 ticket, document): upgrade values and constraints, downgrade abort, downgrade, re-upgrade.
 `alembic check`: only the pre-existing `ix_api_request_logs_request_id` drift (doc 11).
-**Not applied to the dev database.**
+**Applied to the dev database on 2026-12-14** (0 API keys and 0 knowledge documents existed; the 2 existing tickets became `production`).
 
 ## 5. Verification
 
@@ -127,4 +127,4 @@ ticket, document): upgrade values and constraints, downgrade abort, downgrade, r
 7. Every `/v1` request still writes one `api_request_logs` row (existing design, needed for per-key statistics).
 8. The Qdrant filter fix means knowledge search starts returning results in deployments with a real Qdrant (it silently returned none before).
 9. Legacy `relay_…` keys keep working until their (migrated) expiry; then customers must use new keys.
-10. Migration `c9d0e1f2a3b4` is not yet applied to the dev database.
+10. Migration `c9d0e1f2a3b4` was applied to the dev database on 2026-12-14.

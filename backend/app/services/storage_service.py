@@ -34,23 +34,26 @@ def _sniff_signature(content: bytes) -> str:
         return "application/octet-stream"
 
 
+_UNSUPPORTED = "This file format is not supported."
+
+
+def _reject(status_code: int, code: str, message: str) -> HTTPException:
+    """Customer-safe upload rejection in the standard ``{code, message}`` shape."""
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
 def validate_upload(filename: str | None, content_type: str | None, size_bytes: int) -> str:
     """Validate extension, content type, size, and signature. Returns normalized extension."""
     ext = os.path.splitext(filename or "")[1].lower() or ".txt"
     if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported file type '{ext}'. Allowed types: .txt, .md, .pdf.",
-        )
+        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} Allowed types: .txt, .md, .pdf.")
 
     max_bytes = getattr(settings, "MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
     if size_bytes <= 0:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        raise _reject(400, "empty_file", "Uploaded file is empty.")
     if size_bytes > max_bytes:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
-        )
+        raise _reject(413, "file_too_large",
+                      f"File exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.")
 
     return ext
 
@@ -65,31 +68,19 @@ def validate_content_signature(ext: str, content_type: str | None, content: byte
 
     # PDFs must look like PDFs (magic bytes) regardless of the declared type
     if ext == ".pdf":
-        if not content.startswith(_PDF_MAGIC):
-            raise HTTPException(
-                status_code=415,
-                detail="File content is not a valid PDF.",
-            )
-        if ct and ct not in ALLOWED_CONTENT_TYPES:
-            raise HTTPException(
-                status_code=415,
-                detail=f"Unsupported content type '{ct}' for PDF upload.",
-            )
+        if not content.startswith(_PDF_MAGIC) or (ct and ct not in ALLOWED_CONTENT_TYPES):
+            raise _reject(415, "unsupported_format", "File content is not a valid PDF.")
         return
 
     # Text-ish extensions (.txt/.md): declared type must be allowed AND content decodable
     if ct and ct not in ALLOWED_CONTENT_TYPES:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported content type '{ct}'. Allowed: text/plain, text/markdown.",
-        )
+        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} Allowed types: .txt, .md, .pdf.")
     try:
         content[:4096].decode("utf-8")
-    except UnicodeDecodeError:
-        raise HTTPException(
-            status_code=415,
-            detail="File is not valid UTF-8 text.",
-        )
+    except UnicodeDecodeError as exc:
+        # A multi-byte character cut at the 4096-byte sample edge is fine.
+        if not (len(content) > 4096 and exc.reason == "unexpected end of data" and exc.start >= 4093):
+            raise _reject(415, "unsupported_format", "File is not valid UTF-8 text.")
 
 
 def save_document_bytes(
@@ -97,11 +88,20 @@ def save_document_bytes(
     document_id: str,
     ext: str,
     content: bytes,
+    version_id: str | None = None,
 ) -> tuple[str, str, str]:
-    """Persist uploaded document bytes privately. Returns (provider, storage_key, storage_path)."""
+    """Persist uploaded document bytes privately. Returns (provider, storage_key, storage_path).
+
+    Keys are ``<org>/<document>/<version><ext>`` (``<org>/<document><ext>``
+    for files stored before versions existed), so every path is tenant-scoped.
+    """
     backend = getattr(settings, "STORAGE_BACKEND", "local").lower()
-    safe_org = "".join(c for c in organization_id if c.isalnum() or c in ("-", "_")) or "org"
-    storage_key = f"{safe_org}/{document_id}{ext}"
+    safe_org = _safe(organization_id) or "org"
+    safe_doc = _safe(document_id) or "doc"
+    if version_id:
+        storage_key = f"{safe_org}/{safe_doc}/{_safe(version_id) or 'version'}{ext}"
+    else:
+        storage_key = f"{safe_org}/{safe_doc}{ext}"
 
     if backend != "local":
         raise RuntimeError(f"Unsupported STORAGE_BACKEND '{backend}' configured without adapter")
@@ -115,8 +115,38 @@ def save_document_bytes(
     return "local", storage_key, str(target)
 
 
+def _safe(value: str) -> str:
+    return "".join(c for c in (value or "") if c.isalnum() or c in ("-", "_"))
+
+
+def delete_document_object_strict(
+    storage_provider: str | None, storage_key: str | None, storage_path: str | None,
+) -> None:
+    """Remove a stored object. A missing object counts as removed.
+
+    Raises ``OSError`` when the object exists but cannot be removed, so
+    callers keep the document in ``deleting`` and retry (doc 13).
+    """
+    if storage_provider and storage_provider != "local":
+        raise OSError(f"no adapter for storage provider {storage_provider!r}")
+    base_dir = Path(getattr(settings, "UPLOAD_DIR", "uploads")).resolve()
+    targets = []
+    if storage_path:
+        targets.append(Path(storage_path))
+    if storage_key:
+        target = (base_dir / storage_key).resolve()
+        if base_dir in target.parents:
+            targets.append(target)
+    for target in targets:
+        if target.is_dir():
+            raise OSError("storage target is a directory")
+        target.unlink(missing_ok=True)
+        if target.exists():
+            raise OSError("storage object still present after delete")
+
+
 def delete_document_object(storage_provider: str | None, storage_key: str | None, storage_path: str | None) -> None:
-    """Remove stored object from disk if present."""
+    """Best-effort removal (upload rollback paths). Use the strict variant for deletion."""
     if storage_path:
         p = Path(storage_path)
         if p.exists() and p.is_file():

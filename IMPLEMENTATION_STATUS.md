@@ -5,7 +5,7 @@
 **Test run:** 15 passed, 87 errors (all errors are DB-connection failures in test setup, not logic failures)
 **Update 2026-12-14 (Step 4 — authentication hardening, see `docs/recovery/10-authentication-hardening.md`):** backend suite 354 passed, 16 skipped (skips = opt-in infra / live-PostgreSQL / live-Redis tests; those were also run and pass against local PostgreSQL + Redis). Only the entries marked *(updated 2026-12-14)* were re-verified; other entries still reflect the 2026-12-04 snapshot.
 **Update 2026-12-14 (organizations, memberships & RBAC, see `docs/recovery/11-organizations-memberships-rbac.md`):** backend suite 393 passed, 18 skipped; with live PostgreSQL + Redis opt-ins 402 passed, 9 skipped. Entries marked *(updated 2026-12-14, RBAC)* were re-verified. Migration `b8c9d0e1f2a3` verified on a throwaway PostgreSQL database and applied to the dev database.
-**Update 2026-12-14 (API keys, see `docs/recovery/12-api-key-management.md`):** backend suite with live PostgreSQL + Redis opt-ins 439 passed, 9 skipped. Entries marked *(updated 2026-12-14, API keys)* were re-verified. Migration `c9d0e1f2a3b4` verified on a throwaway PostgreSQL database, not yet applied to the dev database.
+**Update 2026-12-14 (API keys, see `docs/recovery/12-api-key-management.md`):** backend suite with live PostgreSQL + Redis opt-ins 439 passed, 9 skipped. Entries marked *(updated 2026-12-14, API keys)* were re-verified. Migration `c9d0e1f2a3b4` verified on a throwaway PostgreSQL database and applied to the dev database (2026-12-14).
 
 Status key:
 - **WORKING** — implemented and verified with tests

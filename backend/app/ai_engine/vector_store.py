@@ -15,16 +15,30 @@ def get_embeddings():
     )
 
 
+_clients: dict[tuple, QdrantClient] = {}
+
+
 def get_qdrant_client():
+    """One shared client per target.
+
+    Local (path) mode locks its folder, so a second client in the same
+    process fails; reusing one client also avoids a connection per request.
+    """
     qdrant_url = getattr(settings, "QDRANT_URL", None)
     qdrant_api_key = getattr(settings, "QDRANT_API_KEY", None)
     env = getattr(settings, "ENVIRONMENT", "development").lower()
 
     if qdrant_url:
-        return QdrantClient(url=qdrant_url, api_key=qdrant_api_key or None)
+        key = ("url", qdrant_url)
+        if key not in _clients:
+            _clients[key] = QdrantClient(url=qdrant_url, api_key=qdrant_api_key or None)
+        return _clients[key]
     if env == "production":
         raise RuntimeError("QDRANT_URL must be configured in production environments")
-    return QdrantClient(path=getattr(settings, "QDRANT_PATH", ".qdrant"))
+    key = ("path", getattr(settings, "QDRANT_PATH", ".qdrant"))
+    if key not in _clients:
+        _clients[key] = QdrantClient(path=key[1])
+    return _clients[key]
 
 
 def get_vector_store():

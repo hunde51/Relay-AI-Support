@@ -24,6 +24,7 @@ from app.models import (  # noqa: F401
     TicketTagORM,
     KnowledgeSourceORM,
     KnowledgeDocumentORM,
+    KnowledgeDocumentVersionORM,
     KnowledgeChunkORM,
     KnowledgeIngestionJobORM,
     AIRunORM,
