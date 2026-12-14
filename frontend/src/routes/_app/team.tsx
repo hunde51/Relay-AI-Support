@@ -29,12 +29,11 @@ export const Route = createFileRoute("/_app/team")({
   component: TeamPage,
 });
 
+// Exactly three company roles (backend: app/core/rbac.py::CompanyRole).
 const ROLE_LABELS: Record<string, string> = {
-  admin: "Owner / Admin",
+  admin: "Admin",
   developer: "Developer",
-  manager: "Manager",
-  agent: "Agent",
-  readonly: "Read-only",
+  viewer: "Viewer",
 };
 
 function RoleBadge({ role }: { role: string }) {
@@ -190,9 +189,9 @@ function TeamPage() {
       <section className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-3">
         <h2 className="text-sm font-semibold">Portal roles</h2>
         <div className="space-y-2 text-xs text-muted-foreground">
-          <div><strong className="text-foreground">Owner / Admin</strong> — Full access: team, keys, knowledge, settings, billing view.</div>
-          <div><strong className="text-foreground">Developer</strong> — Manage API keys, knowledge, and view usage. Cannot change team or company settings.</div>
-          <div><strong className="text-foreground">Manager</strong> — Manage keys and knowledge. Cannot invite or change company settings.</div>
+          <div><strong className="text-foreground">Admin</strong> — Full access: members, invitations, company settings, billing, AI approvals, closure requests.</div>
+          <div><strong className="text-foreground">Developer</strong> — Manage API keys, integrations, webhooks, knowledge and tickets; run AI. Cannot manage members or company settings.</div>
+          <div><strong className="text-foreground">Viewer</strong> — Read-only access to the portal.</div>
         </div>
         <p className="text-xs text-muted-foreground">
           Portal access does not give machine API access. Your backend uses API keys, not human portal accounts.
@@ -228,8 +227,8 @@ function TeamPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="developer">Developer</SelectItem>
-                  <SelectItem value="manager">Manager</SelectItem>
-                  <SelectItem value="admin">Owner / Admin</SelectItem>
+                  <SelectItem value="viewer">Viewer</SelectItem>
+                  <SelectItem value="admin">Admin</SelectItem>
                 </SelectContent>
               </Select>
             </div>

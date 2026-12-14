@@ -50,6 +50,18 @@ class WidgetTicketState(BaseModel):
 
 # ── Dependency: resolve widget key from X-Widget-Key header ──────────────────
 
+WIDGET_SUSPENDED_DETAIL = "Account suspended. Contact support."
+
+
+async def _require_active_org(db: AsyncSession, organization_id: str) -> None:
+    """Suspended organizations are blocked on every widget path (as on /v1)."""
+    from app.models.org import OrganizationORM
+
+    org = await db.get(OrganizationORM, organization_id)
+    if not org or getattr(org, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail=WIDGET_SUSPENDED_DETAIL)
+
+
 async def _get_widget_key(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     raw_key = request.headers.get("x-widget-key") or request.headers.get("X-Widget-Key")
     if not raw_key:
@@ -66,6 +78,8 @@ async def _get_widget_key(request: Request, db: AsyncSession = Depends(get_db)) 
             status_code=403,
             detail=f"Origin '{origin}' is not allowed for this widget key",
         )
+
+    await _require_active_org(db, key.organization_id)
 
     return {
         "organization_id": key.organization_id,
@@ -89,6 +103,7 @@ async def _get_session_ticket(
     if not session:
         raise HTTPException(status_code=401, detail="Invalid or expired session token")
 
+    await _require_active_org(db, session["organization_id"])
     return session["organization_id"]
 
 

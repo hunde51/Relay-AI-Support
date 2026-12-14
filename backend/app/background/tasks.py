@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.background.celery_app import celery_app
 from app.db.database import SessionLocal
 from app.db.models import AIRunORM, EmailIntegrationORM, KnowledgeDocumentORM, KnowledgeIngestionJobORM, KnowledgeSourceORM, UsageRecordORM, UsageEventORM
+from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
 from app.services import rag_service
 
@@ -123,9 +124,13 @@ def process_document_ingestion_task(self, job_id: str):
 async def _poll_all_gmail_async() -> dict:
     async with SessionLocal() as db:
         result = await db.execute(
-            select(EmailIntegrationORM).where(
+            select(EmailIntegrationORM)
+            .join(OrganizationORM, OrganizationORM.id == EmailIntegrationORM.organization_id)
+            .where(
                 EmailIntegrationORM.provider == "gmail",
                 EmailIntegrationORM.is_active == True,
+                # Suspended organizations are read-only: no new tickets from mail.
+                OrganizationORM.status == "active",
             )
         )
         integrations = result.scalars().all()
@@ -144,9 +149,13 @@ async def _poll_all_gmail_async() -> dict:
 async def _poll_all_outlook_async() -> dict:
     async with SessionLocal() as db:
         result = await db.execute(
-            select(EmailIntegrationORM).where(
+            select(EmailIntegrationORM)
+            .join(OrganizationORM, OrganizationORM.id == EmailIntegrationORM.organization_id)
+            .where(
                 EmailIntegrationORM.provider == "outlook",
                 EmailIntegrationORM.is_active == True,
+                # Suspended organizations are read-only: no new tickets from mail.
+                OrganizationORM.status == "active",
             )
         )
         integrations = result.scalars().all()

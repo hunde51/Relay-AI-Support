@@ -138,3 +138,59 @@ def test_concurrent_refresh_with_same_token_exactly_one_rotation():
             assert again.status_code == 401
 
     asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_acceptance_of_one_invitation_creates_one_member(monkeypatch):
+    from app.models.org import UserORM
+
+    sent = []
+    monkeypatch.setattr("app.api.invitations.send_invitation_email", lambda **kw: sent.append(kw) or True)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Invite Race", "owner@invite-race.example.com")).json()
+        r = await client.post("/invitations", json={"email": "racer@invite-race.example.com", "role": "developer"},
+                              headers={"Authorization": f"Bearer {owner['access_token']}"})
+        assert r.status_code == 201, r.text
+        token = sent[-1]["plain_token"]
+        results = await asyncio.gather(*[
+            client.post("/invitations/accept", json={"token": token, "name": f"R{i}", "password": STRONG})
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(200) == 1, codes
+        assert all(c in (200, 400, 409) for c in codes), codes
+        assert await _count(factory, UserORM, UserORM.email == "racer@invite-race.example.com") == 1
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_mutual_admin_demotion_keeps_one_admin(monkeypatch):
+    """Two admins demote each other at the same time: the org row lock means
+    exactly one demotion succeeds and one active admin always remains."""
+    from app.models.org import UserORM
+
+    sent = []
+    monkeypatch.setattr("app.api.invitations.send_invitation_email", lambda **kw: sent.append(kw) or True)
+
+    async def body(client, factory):
+        a = (await _signup(client, "Admin Race", "a@admin-race.example.com")).json()
+        r = await client.post("/invitations", json={"email": "b@admin-race.example.com", "role": "admin"},
+                              headers={"Authorization": f"Bearer {a['access_token']}"})
+        assert r.status_code == 201, r.text
+        b = (await client.post("/invitations/accept",
+                               json={"token": sent[-1]["plain_token"], "name": "B", "password": STRONG})).json()
+        ha = {"Authorization": f"Bearer {a['access_token']}"}
+        hb = {"Authorization": f"Bearer {b['access_token']}"}
+        r1, r2 = await asyncio.gather(
+            client.patch(f"/members/{b['user_id']}/role", json={"role": "viewer"}, headers=ha),
+            client.patch(f"/members/{a['user_id']}/role", json={"role": "viewer"}, headers=hb),
+        )
+        statuses = sorted([r1.status_code, r2.status_code])
+        # the loser is either refused by the last-admin rule (409) or has already
+        # lost admin rights by the time its permission check runs (403)
+        assert statuses[0] == 200 and statuses[1] in (403, 409), (r1.text, r2.text)
+        admins = await _count(factory, UserORM, UserORM.organization_id == a["organization_id"],
+                              UserORM.role == "admin", UserORM.is_active.is_(True))
+        assert admins == 1
+
+    asyncio.run(_with_temp_database(body))

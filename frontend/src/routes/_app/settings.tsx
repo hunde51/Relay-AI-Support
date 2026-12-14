@@ -70,7 +70,7 @@ function Settings() {
   const createInvite = useCreateInvitation();
   const revokeInvite = useRevokeInvitation();
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("agent");
+  const [inviteRole, setInviteRole] = useState("viewer");
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
@@ -78,7 +78,7 @@ function Settings() {
     if (!inviteEmail.trim()) return;
     setInviteError(null);
     createInvite.mutate({ email: inviteEmail.trim(), role: inviteRole }, {
-      onSuccess: () => { setShowInviteModal(false); setInviteEmail(""); setInviteRole("agent"); },
+      onSuccess: () => { setShowInviteModal(false); setInviteEmail(""); setInviteRole("viewer"); },
       onError: (err: unknown) => {
         const msg = err instanceof Error ? err.message : "Failed to send invitation";
         setInviteError(msg);
@@ -409,8 +409,8 @@ function Settings() {
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}
                 className="w-full rounded border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
               >
-                <option value="agent">Agent</option>
-                <option value="manager">Manager</option>
+                <option value="viewer">Viewer</option>
+                <option value="developer">Developer</option>
                 <option value="admin">Admin</option>
               </select>
             </div>

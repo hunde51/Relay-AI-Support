@@ -81,10 +81,10 @@ X-API-Key: relay_a1b2c3d4_your_secret_value`}
       <section id="rotation-revocation" className="space-y-3">
         <h2 className="text-xl font-semibold text-[#191919]">Rotation and revocation</h2>
         <p className="text-sm leading-relaxed text-[#696969]">
-          Admins and managers can rotate keys via{" "}
+          Admins and developers can rotate keys via{" "}
           <code className="font-mono text-xs">POST /api-keys/{"{key_id}"}/rotate</code>, which
           atomically revokes the previous key and issues a new secret with the same name and scopes.
-          Admins can permanently revoke a key with{" "}
+          Admins and developers can permanently revoke a key with{" "}
           <code className="font-mono text-xs">DELETE /api-keys/{"{key_id}"}</code>.
         </p>
       </section>

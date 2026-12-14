@@ -126,7 +126,7 @@ async def change_role(
         return MembershipChange(target)
     if role != CompanyRole.ADMIN and await _would_orphan_admins(db, organization_id, target):
         await db.rollback()
-        code = "last_admin_self_demotion" if target.id == actor_user_id else "last_admin"
+        code = "last_admin_self_demotion" if target_user_id == actor_user_id else "last_admin"
         raise MembershipError(code, LAST_ADMIN_MESSAGE)
 
     previous = target.role
