@@ -16,8 +16,38 @@ from app.db.models import (
     OrganizationSettingsORM,
     TicketEventORM,
     TicketORM,
+    UserORM,
 )
 from app.services import rag_service, ticket_service
+
+
+class ToolTargetNotFound(LookupError):
+    """A tool argument references a record outside the run's organization.
+
+    Deliberately indistinguishable from "does not exist" (no cross-tenant
+    existence oracle).
+    """
+
+
+async def _assert_tool_targets_in_org(db, organization_id: str, ticket_id: str | None, arguments: dict) -> None:
+    """Every record id a tool may read or write must belong to ``organization_id``.
+
+    Covers ids supplied by API callers *and* ids produced by the LLM inside the
+    agent graph (prompt-injection defence): ticket_id (positional and in the
+    arguments), customer_id and assignee_id.
+    """
+    checks = (
+        (TicketORM, {ticket_id, arguments.get("ticket_id")}),
+        (CustomerORM, {arguments.get("customer_id")}),
+        (UserORM, {arguments.get("assignee_id")}),
+    )
+    for model, ids in checks:
+        for record_id in ids - {None, ""}:
+            row = (await db.execute(
+                select(model.organization_id).where(model.id == record_id)
+            )).first()
+            if not row or row[0] != organization_id:
+                raise ToolTargetNotFound(f"{model.__tablename__[:-1]} not found")
 from app.schemas.ticket import MessageCreate, TicketUpdate
 
 
@@ -422,6 +452,17 @@ async def invoke_tool(
         ai_run_id = new_run.id
 
     run_org_id = await _get_run_org_id(db, ai_run_id)
+    # Tenant enforcement for every caller (portal API, agent graph, services):
+    # the run's organization is authoritative; a different organization_id in
+    # the arguments is rejected, and every referenced record must belong to it.
+    supplied_org = arguments.get("organization_id")
+    if run_org_id and supplied_org and supplied_org != run_org_id:
+        raise ToolTargetNotFound("ai run not found")
+    tenant_org = run_org_id or supplied_org
+    if not tenant_org:
+        raise ValueError("Cannot invoke a tool without organization context (tenant attribution required)")
+    arguments["organization_id"] = tenant_org
+    await _assert_tool_targets_in_org(db, tenant_org, ticket_id, arguments)
     tool_type = entry.get("type", "read")
 
     if tool_type == "controlled":

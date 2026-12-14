@@ -38,10 +38,11 @@ async def _assert_run_access(db: AsyncSession, run_id: str, current_user: dict) 
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="AI run not found")
-    if run.organization_id and run.organization_id != org_id:
-        raise HTTPException(status_code=404, detail="AI run not found")
-    ticket = await db.get(TicketORM, run.ticket_id)
-    if ticket and ticket.organization_id != org_id:
+    ticket = await db.get(TicketORM, run.ticket_id) if run.ticket_id else None
+    # Fail closed: the run's tenant must be known and equal the caller's; a
+    # run with neither an organization nor a ticket is nobody's.
+    run_org = run.organization_id or (ticket.organization_id if ticket else None)
+    if run_org != org_id or (ticket and ticket.organization_id != org_id):
         raise HTTPException(status_code=404, detail="AI run not found")
     return run
 
@@ -78,15 +79,20 @@ async def invoke_tool_api(
     arguments["organization_id"] = org_id
 
     confidence = payload.get("confidence")
-    return await invoke_tool(
-        db,
-        ai_run_id,
-        ticket_id,
-        tool_name,
-        arguments=arguments,
-        requester_user_id=current_user["user_id"],
-        confidence=confidence,
-    )
+    from app.services.tool_service import ToolTargetNotFound
+    try:
+        return await invoke_tool(
+            db,
+            ai_run_id,
+            ticket_id,
+            tool_name,
+            arguments=arguments,
+            requester_user_id=current_user["user_id"],
+            confidence=confidence,
+        )
+    except ToolTargetNotFound as exc:
+        # Same answer as a missing record: no cross-tenant existence oracle.
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/tickets/{ticket_id}/run")
@@ -286,8 +292,9 @@ async def _assert_action_org(db: AsyncSession, action_id: str, org_id: str) -> A
     act = res.scalar_one_or_none()
     if not act:
         raise HTTPException(status_code=404, detail="Action not found")
-    t = await db.get(TicketORM, act.ticket_id)
-    if t and t.organization_id and t.organization_id != org_id:
+    # Fail closed: the action's tenant (via its AI run, else its ticket) must be
+    # known AND equal the caller's. Ticket-less actions used to pass unchecked.
+    if await ai_service._get_action_org_id(db, act) != org_id:
         raise HTTPException(status_code=404, detail="Action not found")
     return act
 

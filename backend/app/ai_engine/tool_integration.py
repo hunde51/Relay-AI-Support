@@ -1,7 +1,7 @@
 import re
 import json
 from typing import Any
-from app.services.tool_service import invoke_tool
+from app.services.tool_service import ToolTargetNotFound, invoke_tool
 
 
 def _extract_json(text: str) -> Any | None:
@@ -38,6 +38,11 @@ async def handle_llm_tool_requests(state, llm_text: str) -> dict:
             db = state.get("db")
             ai_run_id = state.get("ai_run_id")
             ticket_id = state.get("ticket_id")
-            res = await invoke_tool(db, ai_run_id, ticket_id, name, arguments=args)
+            try:
+                res = await invoke_tool(db, ai_run_id, ticket_id, name, arguments=args)
+            except ToolTargetNotFound as exc:
+                # Model-chosen arguments named a record outside this tenant
+                # (e.g. prompt injection): refuse the call, keep the run alive.
+                res = {"error": str(exc)}
             results[name] = res
     return results
