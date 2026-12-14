@@ -1,6 +1,6 @@
-from fastapi import APIRouter, HTTPException, Request, Depends, Query
+from fastapi import APIRouter, Body, HTTPException, Request, Depends, Query, Response
 from pydantic import BaseModel, EmailStr
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import base64
 import hashlib
 import logging
@@ -22,8 +22,8 @@ from app.db.database import get_db
 from app.models.base import utc_now
 from app.models.org import OrganizationORM, UserORM, OrganizationSettingsORM, NotificationSettingsORM
 from app.models.password_reset import PasswordResetTokenORM
+from app.services import auth_session_service as sessions
 from app.services.email_sender import is_email_configured, send_password_reset_email
-import jwt
 from passlib.context import CryptContext
 
 logger = logging.getLogger("app.auth")
@@ -60,13 +60,7 @@ def validation_error(request: Request | None, exc: IdentityValidationError, fiel
     return api_error(request, 422, exc.code, exc.message, {field: exc.message})
 
 
-def _make_jwt(user_id: str, org_id: str, role: str) -> str:
-    payload = {
-        "sub": user_id, "org": org_id, "role": role,
-        "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(hours=8),
-    }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
+SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again."
 
 
 def get_current_user(request: Request):
@@ -99,6 +93,12 @@ async def require_portal_user(
     if not user:
         raise HTTPException(status_code=401, detail="Invalid or inactive organization membership")
 
+    # Security version: logout, password reset and refresh-token reuse bump
+    # users.token_version, which invalidates every access token issued before.
+    token_version = token_user.get("token_version")
+    if not isinstance(token_version, int) or token_version != int(user.token_version or 0):
+        raise api_error(request, 401, "session_revoked", SESSION_ENDED_MESSAGE)
+
     org_res = await db.execute(select(OrganizationORM).where(OrganizationORM.id == org_id))
     org = org_res.scalar_one_or_none()
     if not org:
@@ -117,6 +117,7 @@ async def require_portal_user(
         "role": user.role,
         "email": user.email,
         "name": user.name,
+        "session_id": token_user.get("session_id"),
     }
 
 
@@ -147,6 +148,9 @@ class TokenResponse(BaseModel):
     user_id: str
     organization_id: str
     role: str
+    # Additive fields (Step 4). Dev tokens carry no refresh session.
+    expires_in: int | None = None
+    refresh_token: str | None = None
 
 
 class DevTokenRequest(BaseModel):
@@ -179,8 +183,8 @@ async def issue_token(req: DevTokenRequest, db: AsyncSession = Depends(get_db)):
     if not user or user.role != req.role:
         raise HTTPException(status_code=404, detail="Not found")
 
-    token = _make_jwt(req.user_id, req.organization_id, req.role)
-    return {"access_token": token, "token_type": "bearer",
+    token, ttl = sessions.issue_access_token(user, None)
+    return {"access_token": token, "token_type": "bearer", "expires_in": ttl,
             "user_id": req.user_id, "organization_id": req.organization_id, "role": req.role}
 
 
@@ -220,9 +224,59 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
     if getattr(org, "status", "active") == "suspended":
         raise api_error(request, 403, "organization_suspended", SUSPENDED_MESSAGE)
 
-    token = _make_jwt(user.id, user.organization_id, user.role)
-    return {"access_token": token, "token_type": "bearer",
+    issued = await sessions.start_session(db, user)
+    await db.commit()
+    return {**issued.as_response(),
             "user_id": user.id, "organization_id": user.organization_id, "role": user.role}
+
+
+# ── Session refresh / logout ──────────────────────────────────────────────────
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str | None = None
+    all_sessions: bool = False
+
+
+@router.post("/auth/refresh", response_model=TokenResponse)
+async def refresh_session(req: RefreshRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Exchange a refresh token for a new access + refresh token pair (rotation)."""
+    try:
+        user, issued = await sessions.rotate_refresh_token(db, req.refresh_token)
+    except sessions.SessionError as exc:
+        raise api_error(request, exc.status_code, exc.code, exc.message)
+    return {**issued.as_response(),
+            "user_id": user.id, "organization_id": user.organization_id, "role": user.role}
+
+
+@router.post("/auth/logout", status_code=204, response_class=Response)
+async def logout(
+    request: Request,
+    req: LogoutRequest | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke the current session (or all sessions with ``all_sessions``).
+
+    Accepts a valid access token, a refresh token in the body, or both, so a
+    client whose access token already expired can still sign out. Always 204
+    once some credential was presented, so it cannot probe token validity.
+    """
+    token_user = getattr(request.state, "current_user", None) or {}
+    user_id = token_user.get("user_id") if token_user.get("auth_method") == "jwt" else None
+    raw_refresh = req.refresh_token if req else None
+    if not user_id and not raw_refresh:
+        raise api_error(request, 401, "authentication_required", "Authentication required")
+    await sessions.logout(
+        db,
+        user_id=user_id,
+        session_id=token_user.get("session_id"),
+        raw_refresh_token=raw_refresh,
+        all_sessions=bool(req and req.all_sessions),
+    )
+    return Response(status_code=204)
 
 
 # ── Organization signup ───────────────────────────────────────────────────────
@@ -240,6 +294,8 @@ class SignupResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     role: str = "admin"
+    expires_in: int | None = None
+    refresh_token: str | None = None
 
 
 def _slugify(name: str) -> str:
@@ -324,6 +380,9 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
         db.add(user)
         db.add(OrganizationSettingsORM(organization_id=org.id))
         db.add(NotificationSettingsORM(organization_id=org.id))
+        await db.flush()
+        # The first refresh session is part of the same atomic signup.
+        issued = await sessions.start_session(db, user)
         await db.commit()
     except IntegrityError as exc:
         # Org, admin user and settings are one transaction: roll all of it back.
@@ -341,12 +400,10 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
         logger.exception("organization signup failed")
         raise api_error(request, 500, "signup_failed", "Organization creation failed")
 
-    token = _make_jwt(user.id, org.id, "admin")
     return {
+        **issued.as_response(),
         "organization_id": org.id,
         "user_id": user.id,
-        "access_token": token,
-        "token_type": "bearer",
         "role": "admin",
     }
 
@@ -471,6 +528,8 @@ async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncS
 
     user.password_hash = _hash_password(req.new_password)
     record.used_at = utc_now()
+    # Every existing session and access token for this account stops working.
+    await sessions.revoke_all_sessions(db, user.id)
     await db.commit()
 
     return ResetPasswordResponse(message="Your password has been updated. You can now sign in.")

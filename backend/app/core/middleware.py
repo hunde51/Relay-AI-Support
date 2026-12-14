@@ -32,12 +32,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
             token = auth.split(" ", 1)[1]
             try:
                 payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
-                request.state.current_user = {
-                    "auth_method": "jwt",
-                    "user_id": payload.get("sub"),
-                    "organization_id": payload.get("org"),
-                    "role": payload.get("role"),
-                }
+                # Only short-lived portal access tokens authenticate requests.
+                # ``ver`` is compared to the user row in require_portal_user,
+                # which already loads that row — no extra query here.
+                if payload.get("typ") == "access":
+                    request.state.current_user = {
+                        "auth_method": "jwt",
+                        "user_id": payload.get("sub"),
+                        "organization_id": payload.get("org"),
+                        "role": payload.get("role"),
+                        "token_version": payload.get("ver"),
+                        "session_id": payload.get("sid"),
+                    }
             except Exception:
                 request.state.current_user = None
 

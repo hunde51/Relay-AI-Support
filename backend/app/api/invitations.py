@@ -8,11 +8,11 @@ from app.api.auth import (
     require_portal_roles,
     require_portal_user,
     _hash_password,
-    _make_jwt,
     validation_error,
 )
 from app.core.errors import api_error
 from app.core.identity import IdentityValidationError, validate_password
+from app.services import auth_session_service as sessions
 from app.core.rbac import ROLE_BILLING_OVERRIDE, ROLE_INVITE, ROLE_TEAM_MANAGE
 from app.db.database import get_db
 from app.db.models import (
@@ -65,6 +65,8 @@ class InviteAcceptResponse(BaseModel):
     user_id: str
     organization_id: str
     role: str
+    expires_in: int | None = None
+    refresh_token: str | None = None
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -206,9 +208,12 @@ async def accept_invitation(
         raise HTTPException(status_code=400, detail="Invalid or expired invitation token")
 
     user, org_id = result
-    token = _make_jwt(user.id, org_id, user.role)
+    issued = await sessions.start_session(db, user)
+    await db.commit()
     return InviteAcceptResponse(
-        access_token=token,
+        access_token=issued.access_token,
+        refresh_token=issued.refresh_token,
+        expires_in=issued.expires_in,
         token_type="bearer",
         user_id=user.id,
         organization_id=org_id,
