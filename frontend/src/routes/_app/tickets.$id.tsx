@@ -1,9 +1,10 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { ArrowLeft, CheckCircle2, ArrowUpRight, Sparkles, Send, Clock, MessageSquare, XCircle, UserRound, UserPlus } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ArrowUpRight, Sparkles, Send, Clock, MessageSquare, XCircle, UserRound, UserPlus, RotateCcw, AlertTriangle } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, api, type ApiTicket } from "@/lib/api/client";
+import { toast } from "sonner";
+import { ApiError, api, getApiErrorMessage, type ApiTicket } from "@/lib/api/client";
 import { CategoryBadge, PriorityBadge, StatusBadge } from "@/dashboards/developer/components/tickets/TicketBadges";
 import { AIActivityPanel } from "@/dashboards/developer/components/dashboard/AIActivityPanel";
 import { useAIStream } from "@/dashboards/developer/hooks/useAIStream";
@@ -12,7 +13,7 @@ import { cn } from "@/lib/utils";
 import {
   keys, useTicketQuery,
   useTicketMessages, useTicketTimeline, useTicketActions, useTicketAudits,
-  useResolveTicket, useEscalateTicket, useCloseTicket, useAssignTicket,
+  useResolveTicket, useEscalateTicket, useCloseTicket, useAssignTicket, useReopenTicket, useTicketAssignees,
   useSendMessage, useRunAI,
   useApproveAction, useRejectAction, useExecuteAction,
   useCustomer,
@@ -75,22 +76,30 @@ function TicketDetail() {
   const resolve = useResolveTicket(ticket.id);
   const escalate = useEscalateTicket(ticket.id);
   const close = useCloseTicket(ticket.id);
+  const reopen = useReopenTicket(ticket.id);
   const assign = useAssignTicket(ticket.id);
+  const { data: assignees = [] } = useTicketAssignees();
   const sendMsg = useSendMessage(ticket.id);
   const runAI = useRunAI(ticket.id);
   const approve = useApproveAction(ticket.id);
   const reject = useRejectAction(ticket.id);
   const execute = useExecuteAction(ticket.id);
-  const [assignId, setAssignId] = useState("");
+  const [internalNote, setInternalNote] = useState(false);
 
   const currentTicket: ApiTicket = ticketData ?? initial;
+  const isDone = currentTicket.status === "resolved" || currentTicket.status === "closed";
+  const isClosed = currentTicket.status === "closed";
+  // Business-rule errors (409/422) carry a readable message in the error envelope (doc 14).
+  const onError = { onError: (err: unknown) => toast.error(getApiErrorMessage(err)) };
+  const assigneeName = (id: string | null) =>
+    id ? (assignees.find((a) => a.id === id)?.name ?? id) : "Unassigned";
   const { data: customerData } = useCustomer(currentTicket.customer_id ?? "");
 
   const sendReply = () => {
     if (!reply.trim()) return;
-    sendMsg.mutate(reply, {
+    sendMsg.mutate({ body: reply, is_internal: internalNote }, {
       onSuccess: () => setReply(""),
-      onError: () => {},
+      ...onError,
     });
   };
 
@@ -152,6 +161,11 @@ function TicketDetail() {
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
                       <span className="capitalize font-medium text-foreground">{m.sender_type}</span>
                       {m.is_internal && <span className="rounded bg-warning/20 text-warning px-1">internal</span>}
+                      {m.delivery_status === "failed" && (
+                        <span className="inline-flex items-center gap-1 rounded bg-destructive/15 text-destructive px-1">
+                          <AlertTriangle className="h-3 w-3" /> email not delivered
+                        </span>
+                      )}
                       <span className="ml-auto">{new Date(m.created_at).toLocaleString()}</span>
                     </div>
                     <p className="text-sm leading-relaxed">{m.body}</p>
@@ -161,9 +175,14 @@ function TicketDetail() {
               <div className="border-t border-border p-3 flex items-center gap-2">
                 <input value={reply} onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && sendReply()}
-                  placeholder="Reply to customer…"
-                  className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/40" />
-                <button onClick={sendReply} disabled={sendMsg.isPending || !reply.trim()}
+                  disabled={isClosed}
+                  placeholder={isClosed ? "Closed — reopen the ticket to reply" : internalNote ? "Internal note (not sent to the customer)…" : "Reply to customer…"}
+                  className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/40 disabled:opacity-60" />
+                <label className="inline-flex items-center gap-1 text-xs text-muted-foreground shrink-0">
+                  <input type="checkbox" checked={internalNote} onChange={(e) => setInternalNote(e.target.checked)} />
+                  Internal
+                </label>
+                <button onClick={sendReply} disabled={sendMsg.isPending || !reply.trim() || isClosed}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
                   <Send className="h-3.5 w-3.5" /> Send
                 </button>
@@ -212,20 +231,26 @@ function TicketDetail() {
                 <Sparkles className="h-3.5 w-3.5" />
                 {runAI.isPending ? "AI thinking…" : "Run AI Agent"}
               </button>
-              <button onClick={() => resolve.mutate()}
-                disabled={resolve.isPending || currentTicket.status === "resolved" || currentTicket.status === "closed"}
+              <button onClick={() => resolve.mutate(undefined, onError)}
+                disabled={resolve.isPending || isDone}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-success/15 text-success border border-success/30 px-3 py-2 text-xs font-medium hover:bg-success/20 disabled:opacity-40">
                 <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
               </button>
-              <button onClick={() => escalate.mutate()} disabled={escalate.isPending}
+              <button onClick={() => escalate.mutate(undefined, onError)} disabled={escalate.isPending || isDone}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-warning/15 text-warning border border-warning/30 px-3 py-2 text-xs font-medium hover:bg-warning/20 disabled:opacity-40">
                 <ArrowUpRight className="h-3.5 w-3.5" /> Escalate
               </button>
-              <button onClick={() => close.mutate()}
-                disabled={close.isPending || currentTicket.status === "closed"}
+              <button onClick={() => close.mutate(undefined, onError)}
+                disabled={close.isPending || isClosed}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-muted/60 text-muted-foreground border border-border px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-40">
                 <XCircle className="h-3.5 w-3.5" /> Close
               </button>
+              {isDone && (
+                <button onClick={() => reopen.mutate(undefined, onError)} disabled={reopen.isPending}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-primary border border-primary/30 px-3 py-2 text-xs font-medium hover:bg-primary/20 disabled:opacity-40">
+                  <RotateCcw className="h-3.5 w-3.5" /> Reopen
+                </button>
+              )}
             </div>
           </div>
 
@@ -234,18 +259,20 @@ function TicketDetail() {
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               <UserPlus className="h-3.5 w-3.5" /> Assignment
             </div>
-            <div className="flex items-center gap-2">
-              <input value={assignId} onChange={(e) => setAssignId(e.target.value)}
-                placeholder="User ID to assign…"
-                className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs outline-none focus:border-primary/40 min-w-0"
-                onKeyDown={(e) => { if (e.key === "Enter" && assignId.trim()) { assign.mutate(assignId.trim()); setAssignId(""); } }}
-              />
-              <button onClick={() => { if (assignId.trim()) { assign.mutate(assignId.trim()); setAssignId(""); } }}
-                disabled={assign.isPending || !assignId.trim()}
-                className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50 shrink-0">
-                Assign
-              </button>
-            </div>
+            <select
+              value={currentTicket.assignee_id ?? ""}
+              onChange={(e) => assign.mutate(e.target.value || null, onError)}
+              disabled={assign.isPending}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs outline-none focus:border-primary/40"
+            >
+              <option value="">Unassigned</option>
+              {assignees.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.role})</option>
+              ))}
+              {currentTicket.assignee_id && !assignees.some((a) => a.id === currentTicket.assignee_id) && (
+                <option value={currentTicket.assignee_id}>{currentTicket.assignee_id}</option>
+              )}
+            </select>
           </div>
 
           {/* Pending AI suggestions */}
@@ -349,13 +376,34 @@ function TicketDetail() {
             <Row k="Priority" v={currentTicket.priority} />
             <Row k="Category" v={currentTicket.category} />
             <Row k="Source" v={currentTicket.source} />
-            {currentTicket.assignee_id && <Row k="Assignee" v={currentTicket.assignee_id} />}
+            <Row k="Assignee" v={assigneeName(currentTicket.assignee_id)} />
+            {currentTicket.sla_due_at && (
+              <Row k="SLA due" v={new Date(currentTicket.sla_due_at).toLocaleString()} />
+            )}
+            {currentTicket.sla_remaining_seconds != null && (
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">SLA</span>
+                <span className={cn("font-mono text-right", currentTicket.sla_breached ? "text-destructive" : "text-foreground")}>
+                  {currentTicket.sla_breached
+                    ? `breached ${formatDuration(-currentTicket.sla_remaining_seconds)} ago`
+                    : `${formatDuration(currentTicket.sla_remaining_seconds)} left`}
+                </span>
+              </div>
+            )}
             {currentTicket.resolved_at && <Row k="Resolved" v={new Date(currentTicket.resolved_at).toLocaleString()} />}
           </div>
         </motion.aside>
       </div>
     </div>
   );
+}
+
+function formatDuration(seconds: number): string {
+  const minutes = Math.max(0, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 function Row({ k, v }: { k: string; v: string }) {

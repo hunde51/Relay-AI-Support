@@ -15,7 +15,9 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,14 +26,19 @@ from app.core.api_key_rate_limit import get_api_key_rate_limiter
 from app.core import knowledge_policy as kp
 from app.core.api_scopes import APIKeyScope
 from app.core.errors import api_error
+from app.core import ticket_policy as tp
+from app.core.identity import IdentityValidationError, validate_email
+from app.core.ticket_policy import Actor, TicketRuleError
 from app.db.database import get_db
 from app.models.knowledge import KnowledgeDocumentORM, KnowledgeSourceORM
 from app.models.org import OrganizationORM
-from app.schemas.ticket import TicketCreate, TicketResponse
+from app.models.ticket import TicketCategory, TicketPriority
+from app.schemas.ticket import TicketCreate, TicketResponse, TicketText, TicketTitle
 from app.services import rag_service, ticket_service
 from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
+from app.services.widget_service import upsert_customer
 
 logger = logging.getLogger(__name__)
 
@@ -150,10 +157,15 @@ def _set_rate_headers(response: Response, request: Request) -> None:
 
 
 class ExternalTicketCreate(BaseModel):
-    title: str
-    message: str
-    priority: str = "medium"
-    category: str = "general"
+    """Same limits as the portal (doc 14): enums validated → 422, never 500."""
+
+    title: TicketTitle
+    message: TicketText
+    priority: TicketPriority = TicketPriority.medium
+    category: TicketCategory = TicketCategory.general
+    # Optional: link the ticket to a customer (created if new, email trimmed + lowercased).
+    customer_email: Optional[str] = Field(default=None, max_length=320)
+    customer_name: Optional[str] = Field(default=None, max_length=tp.NAME_MAX)
 
 
 class ExternalKnowledgeSearchRequest(kp.KnowledgeSearchParams):
@@ -165,27 +177,51 @@ async def external_create_ticket(
     data: ExternalTicketCreate,
     request: Request,
     response: Response,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_scope(APIKeyScope.TICKETS_WRITE)),
 ):
-    current_user["source"] = "api"
+    """Creates a ticket in the key's environment; Idempotency-Key replays for 24 h."""
     ticket_data = TicketCreate(
-        title=data.title,
-        message=data.message,
-        priority=data.priority,  # type: ignore[arg-type]
-        category=data.category,  # type: ignore[arg-type]
+        title=data.title, message=data.message, priority=data.priority, category=data.category,
     )
     try:
-        ticket = await ticket_service.create_ticket(
-            db, ticket_data, current_user=current_user, environment=current_user["environment"],
+        customer_id = None
+        if data.customer_email:
+            try:
+                email = validate_email(data.customer_email)
+            except IdentityValidationError as exc:
+                raise TicketRuleError("invalid_customer", 422, message=exc.message)
+            customer = await upsert_customer(
+                db, current_user["organization_id"], (data.customer_name or "").strip() or email, email,
+            )
+            customer_id = customer.id
+        ticket, replayed = await ticket_service.create_ticket_idempotent(
+            db, ticket_data,
+            organization_id=current_user["organization_id"],
+            actor=Actor.from_principal(current_user),
+            source="api",
+            environment=current_user["environment"],
+            customer_id=customer_id,
+            idempotency_key=idempotency_key,
+            hash_extra={"customer_email": (data.customer_email or "").strip().lower() or None,
+                        "customer_name": data.customer_name},
         )
+    except TicketRuleError as exc:
+        await db.rollback()
+        await _log_outcome(db, request, current_user, status_code=exc.status_code, error_code=exc.code)
+        raise
     except HTTPException as exc:
         err_code = exc.detail.get("code") if isinstance(exc.detail, dict) else "http_error"
         await _log_outcome(db, request, current_user, status_code=exc.status_code, error_code=str(err_code))
         raise
 
-    await _log_outcome(db, request, current_user, status_code=201)
+    status_code = 200 if replayed else 201
+    await _log_outcome(db, request, current_user, status_code=status_code)
     _set_rate_headers(response, request)
+    if replayed:
+        response.status_code = 200
+        response.headers["Idempotent-Replay"] = "true"
     return ticket
 
 

@@ -17,6 +17,8 @@ Invariants
   creator leaves — revoking them would silently break the company's
   integrations. The keys created by the member are reported back (and
   recorded in the audit trail) so an admin can review or rotate them.
+* Deactivation, removal and demotion to viewer unassign the member's
+  unresolved tickets in the same transaction (doc 14).
 * Removal is soft: the row stays (tickets, messages, audit logs and API keys
   reference it). The email is replaced by a non-routable placeholder so the
   person can be invited again or join another organization; the audit log
@@ -30,6 +32,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import CompanyRole, parse_role
+from app.core.ticket_policy import ASSIGNABLE_ROLES
 from app.models.api_key import ApiKeyORM
 from app.models.base import utc_now
 from app.models.org import UserORM
@@ -37,6 +40,7 @@ from app.models.password_reset import PasswordResetTokenORM
 from app.services import auth_session_service as sessions
 from app.services.audit_service import email_fingerprint, record_audit
 from app.services.organization_service import count_active_admins, lock_organization
+from app.services.ticket_service.assign import unassign_member_tickets
 
 LAST_ADMIN_MESSAGE = "The organization must keep at least one active admin."
 
@@ -131,6 +135,9 @@ async def change_role(
 
     previous = target.role
     target.role = role.value
+    if role.value not in ASSIGNABLE_ROLES:
+        # Viewers can't own tickets (doc 14).
+        await unassign_member_tickets(db, organization_id, target.id, reason="member_demoted")
     record_audit(db, organization_id=organization_id, actor_user_id=actor_user_id,
                  action="member.role_changed", resource_type="user", resource_id=target.id,
                  metadata={"from": previous, "to": role.value})
@@ -157,6 +164,7 @@ async def deactivate_member(
     keys = await _keys_created_by(db, organization_id, target.id)
     target.is_active = False
     await sessions.revoke_all_sessions(db, target.id)
+    await unassign_member_tickets(db, organization_id, target.id, reason="member_deactivated")
     record_audit(db, organization_id=organization_id, actor_user_id=actor_user_id,
                  action="member.deactivated", resource_type="user", resource_id=target.id,
                  metadata={"role": target.role, "api_keys_created_by_member": keys})
@@ -212,6 +220,7 @@ async def remove_member(
         .values(used_at=now)
         .execution_options(synchronize_session=False)
     )
+    await unassign_member_tickets(db, organization_id, target.id, reason="member_removed")
     record_audit(db, organization_id=organization_id, actor_user_id=actor_user_id,
                  action="member.removed", resource_type="user", resource_id=target.id,
                  metadata={"role": previous_role, "email_fingerprint": fingerprint,

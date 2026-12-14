@@ -1,6 +1,7 @@
 """Email integration service — Gmail & Outlook OAuth, polling, reply threading."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -17,8 +18,11 @@ from app.db.models import (
     TicketMessageORM,
     TicketORM,
 )
+from app.core import ticket_policy as tp
 from app.schemas.ticket import MessageCreate, TicketCreate
 from app.services import ticket_service
+
+logger = logging.getLogger(__name__)
 
 _PROVIDER_GMAIL = "gmail"
 _PROVIDER_OUTLOOK = "outlook"
@@ -296,40 +300,14 @@ async def _process_gmail_message(
     if not from_ or not body:
         return False
 
-    org_id = integration.organization_id
-    email_lower = _parse_email(from_)
-
-    # Upsert customer
-    customer = await _upsert_customer(db, org_id, email_lower, from_)
-
-    # Create ticket
-    ticket = await ticket_service.create_ticket(
-        db,
-        TicketCreate(title=subject, message=body),
-        source="email_gmail",
-        customer_id=customer.id,
-        current_user=None,
-        organization_id=org_id,
+    created = await ingest_inbound_email(
+        db, integration,
+        provider="email_gmail", message_id=msg_id, thread_id=thread_id,
+        from_email=_parse_email(from_), from_name=_display_name(from_),
+        subject=subject, body=body,
     )
-
-    # Record email message
-    db.add(EmailMessageORM(
-        email_integration_id=integration.id,
-        ticket_id=ticket.id,
-        provider_message_id=msg_id,
-        provider_thread_id=thread_id,
-        from_address=email_lower,
-        to_address=integration.email_address,
-        subject=subject,
-        body_text=body,
-        direction="inbound",
-    ))
-
-    # Mark as read
     await _gmail_mark_read(headers, msg_id)
-
-    await db.commit()
-    return True
+    return created
 
 
 async def _process_outlook_message(
@@ -351,35 +329,100 @@ async def _process_outlook_message(
     if not from_addr or not body:
         return False
 
-    org_id = integration.organization_id
-    email_lower = from_addr.lower().strip()
-
-    customer = await _upsert_customer(db, org_id, email_lower, from_name or from_addr)
-
-    ticket = await ticket_service.create_ticket(
-        db,
-        TicketCreate(title=subject, message=body),
-        source="email_outlook",
-        customer_id=customer.id,
-        current_user=None,
-        organization_id=org_id,
+    created = await ingest_inbound_email(
+        db, integration,
+        provider="email_outlook", message_id=msg_id, thread_id=thread_id,
+        from_email=from_addr.lower().strip(), from_name=from_name or from_addr,
+        subject=subject, body=body,
     )
+    await _outlook_mark_read(headers, msg_id)
+    return created
 
-    db.add(EmailMessageORM(
+
+async def _thread_ticket(db: AsyncSession, integration: EmailIntegrationORM, thread_id: str) -> TicketORM | None:
+    """The newest ticket already linked to this provider thread in this organization."""
+    return (await db.execute(
+        select(TicketORM)
+        .join(EmailMessageORM, EmailMessageORM.ticket_id == TicketORM.id)
+        .where(
+            EmailMessageORM.email_integration_id == integration.id,
+            EmailMessageORM.provider_thread_id == thread_id,
+            TicketORM.organization_id == integration.organization_id,
+        )
+        .order_by(TicketORM.created_at.desc())
+        .limit(1)
+    )).scalars().first()
+
+
+async def ingest_inbound_email(
+    db: AsyncSession,
+    integration: EmailIntegrationORM,
+    *,
+    provider: str,
+    message_id: str,
+    thread_id: str,
+    from_email: str,
+    from_name: str,
+    subject: str,
+    body: str,
+) -> bool:
+    """Turn one inbound email into a ticket or a reply on its thread's ticket (doc 14).
+
+    * The thread already has a ticket that isn't closed → the email becomes a
+      customer message on it (status side effects apply, nothing is emailed back).
+    * The thread's ticket is closed → a new ticket, its first event naming the
+      previous ticket.
+    * The monthly ticket limit is reached → the email is recorded with no ticket
+      (``ticket_id`` null) and logged, so the poller doesn't retry it forever.
+    Returns True when a ticket or message was created.
+    """
+    org_id = integration.organization_id
+    customer = await _upsert_customer(db, org_id, from_email, from_name)
+    await db.commit()
+
+    record = dict(
         email_integration_id=integration.id,
-        ticket_id=ticket.id,
-        provider_message_id=msg_id,
+        provider_message_id=message_id,
         provider_thread_id=thread_id,
-        from_address=email_lower,
+        from_address=from_email,
         to_address=integration.email_address,
-        subject=subject,
+        subject=tp.clip_title(subject, fallback=tp.NO_SUBJECT),
         body_text=body,
         direction="inbound",
-    ))
+    )
+    actor = tp.Actor.customer(customer.id)
+    previous = await _thread_ticket(db, integration, thread_id)
+    try:
+        if previous is not None and previous.status != tp.CLOSED:
+            await ticket_service.add_message(
+                db, previous.id, MessageCreate(body=tp.clip_body(body)),
+                organization_id=org_id, actor=actor, deliver=False,
+            )
+            ticket_id = previous.id
+        else:
+            ticket = await ticket_service.create_ticket(
+                db,
+                TicketCreate(title=tp.clip_title(subject), message=tp.clip_body(body)),
+                source=provider,
+                customer_id=customer.id,
+                organization_id=org_id,
+                actor=actor,
+                previous_ticket_id=previous.id if previous is not None else None,
+            )
+            ticket_id = ticket.id
+    except tp.TicketRuleError as exc:
+        await db.rollback()
+        if exc.code != "ticket_limit_exceeded":
+            raise
+        logger.warning(
+            "Inbound email %s for org %s not turned into a ticket: monthly ticket limit reached",
+            message_id, org_id,
+        )
+        db.add(EmailMessageORM(ticket_id=None, **record))
+        await db.commit()
+        return False
 
-    # Mark as read
-    await _outlook_mark_read(headers, msg_id)
-
+    db.add(EmailMessageORM(ticket_id=ticket_id, **record))
     await db.commit()
     return True
 
@@ -472,6 +515,15 @@ async def _upsert_customer(db: AsyncSession, org_id: str, email: str, display_na
     db.add(customer)
     await db.flush()
     return customer
+
+
+def _display_name(from_header: str) -> str:
+    """'Jane Doe <jane@x.com>' → 'Jane Doe' (falls back to the address)."""
+    if "<" in from_header:
+        name = from_header.split("<")[0].strip().strip('"').strip()
+        if name:
+            return name
+    return _parse_email(from_header)
 
 
 def _parse_email(from_header: str) -> str:

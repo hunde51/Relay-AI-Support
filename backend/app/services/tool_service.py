@@ -48,6 +48,7 @@ async def _assert_tool_targets_in_org(db, organization_id: str, ticket_id: str |
             )).first()
             if not row or row[0] != organization_id:
                 raise ToolTargetNotFound(f"{model.__tablename__[:-1]} not found")
+from app.core.ticket_policy import Actor
 from app.schemas.ticket import MessageCreate, TicketUpdate
 
 
@@ -325,7 +326,9 @@ async def _handler_create_internal_note(db, args: dict):
     msg = await ticket_service.add_message(
         db,
         ticket_id,
-        MessageCreate(body=body, is_internal=True, sender_type="agent"),
+        MessageCreate(body=body, is_internal=True),
+        organization_id=args.get("organization_id"),
+        actor=Actor.ai(tool="create_internal_note"),
     )
     return {
         "message": {
@@ -365,7 +368,9 @@ async def _handler_send_customer_reply(db, args: dict):
     msg = await ticket_service.add_message(
         db,
         ticket_id,
-        MessageCreate(body=body, is_internal=False, sender_type="agent"),
+        MessageCreate(body=body, is_internal=False),
+        organization_id=args.get("organization_id"),
+        actor=Actor.ai(tool="send_customer_reply"),
     )
     return {
         "message": {
@@ -382,7 +387,10 @@ async def _handler_update_ticket_status(db, args: dict):
     status = args.get("status")
     if status not in {"open", "in_progress", "waiting_on_customer", "resolved", "closed"}:
         raise ValueError("invalid status")
-    ticket = await ticket_service.update_ticket(db, ticket_id, TicketUpdate(status=status))
+    ticket = await ticket_service.update_ticket(
+        db, ticket_id, TicketUpdate(status=status),
+        organization_id=args.get("organization_id"), actor=Actor.ai(tool="update_ticket_status"),
+    )
     if not ticket:
         raise ValueError("ticket not found")
     return {"ticket": {"id": ticket.id, "status": ticket.status}}
@@ -393,7 +401,10 @@ async def _handler_update_ticket_priority(db, args: dict):
     priority = args.get("priority")
     if priority not in {"low", "medium", "high", "critical"}:
         raise ValueError("invalid priority")
-    ticket = await ticket_service.update_ticket(db, ticket_id, TicketUpdate(priority=priority))
+    ticket = await ticket_service.update_ticket(
+        db, ticket_id, TicketUpdate(priority=priority),
+        organization_id=args.get("organization_id"), actor=Actor.ai(tool="update_ticket_priority"),
+    )
     if not ticket:
         raise ValueError("ticket not found")
     return {"ticket": {"id": ticket.id, "priority": ticket.priority}}
@@ -402,7 +413,10 @@ async def _handler_update_ticket_priority(db, args: dict):
 async def _handler_assign_ticket(db, args: dict):
     ticket_id = args.get("ticket_id")
     assignee_id = args.get("assignee_id")
-    ticket = await ticket_service.assign_ticket(db, ticket_id, assignee_id)
+    ticket = await ticket_service.assign_ticket(
+        db, ticket_id, assignee_id,
+        organization_id=args.get("organization_id"), actor=Actor.ai(tool="assign_ticket"),
+    )
     if not ticket:
         raise ValueError("ticket not found")
     return {"ticket": {"id": ticket.id, "assignee_id": ticket.assignee_id}}
@@ -410,7 +424,9 @@ async def _handler_assign_ticket(db, args: dict):
 
 async def _handler_resolve_ticket(db, args: dict):
     ticket_id = args.get("ticket_id")
-    ticket = await ticket_service.resolve_ticket(db, ticket_id)
+    ticket = await ticket_service.resolve_ticket(
+        db, ticket_id, organization_id=args.get("organization_id"), actor=Actor.ai(tool="resolve_ticket"),
+    )
     if not ticket:
         raise ValueError("ticket not found")
     return {"ticket": {"id": ticket.id, "status": ticket.status}}

@@ -92,8 +92,14 @@ export const useEscalateTicket = (id: string) => {
 export const useSendMessage = (id: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: string) => api.tickets.addMessage(id, { body, sender_type: "agent" }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.ticketMessages(id) }),
+    mutationFn: (data: string | { body: string; is_internal?: boolean }) =>
+      api.tickets.addMessage(id, typeof data === "string" ? { body: data } : data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.ticketMessages(id) });
+      // A reply can move the ticket (e.g. to waiting_on_customer).
+      qc.invalidateQueries({ queryKey: keys.ticket(id) });
+      qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });
+    },
   });
 };
 
@@ -141,10 +147,25 @@ export const useCloseTicket = (id: string) => {
   });
 };
 
+export const useReopenTicket = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.tickets.reopen(id),
+    onSuccess: (updated) => {
+      qc.setQueryData(keys.ticket(id), updated);
+      qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });
+      qc.invalidateQueries({ queryKey: keys.dashboardSummary });
+    },
+  });
+};
+
+export const useTicketAssignees = () =>
+  useQuery({ queryKey: ["tickets", "assignees"], queryFn: () => api.tickets.assignees(), staleTime: 60_000 });
+
 export const useAssignTicket = (id: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (assigneeId: string) => api.tickets.assign(id, assigneeId),
+    mutationFn: (assigneeId: string | null) => api.tickets.assign(id, assigneeId),
     onSuccess: (updated) => {
       qc.setQueryData(keys.ticket(id), updated);
       qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });

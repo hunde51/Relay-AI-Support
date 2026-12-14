@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.base import utc_now
 from app.models.usage import UsageEventORM, UsageRecordORM
 
 # ── Model pricing table (USD per 1M tokens) ──────────────────────────────────
@@ -86,6 +87,44 @@ async def get_or_create_record(db: AsyncSession, organization_id: str, period: s
     db.add(record)
     await db.flush()
     return record
+
+
+async def lock_record(db: AsyncSession, organization_id: str, period: str | None = None) -> UsageRecordORM:
+    """Create the org+period record if missing (race-free) and lock it for this transaction.
+
+    ``INSERT … ON CONFLICT DO NOTHING`` + ``SELECT … FOR UPDATE``: concurrent
+    callers serialise on the row, so a check-then-increment done under this
+    lock cannot be overtaken (doc 14, ticket limit).
+    """
+    period = period or get_current_period()
+    dialect = db.bind.dialect.name if db.bind is not None else "sqlite"
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    await db.execute(
+        dialect_insert(UsageRecordORM)
+        .values(organization_id=organization_id, period=period)
+        .on_conflict_do_nothing(index_elements=["organization_id", "period"])
+    )
+    result = await db.execute(
+        select(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
+
+
+async def add_tickets_created(db: AsyncSession, organization_id: str, period: str | None = None) -> None:
+    """Atomic ``tickets_created = tickets_created + 1`` (no read-modify-write)."""
+    period = period or get_current_period()
+    await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period)
+        .values(tickets_created=UsageRecordORM.tickets_created + 1, updated_at=utc_now())
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def increment_tickets_created(db: AsyncSession, organization_id: str, period: str | None = None) -> UsageRecordORM:

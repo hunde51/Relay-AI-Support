@@ -120,6 +120,35 @@ async def check_ticket_limit(db: AsyncSession, organization_id: str) -> None:
         )
 
 
+async def reserve_ticket_quota(db: AsyncSession, organization_id: str) -> str:
+    """Lock this period's usage row and check ``monthly_ticket_limit`` (doc 14).
+
+    Call inside the ticket-creating transaction, then ``add_tickets_created``
+    before commit: the row lock makes check + increment atomic, so concurrent
+    creates cannot exceed the limit. Returns the period.
+    """
+    from app.core.ticket_policy import TicketRuleError
+    from app.services.usage_service import lock_record
+
+    period = get_current_period()
+    record = await lock_record(db, organization_id, period)
+    limits = await get_org_limits(db, organization_id)
+    limit = limits.get("monthly_ticket_limit")
+    if limit is not None and record.tickets_created >= limit:
+        raise TicketRuleError(
+            "ticket_limit_exceeded",
+            402,
+            message=(
+                f"Your organization has reached its monthly ticket limit "
+                f"({limit}). Upgrade your plan to create more tickets."
+            ),
+            current=record.tickets_created,
+            limit=limit,
+            plan=await get_org_plan(db, organization_id),
+        )
+    return period
+
+
 # ── Knowledge document limit enforcement ──────────────────────────────────────
 
 

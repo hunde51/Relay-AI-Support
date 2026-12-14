@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 from datetime import datetime
 
@@ -13,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utc_now
 from app.models.webhook import WebhookDeliveryORM, WebhookEndpointORM
+
+logger = logging.getLogger(__name__)
 
 
 def _sign_payload(secret: str, payload_bytes: bytes) -> str:
@@ -107,3 +110,44 @@ async def trigger_webhook(
         except Exception:
             # Celery not running (dev/test) — attempt inline delivery
             await deliver_webhook(db, delivery.id)
+
+
+# ── Transactional staging (doc 14) ───────────────────────────────────────────
+# Ticket changes create their delivery rows inside the ticket transaction
+# (``stage_deliveries``), so a committed change always has its deliveries and
+# a rolled-back change has none. The caller dispatches them after commit.
+
+
+async def stage_deliveries(
+    db: AsyncSession, organization_id: str, event_type: str, payload: dict
+) -> list[str]:
+    """Add pending delivery rows for every matching endpoint; flush, never commit."""
+    endpoints = await get_endpoints_for_event(db, organization_id, event_type)
+    ids: list[str] = []
+    for endpoint in endpoints:
+        delivery = WebhookDeliveryORM(
+            endpoint_id=endpoint.id,
+            event_type=event_type,
+            payload=payload,
+            status="pending",
+            created_at=utc_now(),
+        )
+        db.add(delivery)
+        await db.flush()
+        ids.append(delivery.id)
+    return ids
+
+
+async def dispatch_deliveries(db: AsyncSession, delivery_ids: list[str]) -> None:
+    """Queue committed deliveries; best effort, failures are logged (never raised)."""
+    for delivery_id in delivery_ids:
+        try:
+            from app.background.tasks import deliver_webhook_task
+            deliver_webhook_task.delay(delivery_id)
+            continue
+        except Exception:
+            logger.info("Celery unavailable; delivering webhook %s inline", delivery_id)
+        try:
+            await deliver_webhook(db, delivery_id)
+        except Exception:
+            logger.warning("Webhook delivery %s failed to dispatch", delivery_id, exc_info=True)

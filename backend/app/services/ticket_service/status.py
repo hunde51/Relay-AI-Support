@@ -1,27 +1,91 @@
+"""Status changes (doc 14 stage 2) and escalation (stage 7)."""
+from __future__ import annotations
+
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.repositories import ticket_repository
-from app.core.ws_manager import manager
-from app.services.ticket_service.webhook import _fire_webhook
+
+from app.core import ticket_policy as tp
+from app.core.ticket_policy import Actor, TicketRuleError
+from app.repositories import ticket_repository as repo
+from app.services.ticket_service.core import Effects, apply_status, commit, load_locked, touch
 
 
-async def resolve_ticket(db: AsyncSession, ticket_id: str):
-    ticket = await ticket_repository.set_status(db, ticket_id, "resolved", "ticket_resolved")
-    if ticket:
-        await manager.broadcast_ticket(ticket.organization_id or "", {"event": "ticket_resolved", "ticket_id": ticket.id})
-        await _fire_webhook(db, ticket, "ticket.resolved")
+async def change_status(
+    db: AsyncSession,
+    ticket_id: str,
+    new_status: str,
+    *,
+    organization_id: str | None = None,
+    actor: Actor | None = None,
+    via_reopen: bool = False,
+):
+    """The one status-changing function (PATCH, resolve, close, reopen, AI, tools)."""
+    actor = actor or Actor.system()
+    ticket = await load_locked(db, ticket_id, organization_id)
+    fx = Effects(ticket.organization_id)
+    if await apply_status(db, fx, ticket, new_status, actor, via_reopen=via_reopen):
+        await commit(db, fx, ticket)
+    else:
+        await db.commit()  # releases the row lock
     return ticket
 
 
-async def close_ticket(db: AsyncSession, ticket_id: str):
-    ticket = await ticket_repository.set_status(db, ticket_id, "closed", "ticket_closed")
-    if ticket:
-        await _fire_webhook(db, ticket, "ticket.updated", {"status": "closed"})
+async def resolve_ticket(db: AsyncSession, ticket_id: str, *, organization_id: str | None = None, actor: Actor | None = None):
+    return await change_status(db, ticket_id, tp.RESOLVED, organization_id=organization_id, actor=actor)
+
+
+async def close_ticket(db: AsyncSession, ticket_id: str, *, organization_id: str | None = None, actor: Actor | None = None):
+    return await change_status(db, ticket_id, tp.CLOSED, organization_id=organization_id, actor=actor)
+
+
+async def reopen_ticket(db: AsyncSession, ticket_id: str, *, organization_id: str | None = None, actor: Actor | None = None):
+    """Resolved or closed → open (closed only within the reopen window)."""
+    actor = actor or Actor.system()
+    ticket = await load_locked(db, ticket_id, organization_id)
+    status = ticket.status
+    if status not in tp.DONE_STATUSES:
+        await db.rollback()
+        raise TicketRuleError(
+            "invalid_status_transition", 409,
+            message="Only resolved or closed tickets can be reopened.",
+            **{"from": status, "to": tp.OPEN},
+        )
+    fx = Effects(ticket.organization_id)
+    await apply_status(db, fx, ticket, tp.OPEN, actor, via_reopen=True)
+    await commit(db, fx, ticket)
     return ticket
 
 
-async def escalate_ticket(db: AsyncSession, ticket_id: str):
-    ticket = await ticket_repository.set_status(db, ticket_id, "in_progress", "ticket_escalated")
-    if ticket:
-        await manager.broadcast_ticket(ticket.organization_id or "", {"event": "ticket_escalated", "ticket_id": ticket.id})
-        await _fire_webhook(db, ticket, "ticket.updated", {"status": "in_progress"})
+async def escalate_ticket(db: AsyncSession, ticket_id: str, *, organization_id: str | None = None, actor: Actor | None = None):
+    """Raise priority one level, move open/waiting tickets to in_progress, recompute the SLA."""
+    actor = actor or Actor.system()
+    ticket = await load_locked(db, ticket_id, organization_id)
+    status = ticket.status
+    if status in tp.DONE_STATUSES:
+        await db.rollback()  # expires ``ticket``: use the captured status below
+        raise TicketRuleError(
+            "invalid_status_transition", 409,
+            message=f"A {status} ticket cannot be escalated.",
+            **{"from": status, "to": "escalated"},
+        )
+    old_priority, old_status = ticket.priority, ticket.status
+    new_priority = tp.escalated_priority(old_priority)
+    new_status = tp.IN_PROGRESS if old_status in (tp.OPEN, tp.WAITING) else old_status
+    if new_priority == old_priority and new_status == old_status:
+        await db.commit()
+        return ticket  # already critical and in progress: nothing to escalate
+
+    fx = Effects(ticket.organization_id)
+    ticket.priority = new_priority
+    ticket.status = new_status
+    ticket.sla_due_at = tp.sla_due(ticket.created_at, new_priority)
+    touch(ticket)
+    repo.add_event(
+        db, ticket, actor, "ticket_escalated", old_priority, new_priority,
+        {"status_from": old_status, "status_to": new_status},
+    )
+    await fx.webhook(db, ticket, "ticket.updated", {
+        "status": new_status, "priority": new_priority, "change": "escalated",
+    })
+    fx.broadcast({"event": "ticket_escalated", "ticket_id": ticket.id, "status": new_status, "priority": new_priority})
+    await commit(db, fx, ticket)
     return ticket

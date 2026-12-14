@@ -198,9 +198,9 @@ def test_ticket_environment_isolation(client, org):
     assert client.get(f"/v1/tickets/{t_portal['id']}", headers=K(test_key)).status_code == 404
     assert client.get(f"/v1/tickets/{t_test['id']}", headers=K(live_key)).status_code == 404
 
-    # portal members see both, and can filter
-    all_ids = {t["id"] for t in client.get("/tickets", headers=org["h"]).json()["items"]}
-    assert {t_test["id"], t_live["id"]} <= all_ids
+    # portal list defaults to production (doc 14); test tickets via environment=test
+    default_ids = {t["id"] for t in client.get("/tickets", headers=org["h"]).json()["items"]}
+    assert {t_live["id"], t_portal["id"]} <= default_ids and t_test["id"] not in default_ids
     only_test = client.get("/tickets?environment=test", headers=org["h"]).json()["items"]
     assert [t["id"] for t in only_test] == [t_test["id"]]
 

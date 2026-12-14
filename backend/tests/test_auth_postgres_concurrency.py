@@ -315,3 +315,122 @@ def test_concurrent_workers_run_a_job_once(monkeypatch):
         assert sorted(o.status for o in outcomes) == ["completed", "skipped", "skipped", "skipped"]
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Tickets (doc 14) ─────────────────────────────────────────────────────────
+
+async def _ticket(client, owner, **body):
+    r = await client.post("/tickets", json={"title": "Race", "message": "m", **body}, headers=_bearer(owner))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_concurrent_ticket_changes_lose_no_update():
+    """Status and priority changes race on one ticket: row locks serialise them,
+    so both end up applied and each is recorded exactly once."""
+    from app.models.ticket import TicketEventORM, TicketORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Ticket Race", "owner@ticket-race.example.com")).json()
+        t = await _ticket(client, owner)
+        h = _bearer(owner)
+        results = await asyncio.gather(*[
+            client.patch(f"/tickets/{t['id']}", json=({"status": "resolved"} if i % 2 else {"priority": "high"}),
+                         headers=h)
+            for i in range(CONCURRENCY)
+        ])
+        assert [r.status_code for r in results] == [200] * CONCURRENCY, [r.text for r in results]
+        async with factory() as db:
+            row = await db.get(TicketORM, t["id"])
+        assert (row.status, row.priority) == ("resolved", "high")
+        assert row.resolved_at is not None
+        for event_type in ("ticket_resolved", "priority_changed"):
+            assert await _count(factory, TicketEventORM, TicketEventORM.ticket_id == t["id"],
+                                TicketEventORM.event_type == event_type) == 1, event_type
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_conflicting_status_changes_one_wins():
+    """close vs. move-to-waiting at the same time: whichever commits first wins,
+    the other is either applied after it (valid sequence) or refused with 409."""
+    from app.models.ticket import TicketORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Status Race", "owner@status-race.example.com")).json()
+        t = await _ticket(client, owner)
+        h = _bearer(owner)
+        close, wait = await asyncio.gather(
+            client.post(f"/tickets/{t['id']}/close", headers=h),
+            client.patch(f"/tickets/{t['id']}", json={"status": "waiting_on_customer"}, headers=h),
+        )
+        async with factory() as db:
+            row = await db.get(TicketORM, t["id"])
+        assert close.status_code == 200
+        if wait.status_code == 409:      # close committed first; closed → waiting is refused
+            assert wait.json()["detail"]["code"] == "invalid_status_transition"
+        else:                            # waiting committed first, then closed
+            assert wait.status_code == 200
+        assert row.status == "closed" and row.closed_at is not None
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_creates_at_limit_minus_one_exactly_one_succeeds():
+    from app.models.org import OrganizationSettingsORM
+    from app.models.ticket import TicketORM
+    from app.models.usage import UsageRecordORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Quota Race", "owner@quota-race.example.com")).json()
+        org_id = owner["organization_id"]
+        async with factory() as db:
+            row = (await db.execute(select(OrganizationSettingsORM).where(
+                OrganizationSettingsORM.organization_id == org_id))).scalar_one()
+            row.monthly_ticket_limit = 3
+            await db.commit()
+        for _ in range(2):
+            await _ticket(client, owner)
+        results = await asyncio.gather(*[
+            client.post("/tickets", json={"title": f"t{i}", "message": "m"}, headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [201] + [402] * (CONCURRENCY - 1), codes
+        assert await _count(factory, TicketORM, TicketORM.organization_id == org_id) == 3
+        async with factory() as db:
+            usage = (await db.execute(select(UsageRecordORM).where(
+                UsageRecordORM.organization_id == org_id))).scalar_one()
+        assert usage.tickets_created == 3
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_identical_idempotency_keys_create_one_ticket():
+    """Production (portal, serialised by the usage lock) and test environment
+    (/v1 test key, no usage lock: the unique index decides)."""
+    from app.models.ticket import TicketORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Idem Race", "owner@idem-race.example.com")).json()
+        org_id = owner["organization_id"]
+        h = {**_bearer(owner), "Idempotency-Key": "same-key"}
+        results = await asyncio.gather(*[
+            client.post("/tickets", json={"title": "t", "message": "m"}, headers=h) for _ in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [200] * (CONCURRENCY - 1) + [201], [r.text for r in results]
+        assert len({r.json()["id"] for r in results}) == 1
+
+        key = (await client.post("/api-keys", json={"name": "t", "environment": "test", "scopes": ["tickets:write"]},
+                                 headers=_bearer(owner))).json()["key"]
+        kh = {"X-API-Key": key, "Idempotency-Key": "same-key"}
+        results = await asyncio.gather(*[
+            client.post("/v1/tickets", json={"title": "t", "message": "m"}, headers=kh) for _ in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(201) == 1 and codes.count(200) == CONCURRENCY - 1, [r.text for r in results]
+        assert len({r.json()["id"] for r in results}) == 1
+        assert await _count(factory, TicketORM, TicketORM.organization_id == org_id) == 2
+
+    asyncio.run(_with_temp_database(body))

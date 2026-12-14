@@ -1,0 +1,135 @@
+"""Shared machinery for ticket mutations (doc 14).
+
+Every mutation:
+1. loads the ticket with ``SELECT … FOR UPDATE`` (organization-scoped when the
+   caller knows the organization);
+2. applies the rules from ``app.core.ticket_policy``;
+3. writes timeline events with the real actor (none for no-op changes);
+4. stages webhook delivery rows in the same transaction;
+5. commits, then runs WebSocket broadcasts and queues webhook deliveries
+   (best effort, failures logged).
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import ticket_policy as tp
+from app.core.ticket_policy import Actor, TicketRuleError
+from app.models.base import utc_now
+from app.models.ticket import TicketORM
+from app.repositories import ticket_repository as repo
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Effects:
+    """Side effects collected during a transaction and run only after commit."""
+
+    organization_id: str | None = None
+    broadcasts: list[dict] = field(default_factory=list)
+    deliveries: list[str] = field(default_factory=list)
+
+    def broadcast(self, data: dict) -> None:
+        self.broadcasts.append(data)
+
+    async def webhook(self, db: AsyncSession, ticket: TicketORM, event_type: str, extra: dict | None = None) -> None:
+        from app.services.webhook_service import stage_deliveries
+
+        payload = {
+            "event": event_type,
+            "ticket_id": ticket.id,
+            # Lets receivers drop test-environment events (doc 12).
+            "environment": ticket.environment or "production",
+            **(extra or {}),
+        }
+        self.deliveries.extend(await stage_deliveries(db, ticket.organization_id, event_type, payload))
+
+    async def run(self, db: AsyncSession) -> None:
+        if self.broadcasts and self.organization_id:
+            from app.core.ws_manager import manager
+
+            for data in self.broadcasts:
+                try:
+                    await manager.broadcast_ticket(self.organization_id, data)
+                except Exception:
+                    logger.warning("Ticket broadcast failed: %s", data.get("event"), exc_info=True)
+        if self.deliveries:
+            from app.services.webhook_service import dispatch_deliveries
+
+            await dispatch_deliveries(db, self.deliveries)
+
+
+async def load_locked(db: AsyncSession, ticket_id: str, organization_id: str | None) -> TicketORM:
+    ticket = await repo.get_for_update(db, ticket_id, organization_id)
+    if ticket is None:
+        raise TicketRuleError("ticket_not_found", 404)
+    return ticket
+
+
+async def commit(db: AsyncSession, fx: Effects, *objects) -> None:
+    await db.commit()
+    for obj in objects:
+        await db.refresh(obj)
+    await fx.run(db)
+
+
+def touch(ticket: TicketORM) -> None:
+    ticket.updated_at = utc_now()
+
+
+async def apply_status(
+    db: AsyncSession,
+    fx: Effects,
+    ticket: TicketORM,
+    new_status: str,
+    actor: Actor,
+    *,
+    via_reopen: bool = False,
+    trigger: str | None = None,
+) -> bool:
+    """Validate and apply one status change; return False for a same-status no-op."""
+    old = ticket.status
+    if new_status == old:
+        return False
+    if not tp.can_transition(old, new_status, via_reopen=via_reopen):
+        raise TicketRuleError(
+            "invalid_status_transition", 409,
+            message=f"A ticket cannot move from {old} to {new_status}.",
+            **{"from": old, "to": new_status},
+        )
+    now = utc_now()
+    if old == tp.CLOSED and ticket.closed_at is not None:
+        age_days = (now - ticket.closed_at).total_seconds() / 86400
+        if age_days > tp.REOPEN_WINDOW_DAYS:
+            raise TicketRuleError("ticket_closed_final", 409, closed_at=ticket.closed_at.isoformat())
+
+    ticket.status = new_status
+    ticket.updated_at = now
+    meta = {"trigger": trigger} if trigger else None
+    if tp.is_reopen(old, new_status):
+        ticket.resolved_at = None
+        ticket.closed_at = None
+        event_type, change, ws_event = "ticket_reopened", "reopened", "ticket_reopened"
+    elif new_status == tp.RESOLVED:
+        ticket.resolved_at = now
+        event_type, change, ws_event = "ticket_resolved", "resolved", "ticket_resolved"
+    elif new_status == tp.CLOSED:
+        ticket.closed_at = now
+        if ticket.resolved_at is None:
+            ticket.resolved_at = now
+        event_type, change, ws_event = "ticket_closed", "closed", "ticket_closed"
+    else:
+        event_type, change, ws_event = "status_changed", "status_changed", "ticket_updated"
+
+    repo.add_event(db, ticket, actor, event_type, old, new_status, meta)
+    if new_status == tp.RESOLVED:
+        await fx.webhook(db, ticket, "ticket.resolved", {"status": new_status})
+    else:
+        # Existing subscribers listen to ticket.updated; ``change`` says what happened.
+        await fx.webhook(db, ticket, "ticket.updated", {"status": new_status, "change": change})
+    fx.broadcast({"event": ws_event, "ticket_id": ticket.id, "status": new_status})
+    return True

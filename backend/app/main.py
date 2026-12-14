@@ -191,6 +191,43 @@ app.add_middleware(
     allow_credentials=False,
 )
 
+# ── Ticket business-rule errors (doc 14) ──────────────────────────────────────
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
+from fastapi.exception_handlers import request_validation_exception_handler  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+
+from app.core.ticket_policy import TicketRuleError  # noqa: E402
+
+_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets")
+
+
+@app.exception_handler(TicketRuleError)
+async def _ticket_rule_error(request: Request, exc: TicketRuleError):
+    detail = exc.detail()
+    detail.setdefault("request_id", getattr(request.state, "request_id", None))
+    return JSONResponse(status_code=exc.status_code, content=jsonable_encoder({"detail": detail}))
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    """Ticket routes answer 422 with the standard envelope; other routes keep FastAPI's list."""
+    if not request.url.path.startswith(_ENVELOPE_PREFIXES):
+        return await request_validation_exception_handler(request, exc)
+    errors = exc.errors()
+    field_errors: dict[str, str] = {}
+    for err in errors:
+        loc = [str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path", "header")]
+        field_errors.setdefault(".".join(loc) or "request", err.get("msg", "Invalid value"))
+    first = next(iter(field_errors.items()), ("request", "Invalid request"))
+    return JSONResponse(status_code=422, content=jsonable_encoder({"detail": {
+        "code": "validation_error",
+        "message": f"{first[0]}: {first[1]}",
+        "field_errors": field_errors,
+        "request_id": getattr(request.state, "request_id", None),
+    }}))
+
+
 app.include_router(tickets_router)
 app.include_router(knowledge_router)
 app.include_router(customers_router)

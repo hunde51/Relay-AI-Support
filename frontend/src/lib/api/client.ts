@@ -189,6 +189,18 @@ export type ApiTicket = {
   closed_at: string | null;
   created_at: string;
   updated_at: string;
+  environment?: "test" | "production";
+  /** Computed by the API (doc 14): past sla_due_at while not resolved/closed. */
+  sla_breached?: boolean;
+  /** Seconds until sla_due_at (negative when breached); null once resolved/closed. */
+  sla_remaining_seconds?: number | null;
+};
+
+export type TicketAssignee = {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "developer";
 };
 
 export type PaginatedTickets = {
@@ -220,6 +232,8 @@ export type ApiMessage = {
   sender_customer_id: string | null;
   body: string;
   is_internal: boolean;
+  /** Email tickets only: "sent" | "failed"; null when nothing was emailed. */
+  delivery_status?: "sent" | "failed" | null;
   created_at: string;
   updated_at: string;
 };
@@ -232,6 +246,7 @@ export type ApiEvent = {
   event_type: string;
   old_value: string | null;
   new_value: string | null;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
 };
 
@@ -586,8 +601,10 @@ export const api = {
       search?: string;
       page?: number;
       page_size?: number;
+      environment?: "test" | "production";
     }): Promise<PaginatedTickets> => {
       const q = new URLSearchParams();
+      if (params?.environment) q.set("environment", params.environment);
       if (params?.status) q.set("status", params.status);
       if (params?.priority) q.set("priority", params.priority);
       if (params?.category) q.set("category", params.category);
@@ -623,10 +640,8 @@ export const api = {
     messages: (id: string): Promise<ApiMessage[]> =>
       request<ApiMessage[]>(`${BASE}/tickets/${id}/messages`),
 
-    addMessage: (
-      id: string,
-      data: { body: string; is_internal?: boolean; sender_type?: string },
-    ): Promise<ApiMessage> =>
+    // The sender is always the signed-in member (doc 14); sender_type is not sent.
+    addMessage: (id: string, data: { body: string; is_internal?: boolean }): Promise<ApiMessage> =>
       request<ApiMessage>(`${BASE}/tickets/${id}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -639,12 +654,19 @@ export const api = {
     close: (id: string): Promise<ApiTicket> =>
       request<ApiTicket>(`${BASE}/tickets/${id}/close`, { method: "POST" }),
 
-    assign: (id: string, assigneeId: string): Promise<ApiTicket> =>
+    reopen: (id: string): Promise<ApiTicket> =>
+      request<ApiTicket>(`${BASE}/tickets/${id}/reopen`, { method: "POST" }),
+
+    /** null unassigns. */
+    assign: (id: string, assigneeId: string | null): Promise<ApiTicket> =>
       request<ApiTicket>(`${BASE}/tickets/${id}/assign`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ assignee_id: assigneeId }),
       }),
+
+    /** Active admins and developers of the organization. */
+    assignees: (): Promise<TicketAssignee[]> => request<TicketAssignee[]>(`${BASE}/tickets/assignees`),
   },
 
   dashboard: {

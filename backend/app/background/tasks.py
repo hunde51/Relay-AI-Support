@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -9,6 +10,8 @@ from app.db.models import AIRunORM, EmailIntegrationORM, UsageRecordORM, UsageEv
 from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
 from app.core import knowledge_policy as kp
+
+logger = logging.getLogger(__name__)
 
 
 async def _process_ai_run_async(ai_run_id: str) -> dict:
@@ -39,10 +42,17 @@ async def _cleanup_knowledge_document_async(document_id: str) -> str:
 
 
 async def _knowledge_maintenance_async() -> dict:
-    from app.services import knowledge_service
+    from app.services import knowledge_service, ticket_service
 
     async with SessionLocal() as db:
-        return await knowledge_service.run_maintenance(db)
+        result = await knowledge_service.run_maintenance(db)
+    # Same 5-minute beat: drop ticket Idempotency-Key records older than 24 h (doc 14).
+    try:
+        async with SessionLocal() as db:
+            result["ticket_idempotency_keys_purged"] = await ticket_service.purge_idempotency_keys(db)
+    except Exception:
+        logger.warning("Ticket idempotency key purge failed", exc_info=True)
+    return result
 
 
 @celery_app.task(
@@ -102,7 +112,8 @@ def cleanup_knowledge_document_task(document_id: str):
 
 @celery_app.task(name="app.background.tasks.knowledge_maintenance_task")
 def knowledge_maintenance_task():
-    """Stale jobs, due cleanups, stale indexes, expired version files, closure purges."""
+    """Knowledge: stale jobs, due cleanups, stale indexes, expired version files, closure
+    purges. Tickets: expired Idempotency-Key records (doc 14)."""
     return asyncio.run(_knowledge_maintenance_async())
 
 

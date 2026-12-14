@@ -52,11 +52,17 @@ def test_dashboard_recent_activity(client, auth_headers):
 # ── Ticket assign ─────────────────────────────────────────────────────────────
 
 def test_ticket_assign(client, auth_headers):
+    """doc 14: a made-up user id is refused (422 invalid_assignee); a real admin is accepted."""
     ticket = client.post("/tickets", json={"title": "Assign test", "message": "help"}, headers=auth_headers).json()
     tid = ticket["id"]
     response = client.post(f"/tickets/{tid}/assign", json={"assignee_id": "USR-FAKE001"}, headers=auth_headers)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_assignee"
+
+    me = client.get("/tickets/assignees", headers=auth_headers).json()[0]
+    response = client.post(f"/tickets/{tid}/assign", json={"assignee_id": me["id"]}, headers=auth_headers)
     assert response.status_code == 200
-    assert response.json()["assignee_id"] == "USR-FAKE001"
+    assert response.json()["assignee_id"] == me["id"]
 
 
 def test_ticket_list_filters_extended(client, auth_headers):

@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.ws_manager import manager
 from app.schemas.ticket import MessageCreate
 from app.services import ticket_service
+from app.core.ticket_policy import Actor
 
 
 def _utc_now():
@@ -431,16 +432,20 @@ async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, execut
 
     # Map agent decision names to tool names
     tool_name = AGENT_ACTION_TO_TOOL.get(action_type, action_type)
+    # doc 14: AI-originated changes are recorded with actor "ai" and go through
+    # the same ticket rules as the portal (state machine, closed tickets, …).
+    actor = Actor.ai(action_id=action.id, approved_by=executor_user_id)
 
     # ── Resolve ticket ─────────────────────────────────────────────────────
     if tool_name == "resolve_ticket":
-        ticket = await ticket_service.resolve_ticket(db, ticket_id)
+        ticket = await ticket_service.resolve_ticket(db, ticket_id, actor=actor)
         if not ticket:
             raise ValueError("Ticket not found")
         if response_text:
             await ticket_service.add_message(
                 db, ticket_id,
-                MessageCreate(body=response_text, is_internal=False, sender_type="agent"),
+                MessageCreate(body=response_text, is_internal=False),
+                actor=actor,
             )
         return {"ticket_id": ticket_id, "status": "resolved", "action": "resolve"}
 
@@ -448,7 +453,8 @@ async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, execut
     if tool_name == "send_customer_reply":
         msg = await ticket_service.add_message(
             db, ticket_id,
-            MessageCreate(body=response_text, is_internal=False, sender_type="agent"),
+            MessageCreate(body=response_text, is_internal=False),
+            actor=actor,
         )
         result = {"ticket_id": ticket_id, "message_id": msg.id, "is_internal": False, "action": action_type}
         if citations:
@@ -457,14 +463,15 @@ async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, execut
 
     # ── Escalate ───────────────────────────────────────────────────────────
     if tool_name == "escalate":
-        ticket = await ticket_service.escalate_ticket(db, ticket_id)
+        ticket = await ticket_service.escalate_ticket(db, ticket_id, actor=actor)
         if not ticket:
             raise ValueError("Ticket not found")
         escalation_note = payload.get("escalation_note", "")
         if escalation_note:
             await ticket_service.add_message(
                 db, ticket_id,
-                MessageCreate(body=escalation_note, is_internal=True, sender_type="agent"),
+                MessageCreate(body=escalation_note, is_internal=True),
+                actor=actor,
             )
         return {"ticket_id": ticket_id, "status": "in_progress", "action": "escalate"}
 
@@ -472,7 +479,8 @@ async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, execut
     if action_type == "add_internal_note":
         msg = await ticket_service.add_message(
             db, ticket_id,
-            MessageCreate(body=response_text, is_internal=True, sender_type="agent"),
+            MessageCreate(body=response_text, is_internal=True),
+            actor=actor,
         )
         return {"ticket_id": ticket_id, "message_id": msg.id, "is_internal": True, "action": "add_internal_note"}
 

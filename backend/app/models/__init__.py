@@ -21,6 +21,7 @@ from app.models.ticket import (  # noqa: F401
     TicketMessageORM,
     TicketEventORM,
     TicketAssignmentORM,
+    TicketIdempotencyKeyORM,
     TagORM,
     TicketTagORM,
 )

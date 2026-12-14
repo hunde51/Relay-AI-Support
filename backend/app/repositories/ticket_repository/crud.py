@@ -1,54 +1,15 @@
+"""Ticket persistence helpers. Business rules live in ``app.services.ticket_service``
+and ``app.core.ticket_policy`` (doc 14); nothing here commits."""
 import math
-from datetime import UTC, datetime
-from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import TicketEventORM, TicketORM
 from app.core.tenant import resolve_org_id
-from app.schemas.ticket import TicketCreate, TicketFilters, TicketUpdate
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
-
-
-async def create(
-    db: AsyncSession,
-    data: TicketCreate,
-    current_user: dict | None = None,
-    source: str | None = None,
-    customer_id: str | None = None,
-    organization_id: str | None = None,
-    environment: str = "production",
-) -> TicketORM:
-    ticket = TicketORM(
-        id=f"TKT-{uuid4().hex[:6].upper()}",
-        organization_id=organization_id or resolve_org_id(current_user),
-        title=data.title,
-        message=data.message,
-        priority=data.priority,
-        category=data.category,
-        source=source or (current_user.get("source", "manual") if current_user else "manual"),
-        customer_id=customer_id,
-        environment=environment,
-        created_at=_utc_now(),
-        updated_at=_utc_now(),
-    )
-    db.add(ticket)
-    await db.flush()
-
-    event = TicketEventORM(
-        ticket_id=ticket.id,
-        actor_type="system",
-        event_type="ticket_created",
-        new_value=ticket.status,
-    )
-    db.add(event)
-    await db.commit()
-    await db.refresh(ticket)
-    return ticket
+from app.core.ticket_policy import Actor
+from app.db.models import TicketEventORM, TicketORM
+from app.models.base import utc_now
+from app.schemas.ticket import TicketFilters
 
 
 async def get_all(db: AsyncSession, filters: TicketFilters, current_user: dict | None = None):
@@ -77,11 +38,11 @@ async def get_all(db: AsyncSession, filters: TicketFilters, current_user: dict |
     total = total_result.scalar_one()
 
     if filters.sort == "created_at_asc":
-        q = q.order_by(TicketORM.created_at.asc())
+        q = q.order_by(TicketORM.created_at.asc(), TicketORM.id.asc())
     elif filters.sort == "updated_at_desc":
-        q = q.order_by(TicketORM.updated_at.desc())
+        q = q.order_by(TicketORM.updated_at.desc(), TicketORM.id.desc())
     else:
-        q = q.order_by(TicketORM.created_at.desc())
+        q = q.order_by(TicketORM.created_at.desc(), TicketORM.id.desc())
 
     offset = (filters.page - 1) * filters.page_size
     q = q.offset(offset).limit(filters.page_size)
@@ -114,23 +75,44 @@ async def get_by_id_scoped(
     return result.scalar_one_or_none()
 
 
-async def update(db: AsyncSession, ticket_id: str, data: TicketUpdate) -> TicketORM | None:
-    ticket = await get_by_id(db, ticket_id)
-    if not ticket:
-        return None
-    changes = data.model_dump(exclude_none=True)
-    for field, value in changes.items():
-        old = getattr(ticket, field)
-        setattr(ticket, field, value)
-        event = TicketEventORM(
-            ticket_id=ticket.id,
-            actor_type="agent",
-            event_type=f"{field}_changed",
-            old_value=str(old) if old is not None else None,
-            new_value=str(value),
-        )
-        db.add(event)
-    ticket.updated_at = _utc_now()
-    await db.commit()
-    await db.refresh(ticket)
-    return ticket
+async def get_for_update(
+    db: AsyncSession, ticket_id: str, organization_id: str | None = None,
+) -> TicketORM | None:
+    """Load and row-lock a ticket for a mutation (``SELECT … FOR UPDATE``).
+
+    ``populate_existing`` refreshes an instance already in the session, so the
+    rules always see the committed state, not a stale copy.
+    """
+    q = select(TicketORM).where(TicketORM.id == ticket_id)
+    if organization_id is not None:
+        q = q.where(TicketORM.organization_id == organization_id)
+    result = await db.execute(q.with_for_update().execution_options(populate_existing=True))
+    return result.scalar_one_or_none()
+
+
+async def id_exists(db: AsyncSession, ticket_id: str) -> bool:
+    result = await db.execute(select(TicketORM.id).where(TicketORM.id == ticket_id))
+    return result.first() is not None
+
+
+def add_event(
+    db: AsyncSession,
+    ticket: TicketORM,
+    actor: Actor,
+    event_type: str,
+    old_value=None,
+    new_value=None,
+    metadata: dict | None = None,
+) -> TicketEventORM:
+    event = TicketEventORM(
+        ticket_id=ticket.id,
+        actor_type=actor.type,
+        actor_user_id=actor.user_id,
+        event_type=event_type,
+        old_value=None if old_value is None else str(old_value),
+        new_value=None if new_value is None else str(new_value),
+        metadata_json=actor.event_metadata(metadata),
+        created_at=utc_now(),
+    )
+    db.add(event)
+    return event

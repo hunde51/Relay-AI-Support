@@ -79,7 +79,19 @@ class TicketORM(Base):
 
     __table_args__ = (
         Index("ix_tickets_org_environment", "organization_id", "environment"),
+        Index("ix_tickets_org_status", "organization_id", "status"),
         CheckConstraint("environment IN ('test', 'production')", name="ck_tickets_environment"),
+        # doc 14: controlled vocabularies (see app/core/ticket_policy.py)
+        CheckConstraint(
+            "status IN ('open', 'in_progress', 'waiting_on_customer', 'resolved', 'closed')",
+            name="ck_tickets_status",
+        ),
+        CheckConstraint("priority IN ('low', 'medium', 'high', 'critical')", name="ck_tickets_priority"),
+        CheckConstraint("category IN ('billing', 'technical', 'general', 'account')", name="ck_tickets_category"),
+        CheckConstraint(
+            "source IN ('manual', 'api', 'widget', 'email_gmail', 'email_outlook')",
+            name="ck_tickets_source",
+        ),
     )
 
 
@@ -93,12 +105,19 @@ class TicketMessageORM(TimestampMixin, Base):
     sender_customer_id: Mapped[str | None] = mapped_column(ForeignKey("customers.id"))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     is_internal: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Email tickets only: "sent" | "failed" (doc 14); null when nothing is sent.
+    delivery_status: Mapped[str | None] = mapped_column(String)
 
     ticket: Mapped["TicketORM"] = relationship(back_populates="messages")
     sender_user: Mapped["UserORM | None"] = relationship(foreign_keys=[sender_user_id])
     sender_customer: Mapped["CustomerORM | None"] = relationship(foreign_keys=[sender_customer_id])
 
-    __table_args__ = (Index("ix_ticket_messages_ticket_id_created_at", "ticket_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_ticket_messages_ticket_id_created_at", "ticket_id", "created_at"),
+        CheckConstraint(
+            "sender_type IN ('agent', 'customer', 'ai', 'system')", name="ck_ticket_messages_sender_type",
+        ),
+    )
 
 
 class TicketEventORM(Base):
@@ -131,6 +150,27 @@ class TicketAssignmentORM(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
     __table_args__ = (Index("ix_ticket_assignments_ticket_id", "ticket_id"),)
+
+
+class TicketIdempotencyKeyORM(Base):
+    """Idempotency-Key replay records for ticket creation (doc 14), kept 24 h."""
+
+    __tablename__ = "ticket_idempotency_keys"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: make_id("TIK"))
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    environment: Mapped[str] = mapped_column(String, nullable=False)
+    key: Mapped[str] = mapped_column(String(255), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), nullable=False)
+    api_key_id: Mapped[str | None] = mapped_column(String)
+    user_id: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "environment", "key", name="uq_ticket_idempotency_keys_scope_key"),
+        Index("ix_ticket_idempotency_keys_created_at", "created_at"),
+    )
 
 
 class TagORM(TimestampMixin, Base):
