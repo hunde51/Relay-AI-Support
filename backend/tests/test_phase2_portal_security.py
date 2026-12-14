@@ -153,14 +153,16 @@ def test_role_permissions_for_developer_and_viewer(client, session_factory):
     assert client.post("/api-keys", json={"name": "Nope"}, headers=view_h).status_code == 403
     assert client.post("/knowledge/sources", json={"name": "Nope"}, headers=view_h).status_code == 403
 
-    # Developer can manage API keys & knowledge, but cannot change company plan/webhooks
+    # Developer can manage API keys, knowledge and webhooks (Step 5 spec:
+    # "configure permitted webhooks"), but cannot change the company plan.
     dev_key = client.post("/api-keys", json={"name": "Dev Key", "environment": "test", "expires_in_days": 30}, headers=dev_h)
     assert dev_key.status_code == 201
     assert dev_key.json()["environment"] == "test"
     assert dev_key.json()["expires_at"] is not None
 
     assert client.patch("/settings/plan", json={"plan": "pro"}, headers=dev_h).status_code == 403
-    assert client.post("/webhooks/endpoints", json={"url": "https://x.io/hook", "events": ["ticket.created"]}, headers=dev_h).status_code == 403
+    assert client.post("/webhooks/endpoints", json={"url": "https://x.io/hook", "events": ["ticket.created"]}, headers=dev_h).status_code == 201
+    assert client.post("/webhooks/endpoints", json={"url": "https://x.io/hook2", "events": ["ticket.created"]}, headers=view_h).status_code == 403
 
 
 def test_v1_knowledge_search_and_scopes(client):

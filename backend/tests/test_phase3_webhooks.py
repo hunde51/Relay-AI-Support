@@ -105,11 +105,11 @@ def test_non_admin_cannot_manage_webhooks(client: TestClient, session_factory):
         async with session_factory() as db:
             db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
             await db.flush()
-            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="wh-agent@test.com", role="agent"))
+            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="wh-agent@test.com", role="viewer"))
             await db.commit()
     asyncio.run(_seed())
     resp = client.post("/auth/token", json={
-        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
+        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "viewer"
     })
     headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
     resp = client.post("/webhooks/endpoints", json={"url": "https://x.com", "events": []}, headers=headers)

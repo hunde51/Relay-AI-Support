@@ -28,13 +28,13 @@ async def test_approve_requires_role(client, session_factory):
             requires_approval=True,
         )
         db.add(action)
-        agent = await create_user(db, "agent")
+        agent = await create_user(db, "developer")  # developers cannot approve
         admin = await create_user(db, "admin")
         await db.commit()
 
         agent_tok = client.post(
             "/auth/token",
-            json={"user_id": agent.id, "organization_id": DEFAULT_ORG_ID, "role": "agent"},
+            json={"user_id": agent.id, "organization_id": DEFAULT_ORG_ID, "role": "developer"},
         ).json()["access_token"]
         admin_tok = client.post(
             "/auth/token",

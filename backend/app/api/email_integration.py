@@ -7,19 +7,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_portal_roles, require_portal_user
-from app.core.rbac import (
-    ROLE_AI_APPROVAL,
-    ROLE_AI_WRITE,
-    ROLE_BILLING_OVERRIDE,
-    ROLE_EMAIL_INTEGRATION,
-    ROLE_KB_WRITE,
-    ROLE_KEY_WRITE,
-    ROLE_SETTINGS_WRITE,
-    ROLE_TICKET_WRITE,
-    ROLE_WIDGET_KEY,
-    ROLE_WIDGET_REVOKE,
-)
+from app.api.auth import require_permission, require_portal_user
+from app.core.rbac import Permission
 from app.db.database import get_db
 from app.db.models import EmailIntegrationORM
 from app.services import email_service
@@ -78,7 +67,7 @@ async def list_integrations(
 
 @router.get("/gmail/auth")
 async def gmail_auth_url(
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     url = email_service.build_gmail_auth_url(state=org_id)
@@ -89,7 +78,7 @@ async def gmail_auth_url(
 async def gmail_callback(
     data: ConnectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     if data.state != org_id:
@@ -127,7 +116,7 @@ async def gmail_callback(
 
 @router.get("/outlook/auth")
 async def outlook_auth_url(
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     url = email_service.build_outlook_auth_url(state=org_id)
@@ -138,7 +127,7 @@ async def outlook_auth_url(
 async def outlook_callback(
     data: ConnectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     if data.state != org_id:
@@ -203,7 +192,7 @@ async def update_integration(
     integration_id: str,
     data: UpdateIntegrationRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     integration = await email_service.update_integration(db, integration_id, org_id, is_active=data.is_active)
@@ -227,7 +216,7 @@ async def update_integration(
 async def disconnect_integration(
     integration_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     ok = await email_service.disconnect_integration(db, integration_id, org_id)
@@ -247,7 +236,7 @@ class PollResult(BaseModel):
 async def poll_integration(
     integration_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_EMAIL_INTEGRATION)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     result = await db.execute(

@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.core.rbac import Permission, has_permission
 from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, AuditLogORM, UserORM, TicketORM
 from app.ai_engine.graph import agent_graph
 from app.ai_engine.state import AgentState
@@ -229,7 +230,7 @@ async def approve_action(db: AsyncSession, action_id: str, actor_user_id: str | 
     if actor_user_id:
         u = await db.execute(select(UserORM).where(UserORM.id == actor_user_id))
         user = u.scalar_one_or_none()
-        if not user or user.role not in ("admin", "manager"):
+        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
             return None
 
     action.approval_status = "approved"
@@ -275,7 +276,7 @@ async def reject_action(db: AsyncSession, action_id: str, actor_user_id: str | N
     if actor_user_id:
         u = await db.execute(select(UserORM).where(UserORM.id == actor_user_id))
         user = u.scalar_one_or_none()
-        if not user or user.role not in ("admin", "manager"):
+        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
             return None
 
     action.approval_status = "rejected"
@@ -328,7 +329,7 @@ async def execute_suggested_action(db: AsyncSession, action_id: str, executor_us
     if executor_user_id:
         u = await db.execute(select(UserORM).where(UserORM.id == executor_user_id))
         user = u.scalar_one_or_none()
-        if not user or user.role not in ("admin", "manager"):
+        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
             return {"error": "unauthorized"}
 
     org_id = await _get_action_org_id(db, action)

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, make_id
@@ -19,6 +19,11 @@ class OrganizationORM(TimestampMixin, Base):
     suspended_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     suspended_by_admin_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Closure is a *request* recorded by a company admin; final closure or
+    # deletion is a platform-admin decision. Nothing is destroyed here.
+    closure_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closure_requested_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    closure_reason: Mapped[str | None] = mapped_column(String, nullable=True)
 
     users: Mapped[list["UserORM"]] = relationship(back_populates="organization")
     customers: Mapped[list["CustomerORM"]] = relationship(back_populates="organization")
@@ -32,8 +37,11 @@ class UserORM(TimestampMixin, Base):
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     email: Mapped[str] = mapped_column(String, nullable=False)
-    role: Mapped[str] = mapped_column(String, default="agent", nullable=False)
+    role: Mapped[str] = mapped_column(String, default="viewer", nullable=False, server_default="viewer")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Soft removal: the row is kept for history (FKs from tickets, audit logs,
+    # API keys...), the account can never sign in or be reactivated again.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     # JWT security version — incremented to invalidate outstanding tokens
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
@@ -45,6 +53,7 @@ class UserORM(TimestampMixin, Base):
         # Global email uniqueness — login resolves email -> exactly one user
         Index("ix_users_email_unique", "email", unique=True),
         Index("ix_users_organization_id", "organization_id"),
+        CheckConstraint("role IN ('admin', 'developer', 'viewer')", name="ck_users_role"),
     )
 
 

@@ -151,14 +151,18 @@ def test_signup_existing_email_returns_409_envelope(client):
     assert "admin_email" in detail["field_errors"]
 
 
-def test_signup_slug_collision_returns_409_and_creates_nothing(client, session_factory):
-    from app.models.org import OrganizationORM, UserORM
+def test_signup_same_org_name_gets_next_free_slug(client, session_factory):
+    """Names may repeat; slugs never do (company, company-2, ...). Step 5 rule,
+    superseding the Step 4 behaviour that returned 409 organization_exists."""
+    from app.models.org import OrganizationORM
     assert _signup(client, "Same Name", "one@slug.example.com").status_code == 201
-    resp = _signup(client, "Same Name", "two@slug.example.com")
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["code"] == "organization_exists"
-    assert _count(session_factory, OrganizationORM, OrganizationORM.name == "Same Name") == 1
-    assert _count(session_factory, UserORM, UserORM.email == "two@slug.example.com") == 0
+    second = _signup(client, "Same Name", "two@slug.example.com")
+    assert second.status_code == 201
+
+    async def _slugs(db):
+        rows = await db.execute(select(OrganizationORM.slug).where(OrganizationORM.name == "Same Name"))
+        return sorted(r[0] for r in rows)
+    assert _run(session_factory, _slugs) == ["same-name", "same-name-2"]
 
 
 def test_signup_email_race_maps_integrity_error_to_409_and_rolls_back(client, session_factory):
@@ -190,16 +194,18 @@ def test_signup_email_race_maps_integrity_error_to_409_and_rolls_back(client, se
     assert _count(session_factory, NotificationSettingsORM) == 1
 
 
-def test_signup_slug_race_maps_integrity_error_to_409(client, session_factory):
-    from app.api.auth import _slugify
-    from app.models.org import OrganizationORM
+def test_signup_slug_race_retries_with_fresh_transaction(client, session_factory):
+    """A slug taken between the availability check and the INSERT is caught by
+    the unique index; signup rolls back and retries instead of failing."""
+    from app.models.org import OrganizationORM, UserORM
 
-    with _inject_once_before_flush(lambda: OrganizationORM(name="Squatter", slug=_slugify("Slug Race"))) as fired:
+    with _inject_once_before_flush(lambda: OrganizationORM(name="Squatter", slug="slug-race")) as fired:
         resp = _signup(client, "Slug Race", "owner@slugrace.example.com")
     assert fired["done"]
-    assert resp.status_code == 409
-    assert resp.json()["detail"]["code"] == "organization_exists"
-    assert _count(session_factory, OrganizationORM) == 0
+    assert resp.status_code == 201, resp.text
+    # The failed attempt left nothing behind; exactly one org and one user exist.
+    assert _count(session_factory, OrganizationORM) == 1
+    assert _count(session_factory, UserORM, UserORM.email == "owner@slugrace.example.com") == 1
 
 
 def test_signup_after_conflict_still_works(client):

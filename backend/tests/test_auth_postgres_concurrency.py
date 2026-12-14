@@ -94,20 +94,23 @@ def test_concurrent_signups_same_email_exactly_one_wins():
     asyncio.run(_with_temp_database(body))
 
 
-def test_concurrent_signups_same_org_name_exactly_one_wins():
-    from app.models.org import OrganizationORM, UserORM
+def test_concurrent_signups_same_org_name_all_get_unique_slugs():
+    """Same name, simultaneous signups: every one succeeds with a distinct slug
+    (IntegrityError on the slug index -> rollback -> retry with next suffix)."""
+    from app.models.org import OrganizationORM, OrganizationSettingsORM, UserORM
 
     async def body(client, factory):
         responses = await asyncio.gather(*[
             _signup(client, "Contested Name", f"owner{i}@contested.example.com")
             for i in range(CONCURRENCY)
         ])
-        statuses = sorted(r.status_code for r in responses)
-        assert statuses == [201] + [409] * (CONCURRENCY - 1), statuses
-        assert all(r.json()["detail"]["code"] == "organization_exists"
-                   for r in responses if r.status_code == 409)
-        assert await _count(factory, OrganizationORM) == 1
-        assert await _count(factory, UserORM) == 1
+        assert [r.status_code for r in responses] == [201] * CONCURRENCY, [r.text for r in responses]
+        async with factory() as db:
+            slugs = [r[0] for r in await db.execute(select(OrganizationORM.slug))]
+        assert len(slugs) == len(set(slugs)) == CONCURRENCY
+        assert "contested-name" in slugs
+        assert await _count(factory, UserORM) == CONCURRENCY
+        assert await _count(factory, OrganizationSettingsORM) == CONCURRENCY
 
     asyncio.run(_with_temp_database(body))
 

@@ -313,7 +313,7 @@ def _seed_default_billing_users(session_factory):
                 await db.flush()
             for uid, role, email in [
                 ("USR-ADMIN", "admin", "bill-admin@test.com"),
-                ("USR-AGENT", "agent", "bill-agent@test.com"),
+                ("USR-AGENT", "developer", "bill-agent@test.com"),
             ]:
                 if not (await db.execute(select(UserORM).where(UserORM.id == uid))).scalar_one_or_none():
                     db.add(UserORM(id=uid, organization_id=DEFAULT_ORG_ID, name=role, email=email, role=role))
@@ -500,7 +500,7 @@ def test_knowledge_doc_upload_blocked_when_over_limit(client, session_factory):
 def test_plan_field_validation(client):
     """Non-admin role should be blocked from changing plan."""
     resp = client.post("/auth/token", json={
-        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
+        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "developer"
     })
     token = resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}

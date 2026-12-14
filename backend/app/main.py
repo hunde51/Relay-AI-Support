@@ -22,6 +22,8 @@ from app.api.websockets import router as ws_router
 from app.api.email_integration import router as email_router
 from app.api.widget import router as widget_router
 from app.api.invitations import router as invitations_router
+from app.api.members import router as members_router
+from app.api.organizations import router as organizations_router
 from app.api.usage import router as usage_router
 from app.api.stripe_webhook import router as stripe_router
 from app.api.platform_admin import router as platform_admin_router
@@ -206,6 +208,8 @@ app.include_router(webhooks_router)
 app.include_router(email_router)
 app.include_router(widget_router)
 app.include_router(invitations_router)
+app.include_router(members_router)
+app.include_router(organizations_router)
 app.include_router(usage_router)
 app.include_router(stripe_router)
 app.include_router(platform_admin_router)

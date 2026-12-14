@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_portal_roles, require_portal_user
-from app.core.rbac import ROLE_AI_WRITE
+from app.api.auth import require_permission, require_portal_user
+from app.core.rbac import Permission
 from app.db.database import get_db
 from app.repositories import ticket_repository
 from app.services import agent_service
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 async def process_ticket(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_AI_WRITE)),
+    current_user: dict = Depends(require_permission(Permission.AI_RUN)),
 ):
     ticket = await ticket_repository.get_by_id_scoped(db, ticket_id, current_user["organization_id"])
     if not ticket or ticket.organization_id != current_user["organization_id"]:

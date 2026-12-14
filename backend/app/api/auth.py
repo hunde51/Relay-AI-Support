@@ -1,10 +1,8 @@
 from fastapi import APIRouter, Body, HTTPException, Request, Depends, Query, Response
 from pydantic import BaseModel, EmailStr
 from datetime import timedelta
-import base64
 import hashlib
 import logging
-import re
 import secrets
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import api_error
 from app.core.login_rate_limit import get_login_rate_limiter
+from app.core.rbac import CompanyRole, Permission, has_permission
 from app.core.identity import (
     IdentityValidationError,
     normalize_email,
@@ -24,6 +23,7 @@ from app.models.base import utc_now
 from app.models.org import OrganizationORM, UserORM, OrganizationSettingsORM, NotificationSettingsORM
 from app.models.password_reset import PasswordResetTokenORM
 from app.services import auth_session_service as sessions
+from app.services import organization_service as org_service
 from app.services.email_sender import is_email_configured, send_password_reset_email
 from passlib.context import CryptContext
 
@@ -123,15 +123,21 @@ async def require_portal_user(
     }
 
 
-def require_portal_roles(*allowed_roles: str):
-    """Return a FastAPI dependency enforcing persisted company role permissions."""
-    async def _dep(current_user: dict = Depends(require_portal_user)) -> dict:
-        if current_user.get("role") not in allowed_roles:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Requires one of roles: {', '.join(allowed_roles)}",
-            )
+FORBIDDEN_MESSAGE = "You do not have permission to perform this action."
+
+
+def require_permission(permission: Permission):
+    """FastAPI dependency: an active member whose *persisted* role grants ``permission``.
+
+    The role comes from the user row loaded by ``require_portal_user`` — never
+    from the token claims or the request — so a role change takes effect on
+    the very next request. 401 when unauthenticated, 403 when not permitted.
+    """
+    async def _dep(request: Request, current_user: dict = Depends(require_portal_user)) -> dict:
+        if not has_permission(current_user.get("role"), permission):
+            raise api_error(request, 403, "forbidden", FORBIDDEN_MESSAGE)
         return current_user
+    _dep.permission = permission  # introspection for tests / docs
     return _dep
 
 
@@ -318,13 +324,7 @@ class SignupResponse(BaseModel):
     refresh_token: str | None = None
 
 
-def _slugify(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    return slug[:48] + "-" + base64.urlsafe_b64encode(name.encode())[:6].decode().lower()
-
-
 EMAIL_TAKEN_MESSAGE = "An account with this email address already exists."
-ORG_EXISTS_MESSAGE = "An organization with this name already exists."
 
 _EMAIL_CONSTRAINTS = ("ix_users_email_unique", "uq_users_organization_email", "users.email")
 _SLUG_CONSTRAINTS = ("ix_organizations_slug", "organizations_slug_key", "organizations.slug")
@@ -365,60 +365,71 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
         validate_password(req.password)
     except IdentityValidationError as exc:
         raise validation_error(request, exc, "password")
+    try:
+        org_name = org_service.normalize_org_name(req.org_name)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "org_name")
+    admin_name = " ".join((req.admin_name or "").split())
+    if not admin_name:
+        raise api_error(request, 422, "invalid_name", "Your name is required.",
+                        {"admin_name": "Your name is required."})
 
     def _email_taken():
         return api_error(request, 409, "email_already_registered", EMAIL_TAKEN_MESSAGE,
                          {"admin_email": EMAIL_TAKEN_MESSAGE})
 
-    def _org_exists():
-        return api_error(request, 409, "organization_exists", ORG_EXISTS_MESSAGE,
-                         {"org_name": ORG_EXISTS_MESSAGE})
-
-    slug = _slugify(req.org_name)
-
-    # Fast-path checks for a friendly error. They are NOT the guarantee: two
-    # concurrent signups can both pass them, so the unique indexes plus the
-    # IntegrityError handler below are what actually enforce uniqueness.
+    # Fast-path check for a friendly error. It is NOT the guarantee: two
+    # concurrent signups can both pass it, so the unique indexes plus the
+    # IntegrityError handling below are what actually enforce uniqueness.
     if (await db.execute(select(UserORM.id).where(UserORM.email == admin_email))).first():
         raise _email_taken()
-    if (await db.execute(select(OrganizationORM.id).where(OrganizationORM.slug == slug))).first():
-        raise _org_exists()
 
     password_hash = _hash_password(req.password)
-    try:
-        org = OrganizationORM(name=req.org_name, slug=slug)
-        db.add(org)
-        await db.flush()
+    base = org_service.slug_base(org_name)
+    # Organization names need not be unique; slugs must be. A slug collision
+    # (including one lost to a concurrent signup) retries with the next
+    # suffix — company, company-2, company-3 … — inside a fresh transaction.
+    for attempt in range(org_service.SLUG_MAX_ATTEMPTS):
+        try:
+            slug = await org_service.next_available_slug(db, base, attempt)
+            org = OrganizationORM(name=org_name, slug=slug)
+            db.add(org)
+            await db.flush()
 
-        user = UserORM(
-            organization_id=org.id,
-            name=req.admin_name,
-            email=admin_email,
-            role="admin",
-            password_hash=password_hash,
-        )
-        db.add(user)
-        db.add(OrganizationSettingsORM(organization_id=org.id))
-        db.add(NotificationSettingsORM(organization_id=org.id))
-        await db.flush()
-        # The first refresh session is part of the same atomic signup.
-        issued = await sessions.start_session(db, user)
-        await db.commit()
-    except IntegrityError as exc:
-        # Org, admin user and settings are one transaction: roll all of it back.
-        await db.rollback()
-        target = _integrity_target(exc)
-        if target == "email":
-            raise _email_taken()
-        if target == "slug":
-            raise _org_exists()
-        logger.warning("signup integrity conflict on unrecognised constraint")
-        raise api_error(request, 409, "signup_conflict",
-                        "The organization could not be created because of a conflicting record.")
-    except Exception:
-        await db.rollback()
-        logger.exception("organization signup failed")
-        raise api_error(request, 500, "signup_failed", "Organization creation failed")
+            user = UserORM(
+                organization_id=org.id,
+                name=admin_name,
+                email=admin_email,
+                role=CompanyRole.ADMIN.value,
+                password_hash=password_hash,
+            )
+            db.add(user)
+            db.add(OrganizationSettingsORM(organization_id=org.id))
+            db.add(NotificationSettingsORM(organization_id=org.id))
+            await db.flush()
+            # The first refresh session is part of the same atomic signup.
+            issued = await sessions.start_session(db, user)
+            await db.commit()
+            break
+        except IntegrityError as exc:
+            # Org, admin user and settings are one transaction: roll all of it back.
+            await db.rollback()
+            target = _integrity_target(exc)
+            if target == "slug":
+                continue
+            if target == "email":
+                raise _email_taken()
+            logger.warning("signup integrity conflict on unrecognised constraint")
+            raise api_error(request, 409, "signup_conflict",
+                            "The organization could not be created because of a conflicting record.")
+        except Exception:
+            await db.rollback()
+            logger.exception("organization signup failed")
+            raise api_error(request, 500, "signup_failed", "Organization creation failed")
+    else:
+        logger.warning("signup gave up after %s slug collisions", org_service.SLUG_MAX_ATTEMPTS)
+        raise api_error(request, 409, "organization_slug_unavailable",
+                        "Could not reserve an address for this organization. Please try again.")
 
     return {
         **issued.as_response(),

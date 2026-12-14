@@ -22,8 +22,8 @@ def _seed_default_users(session_factory):
                 await db.flush()
             for uid, role, email in [
                 ("USR-ADMIN", "admin", "inv-admin@test.com"),
-                ("USR-MGR", "manager", "inv-mgr@test.com"),
-                ("USR-AGT", "agent", "inv-agt@test.com"),
+                ("USR-MGR", "developer", "inv-mgr@test.com"),
+                ("USR-AGT", "viewer", "inv-agt@test.com"),
             ]:
                 if not (await db.execute(select(UserORM).where(UserORM.id == uid))).scalar_one_or_none():
                     db.add(UserORM(id=uid, organization_id=DEFAULT_ORG_ID, name=role, email=email, role=role))
@@ -39,17 +39,17 @@ def _admin_headers(client: TestClient) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _manager_headers(client: TestClient) -> dict:
+def _developer_headers(client: TestClient) -> dict:
     resp = client.post("/auth/token", json={
-        "user_id": "USR-MGR", "organization_id": DEFAULT_ORG_ID, "role": "manager"
+        "user_id": "USR-MGR", "organization_id": DEFAULT_ORG_ID, "role": "developer"
     })
     token = resp.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
 
-def _agent_headers(client: TestClient) -> dict:
+def _viewer_headers(client: TestClient) -> dict:
     resp = client.post("/auth/token", json={
-        "user_id": "USR-AGT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
+        "user_id": "USR-AGT", "organization_id": DEFAULT_ORG_ID, "role": "viewer"
     })
     token = resp.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -63,11 +63,11 @@ def _agent_headers(client: TestClient) -> dict:
 async def test_create_invitation(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "test@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "test@example.com", "developer", "USR-ADMIN"
         )
         assert inv.status == "pending"
         assert inv.email == "test@example.com"
-        assert inv.role == "agent"
+        assert inv.role == "developer"
         assert inv.organization_id == DEFAULT_ORG_ID
         assert len(plain) > 20
         assert inv.expires_at is not None
@@ -77,11 +77,11 @@ async def test_create_invitation(session_factory):
 async def test_create_invitation_duplicate_email_rejected(session_factory):
     async with session_factory() as db:
         await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "dup@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "dup@example.com", "developer", "USR-ADMIN"
         )
         with pytest.raises(ValueError, match="pending invitation already exists"):
             await invitation_service.create_invitation(
-                db, DEFAULT_ORG_ID, "dup@example.com", "manager", "USR-ADMIN"
+                db, DEFAULT_ORG_ID, "dup@example.com", "viewer", "USR-ADMIN"
             )
 
 
@@ -102,7 +102,7 @@ async def test_create_invitation_invalid_role(session_factory):
 async def test_validate_invitation_token(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "validate@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "validate@example.com", "developer", "USR-ADMIN"
         )
         found = await invitation_service.validate_invitation_token(db, plain)
         assert found is not None
@@ -120,7 +120,7 @@ async def test_validate_invitation_token_invalid(session_factory):
 async def test_validate_revoked_invitation(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "revoked@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "revoked@example.com", "developer", "USR-ADMIN"
         )
         await invitation_service.revoke_invitation(db, inv.id, DEFAULT_ORG_ID)
         result = await invitation_service.validate_invitation_token(db, plain)
@@ -148,7 +148,7 @@ async def test_revoke_invitation(session_factory):
 async def test_revoke_invitation_wrong_org(session_factory):
     async with session_factory() as db:
         inv, _ = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "wrongorg@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "wrongorg@example.com", "developer", "USR-ADMIN"
         )
         ok = await invitation_service.revoke_invitation(db, inv.id, "ORG-OTHER000000")
         assert ok is False
@@ -158,7 +158,7 @@ async def test_revoke_invitation_wrong_org(session_factory):
 async def test_revoke_already_accepted_invitation(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "accepted@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "accepted@example.com", "developer", "USR-ADMIN"
         )
         inv.status = "accepted"
         await db.commit()
@@ -174,7 +174,7 @@ async def test_revoke_already_accepted_invitation(session_factory):
 async def test_accept_invitation(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "acceptme@example.com", "manager", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "acceptme@example.com", "viewer", "USR-ADMIN"
         )
         password_hash = "fake_hashed_password"
         result = await invitation_service.accept_invitation(db, plain, "Jane Smith", password_hash)
@@ -182,7 +182,7 @@ async def test_accept_invitation(session_factory):
         user, org_id = result
         assert user.email == "acceptme@example.com"
         assert user.name == "Jane Smith"
-        assert user.role == "manager"
+        assert user.role == "viewer"
         assert user.organization_id == DEFAULT_ORG_ID
         assert user.password_hash == password_hash
         assert org_id == DEFAULT_ORG_ID
@@ -196,7 +196,7 @@ async def test_accept_invitation(session_factory):
 async def test_accept_invitation_twice_fails(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "double@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "double@example.com", "developer", "USR-ADMIN"
         )
         password_hash = "fake_hashed_password"
         result1 = await invitation_service.accept_invitation(db, plain, "Jane", password_hash)
@@ -210,7 +210,7 @@ async def test_accept_invitation_twice_fails(session_factory):
 async def test_accept_invitation_expired(session_factory):
     async with session_factory() as db:
         inv, plain = await invitation_service.create_invitation(
-            db, DEFAULT_ORG_ID, "expired@example.com", "agent", "USR-ADMIN"
+            db, DEFAULT_ORG_ID, "expired@example.com", "developer", "USR-ADMIN"
         )
         # Manually expire the invitation
         from app.models.base import utc_now
@@ -230,12 +230,12 @@ def test_create_invitation_via_api(client: TestClient):
     headers = _admin_headers(client)
     resp = client.post("/invitations", json={
         "email": "api-invite@example.com",
-        "role": "agent",
+        "role": "developer",
     }, headers=headers)
     assert resp.status_code == 201
     data = resp.json()
     assert data["email"] == "api-invite@example.com"
-    assert data["role"] == "agent"
+    assert data["role"] == "developer"
     assert data["status"] == "pending"
     assert "expires_at" in data
     assert "id" in data
@@ -245,38 +245,39 @@ def test_create_invitation_duplicate_via_api(client: TestClient):
     headers = _admin_headers(client)
     client.post("/invitations", json={
         "email": "dup-api@example.com",
-        "role": "agent",
+        "role": "developer",
     }, headers=headers)
     resp = client.post("/invitations", json={
         "email": "dup-api@example.com",
-        "role": "manager",
+        "role": "viewer",
     }, headers=headers)
     assert resp.status_code == 409
 
 
-def test_create_invitation_unauthorized_for_agent(client: TestClient):
-    headers = _agent_headers(client)
+def test_create_invitation_unauthorized_for_viewer(client: TestClient):
+    headers = _viewer_headers(client)
     resp = client.post("/invitations", json={
         "email": "agentcant@example.com",
-        "role": "agent",
+        "role": "developer",
     }, headers=headers)
     assert resp.status_code == 403
 
 
-def test_create_invitation_allowed_for_manager(client: TestClient):
-    headers = _manager_headers(client)
+def test_create_invitation_forbidden_for_developer(client: TestClient):
+    """Only admins invite (the former 'manager' role no longer exists)."""
+    headers = _developer_headers(client)
     resp = client.post("/invitations", json={
-        "email": "managercan@example.com",
-        "role": "agent",
+        "email": "devcant@example.com",
+        "role": "developer",
     }, headers=headers)
-    assert resp.status_code == 201
+    assert resp.status_code == 403
 
 
 def test_list_invitations(client: TestClient):
     headers = _admin_headers(client)
     # Create a couple
-    client.post("/invitations", json={"email": "list1@example.com", "role": "agent"}, headers=headers)
-    client.post("/invitations", json={"email": "list2@example.com", "role": "manager"}, headers=headers)
+    client.post("/invitations", json={"email": "list1@example.com", "role": "developer"}, headers=headers)
+    client.post("/invitations", json={"email": "list2@example.com", "role": "viewer"}, headers=headers)
     resp = client.get("/invitations", headers=headers)
     assert resp.status_code == 200
     data = resp.json()
@@ -290,7 +291,7 @@ def test_revoke_invitation_via_api(client: TestClient):
     headers = _admin_headers(client)
     create = client.post("/invitations", json={
         "email": "revoke-api@example.com",
-        "role": "agent",
+        "role": "developer",
     }, headers=headers)
     inv_id = create.json()["id"]
 
@@ -305,11 +306,11 @@ def test_revoke_invitation_via_api(client: TestClient):
 
 
 def test_revoke_invitation_requires_admin(client: TestClient):
-    manager_headers = _manager_headers(client)
+    manager_headers = _developer_headers(client)
     admin_headers = _admin_headers(client)
     create = client.post("/invitations", json={
         "email": "revoke-auth@example.com",
-        "role": "agent",
+        "role": "developer",
     }, headers=admin_headers)
     inv_id = create.json()["id"]
 
@@ -344,7 +345,7 @@ def test_accept_invitation_via_api(client: TestClient, session_factory):
     async def _setup():
         async with session_factory() as db:
             inv, plain = await invitation_service.create_invitation(
-                db, DEFAULT_ORG_ID, "accept-full@example.com", "agent", "USR-ADMIN"
+                db, DEFAULT_ORG_ID, "accept-full@example.com", "developer", "USR-ADMIN"
             )
             return plain
 
@@ -361,7 +362,7 @@ def test_accept_invitation_via_api(client: TestClient, session_factory):
     assert data["token_type"] == "bearer"
     assert data["user_id"] is not None
     assert data["organization_id"] == DEFAULT_ORG_ID
-    assert data["role"] == "agent"
+    assert data["role"] == "developer"
 
     # Verify the user can login
     login_resp = client.post("/auth/login", json={
@@ -397,8 +398,8 @@ def test_list_members(client: TestClient):
     assert isinstance(data, list)
 
 
-def test_list_members_unauthorized_for_agent(client: TestClient):
-    headers = _agent_headers(client)
+def test_list_members_unauthorized_for_viewer(client: TestClient):
+    headers = _viewer_headers(client)
     resp = client.get("/invitations/members", headers=headers)
     assert resp.status_code == 403
 
@@ -412,7 +413,7 @@ def test_send_invitation_email():
         to="test@example.com",
         org_name="TestOrg",
         inviter_name="Admin",
-        role="agent",
+        role="developer",
         plain_token="test_token_123",
     )
     assert result is True  # In dev mode, email is logged, not sent
@@ -430,10 +431,10 @@ async def test_cross_org_invitation_isolation(session_factory):
 
         # Create invitations in both orgs for same email
         inv_a, plain_a = await invitation_service.create_invitation(
-            db, org_a, "cross@example.com", "agent", "USR-ADMIN"
+            db, org_a, "cross@example.com", "developer", "USR-ADMIN"
         )
         inv_b, plain_b = await invitation_service.create_invitation(
-            db, org_b, "cross@example.com", "manager", "USR-ADMIN"
+            db, org_b, "cross@example.com", "viewer", "USR-ADMIN"
         )
 
         # Org A can't see Org B's invitation

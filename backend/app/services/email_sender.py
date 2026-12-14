@@ -22,11 +22,13 @@ def send_email(to: str, subject: str, html_body: str) -> bool:
     email_from = getattr(settings, "EMAIL_FROM", "noreply@relayai.io")
 
     if not smtp_host:
+        # The body is never logged: invitation and reset emails carry raw
+        # single-use tokens, which must not reach application logs.
         logger.info(
-            "[DEV EMAIL] To: %s | Subject: %s | Body: %s",
+            "[DEV EMAIL] To: %s | Subject: %s | Body: <%d chars, not logged>",
             to,
             subject,
-            html_body[:500],
+            len(html_body),
         )
         return True
 

@@ -21,7 +21,7 @@ def test_issue_token_format(client, session_factory):
                 organization_id="ORG-TOK",
                 name="Token User",
                 email="tok@relayai.test",
-                role="agent",
+                role="developer",
                 password_hash="x",
                 is_active=True,
             ))
@@ -29,7 +29,7 @@ def test_issue_token_format(client, session_factory):
 
     asyncio.run(_seed_user())
 
-    resp = client.post("/auth/token", json={"user_id": "USR-TOK", "organization_id": "ORG-TOK", "role": "agent"})
+    resp = client.post("/auth/token", json={"user_id": "USR-TOK", "organization_id": "ORG-TOK", "role": "developer"})
     assert resp.status_code == 200
     tok = resp.json()["access_token"]
     if HAS_PYJWT:
@@ -41,5 +41,5 @@ def test_issue_token_format(client, session_factory):
 
 def test_issue_token_rejects_unknown_identity(client):
     """No user in the DB -> no token. Prevents minting arbitrary identities."""
-    resp = client.post("/auth/token", json={"user_id": "U1", "organization_id": "ORG1", "role": "agent"})
+    resp = client.post("/auth/token", json={"user_id": "U1", "organization_id": "ORG1", "role": "developer"})
     assert resp.status_code == 404

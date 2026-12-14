@@ -10,14 +10,14 @@ async def test_auth_injection(client, session_factory):
         from app.db.models import OrganizationORM
         db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
         await db.flush()
-        db.add(UserORM(id="USR-TEST", organization_id=DEFAULT_ORG_ID, name="Test", email="t@example.com", role="agent"))
+        db.add(UserORM(id="USR-TEST", organization_id=DEFAULT_ORG_ID, name="Test", email="t@example.com", role="developer"))
         t = TicketORM(id="TKT-AUTH-1", organization_id=DEFAULT_ORG_ID, title="Test", message="msg")
         db.add(t)
         await db.flush()
         await db.commit()
 
     # issue a token using the auth endpoint
-    resp = client.post("/auth/token", json={"user_id": "USR-TEST", "organization_id": DEFAULT_ORG_ID, "role": "agent"})
+    resp = client.post("/auth/token", json={"user_id": "USR-TEST", "organization_id": DEFAULT_ORG_ID, "role": "developer"})
     assert resp.status_code == 200
     token = resp.json()["access_token"]
 

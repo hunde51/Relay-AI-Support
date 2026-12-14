@@ -4,8 +4,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_portal_roles
-from app.core.rbac import ROLE_WEBHOOK_MANAGE
+from app.api.auth import require_permission
+from app.core.rbac import Permission
 from app.db.database import get_db
 from app.models.webhook import WebhookDeliveryORM, WebhookEndpointORM
 from app.models.base import make_id, utc_now
@@ -36,7 +36,7 @@ def _ep_out(ep: WebhookEndpointORM) -> dict:
 @router.get("/endpoints")
 async def list_endpoints(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WEBHOOK_MANAGE)),
+    current_user: dict = Depends(require_permission(Permission.WEBHOOKS_MANAGE)),
 ):
     result = await db.execute(
         select(WebhookEndpointORM)
@@ -50,7 +50,7 @@ async def list_endpoints(
 async def create_endpoint(
     data: EndpointCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WEBHOOK_MANAGE)),
+    current_user: dict = Depends(require_permission(Permission.WEBHOOKS_MANAGE)),
 ):
     ep = WebhookEndpointORM(
         organization_id=current_user["organization_id"],
@@ -70,7 +70,7 @@ async def create_endpoint(
 async def delete_endpoint(
     endpoint_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WEBHOOK_MANAGE)),
+    current_user: dict = Depends(require_permission(Permission.WEBHOOKS_MANAGE)),
 ):
     result = await db.execute(
         select(WebhookEndpointORM).where(
@@ -88,7 +88,7 @@ async def delete_endpoint(
 @router.get("/deliveries")
 async def list_deliveries(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WEBHOOK_MANAGE)),
+    current_user: dict = Depends(require_permission(Permission.WEBHOOKS_MANAGE)),
 ):
     # Join through endpoint to scope by org
     ep_result = await db.execute(
@@ -123,7 +123,7 @@ async def list_deliveries(
 async def test_endpoint(
     endpoint_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WEBHOOK_MANAGE)),
+    current_user: dict = Depends(require_permission(Permission.WEBHOOKS_MANAGE)),
 ):
     result = await db.execute(
         select(WebhookEndpointORM).where(

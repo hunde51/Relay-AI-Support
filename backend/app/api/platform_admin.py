@@ -16,7 +16,7 @@ from app.db.database import get_db
 from app.models.api_key import ApiKeyORM
 from app.models.base import utc_now
 from app.models.knowledge import KnowledgeDocumentORM
-from app.models.org import OrganizationORM, OrganizationSettingsORM
+from app.models.org import OrganizationORM, OrganizationSettingsORM, UserORM
 from app.models.usage import UsageRecordORM
 from app.services import platform_admin_service as svc
 from app.services.request_log_service import get_api_request_summary
@@ -551,6 +551,83 @@ def _fmt_company(org: OrganizationORM) -> dict:
         "status": org.status,
         "suspended_reason": org.suspended_reason,
         "suspended_at": org.suspended_at.isoformat() if org.suspended_at else None,
+        "closure_requested_at": org.closure_requested_at.isoformat() if org.closure_requested_at else None,
+        "closure_requested_by_user_id": org.closure_requested_by_user_id,
+        "closure_reason": org.closure_reason,
         "created_at": org.created_at.isoformat(),
         "updated_at": org.updated_at.isoformat(),
     }
+
+
+# ── Platform-wide users & exceptional recovery ────────────────────────────────
+
+def _fmt_user(u: UserORM) -> dict:
+    return {
+        "id": u.id,
+        "organization_id": u.organization_id,
+        "name": u.name,
+        "email": u.email,
+        "role": u.role,
+        "status": "removed" if u.removed_at else ("active" if u.is_active else "deactivated"),
+        "created_at": u.created_at.isoformat(),
+    }
+
+
+@router.get("/users")
+async def list_platform_users(
+    company_id: str | None = Query(default=None),
+    q: str | None = Query(default=None, description="Case-insensitive email/name search"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    """Read-only, platform-wide user listing (never exposes credentials)."""
+    where = []
+    if company_id:
+        where.append(UserORM.organization_id == company_id)
+    if q:
+        like = f"%{q.strip().lower()}%"
+        where.append(func.lower(UserORM.email).like(like) | func.lower(UserORM.name).like(like))
+    total = int((await db.execute(select(func.count()).select_from(UserORM).where(*where))).scalar_one())
+    rows = await db.execute(
+        select(UserORM).where(*where).order_by(UserORM.created_at.desc())
+        .limit(page_size).offset((page - 1) * page_size)
+    )
+    return {
+        "items": [_fmt_user(u) for u in rows.scalars().all()],
+        "total": total, "page": page, "page_size": page_size,
+        "pages": max(1, math.ceil(total / page_size)),
+    }
+
+
+@router.post("/companies/{company_id}/users/{user_id}/recover-admin", status_code=200)
+async def recover_company_admin(
+    company_id: str,
+    user_id: str,
+    body: LifecycleRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    """Exceptional recovery: make an existing (non-removed) member an active
+    admin of their company — e.g. when every admin left or was deactivated
+    before the last-admin protection existed. Always audited with a reason.
+    """
+    user = (await db.execute(
+        select(UserORM).where(
+            UserORM.id == user_id,
+            UserORM.organization_id == company_id,
+            UserORM.removed_at.is_(None),
+        )
+    )).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found in this company")
+    before = {"role": user.role, "is_active": user.is_active}
+    user.role = "admin"
+    user.is_active = True
+    await svc.record_platform_audit(
+        db, actor_admin_id=admin["admin_id"], action="company.recover_admin",
+        target_type="user", target_id=user.id, company_id=company_id, reason=body.reason,
+        before_state=before, after_state={"role": "admin", "is_active": True},
+    )
+    return _fmt_user(user)

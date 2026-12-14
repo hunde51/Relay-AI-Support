@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,19 +6,11 @@ from typing import Optional
 
 from app.db.database import get_db
 from app.db.models import OrganizationORM, OrganizationSettingsORM, NotificationSettingsORM, IntegrationORM, WidgetKeyORM
-from app.api.auth import require_portal_roles, require_portal_user
-from app.core.rbac import (
-    ROLE_AI_APPROVAL,
-    ROLE_AI_WRITE,
-    ROLE_BILLING_OVERRIDE,
-    ROLE_EMAIL_INTEGRATION,
-    ROLE_KB_WRITE,
-    ROLE_KEY_WRITE,
-    ROLE_SETTINGS_WRITE,
-    ROLE_TICKET_WRITE,
-    ROLE_WIDGET_KEY,
-    ROLE_WIDGET_REVOKE,
-)
+from app.api.auth import require_permission, require_portal_user
+from app.core.errors import api_error
+from app.core.identity import IdentityValidationError
+from app.core.rbac import Permission
+from app.services.organization_service import normalize_org_name
 from app.services import widget_key_service
 from app.services.billing_service import get_org_plan, get_org_limits, validate_plan, get_usage_vs_limits
 
@@ -64,11 +56,19 @@ async def get_workspace(
 @router.patch("/workspace")
 async def patch_workspace(
     data: WorkspacePatch,
+    request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
+    current_user: dict = Depends(require_permission(Permission.ORG_SETTINGS_MANAGE)),
 ):
     org = await _get_org(db, current_user["organization_id"])
-    for field, value in data.model_dump(exclude_none=True).items():
+    changes = data.model_dump(exclude_none=True)
+    if "name" in changes:
+        # Same normalization as signup. The slug is deliberately NOT changed.
+        try:
+            changes["name"] = normalize_org_name(changes["name"])
+        except IdentityValidationError as exc:
+            raise api_error(request, 422, exc.code, exc.message, {"name": exc.message})
+    for field, value in changes.items():
         setattr(org, field, value)
     await db.commit()
     await db.refresh(org)
@@ -95,7 +95,7 @@ async def get_plan_settings(
 async def patch_plan_settings(
     data: PlanLimitPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles("admin")),
+    current_user: dict = Depends(require_permission(Permission.BILLING_MANAGE)),
 ):
     """Update org-level quota overrides. Admin only.
 
@@ -138,7 +138,7 @@ async def get_ai_settings(
 async def patch_ai_settings(
     data: AIPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
+    current_user: dict = Depends(require_permission(Permission.ORG_SETTINGS_MANAGE)),
 ):
     s = await _get_ai_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
@@ -169,7 +169,7 @@ async def get_notification_settings(
 async def patch_notification_settings(
     data: NotificationPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
+    current_user: dict = Depends(require_permission(Permission.ORG_SETTINGS_MANAGE)),
 ):
     s = await _get_notification_settings(db, current_user["organization_id"])
     for field, value in data.model_dump(exclude_none=True).items():
@@ -209,7 +209,7 @@ async def patch_integration(
     integration_id: str,
     data: IntegrationPatch,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_SETTINGS_WRITE)),
+    current_user: dict = Depends(require_permission(Permission.INTEGRATIONS_MANAGE)),
 ):
     result = await db.execute(
         select(IntegrationORM).where(
@@ -253,7 +253,7 @@ class WidgetKeyResponse(BaseModel):
 @router.get("/widget")
 async def list_widget_keys(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
+    current_user: dict = Depends(require_permission(Permission.WIDGET_KEYS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     keys = await widget_key_service.list_widget_keys(db, org_id)
@@ -275,7 +275,7 @@ async def list_widget_keys(
 async def create_widget_key(
     data: WidgetKeyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
+    current_user: dict = Depends(require_permission(Permission.WIDGET_KEYS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     key, full_key = await widget_key_service.create_widget_key(
@@ -297,7 +297,7 @@ async def update_widget_key_endpoint(
     key_id: str,
     data: WidgetKeyUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_KEY)),
+    current_user: dict = Depends(require_permission(Permission.WIDGET_KEYS_MANAGE)),
 ):
     org_id = current_user["organization_id"]
     key = await widget_key_service.update_widget_key(
@@ -322,17 +322,12 @@ async def update_widget_key_endpoint(
 async def revoke_widget_key_endpoint(
     key_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_roles(*ROLE_WIDGET_REVOKE)),
+    current_user: dict = Depends(require_permission(Permission.WIDGET_KEYS_REVOKE)),
 ):
     org_id = current_user["organization_id"]
     ok = await widget_key_service.revoke_widget_key(db, key_id, org_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Widget key not found")
-
-
-def _require_admin_or_manager(user: dict):
-    if user.get("role") not in ("admin", "manager"):
-        raise HTTPException(status_code=403, detail="admin or manager role required")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

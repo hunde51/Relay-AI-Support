@@ -113,17 +113,17 @@ def test_rotate_key_endpoint(client: TestClient):
     assert data["key"].startswith("relay_")
 
 
-def test_agent_role_cannot_create_key(client: TestClient, session_factory):
+def test_viewer_role_cannot_create_key(client: TestClient, session_factory):
     async def _seed_agent():
         from app.db.models import OrganizationORM, UserORM
         async with session_factory() as db:
             db.add(OrganizationORM(id=DEFAULT_ORG_ID, name="Default", slug="default"))
             await db.flush()
-            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="agent@test.com", role="agent"))
+            db.add(UserORM(id="USR-AGENT", organization_id=DEFAULT_ORG_ID, name="Agent", email="agent@test.com", role="viewer"))
             await db.commit()
     asyncio.run(_seed_agent())
     resp = client.post("/auth/token", json={
-        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "agent"
+        "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "viewer"
     })
     headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
     resp = client.post("/api-keys", json={"name": "Forbidden"}, headers=headers)
