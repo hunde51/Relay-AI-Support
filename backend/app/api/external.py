@@ -1,4 +1,14 @@
-"""External API — authenticated with X-API-Key, used by company backends."""
+"""External API — authenticated with X-API-Key, used by company backends.
+
+Every request goes through ``_api_key_user`` (authentication, organization
+status, two-level rate limit) and every route declares its scope with
+``require_scope(...)`` — the single place scopes are checked. Every data
+access is filtered by the key's organization **and** environment: a test key
+never sees production tickets or knowledge and vice versa (doc 12).
+
+The key is read from the ``X-API-Key`` header only; query parameters are
+never consulted.
+"""
 from __future__ import annotations
 
 import time
@@ -9,74 +19,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.middleware import api_key_rate_limiter
+from app.core.api_key_rate_limit import get_api_key_rate_limiter
+from app.core.api_scopes import APIKeyScope
 from app.db.database import get_db
 from app.models.knowledge import KnowledgeDocumentORM
+from app.models.org import OrganizationORM
 from app.schemas.ticket import TicketCreate, TicketResponse
 from app.services import rag_service, ticket_service
-from app.services.api_key_service import verify_api_key
+from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
 
 router = APIRouter(prefix="/v1", tags=["external"])
 
+INVALID_KEY_DETAIL = "Invalid, expired or revoked API key"
 
-async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
-    """Resolve X-API-Key header, enforce org rate limit, and attach request metadata."""
-    request.state.v1_started_at = time.monotonic()
-    if not getattr(request.state, "request_id", None):
-        request.state.request_id = str(uuid.uuid4())[:8]
 
-    raw_key = request.headers.get("x-api-key") or request.headers.get("X-API-Key")
-    if not raw_key:
-        raise HTTPException(status_code=401, detail="X-API-Key required")
-    key = await verify_api_key(db, raw_key)
-    if not key:
-        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-
-    # Check company suspension
-    from sqlalchemy import select as _select
-    from app.models.org import OrganizationORM as _OrgORM
-    org_res = await db.execute(_select(_OrgORM).where(_OrgORM.id == key.organization_id))
-    _org = org_res.scalar_one_or_none()
-    if _org and getattr(_org, "status", "active") == "suspended":
-        raise HTTPException(status_code=403, detail="Account suspended. Contact support.")
-
-    principal = {
-        "auth_method": "api_key",
-        "organization_id": key.organization_id,
-        "scopes": key.scopes,
-        "key_id": key.id,
-        "environment": getattr(key, "environment", "production"),
-        "role": "api_key",
-    }
-    request.state.current_user = principal
-
-    limit = await get_org_rate_limit(db, key.organization_id)
-    allowed, remaining = api_key_rate_limiter.check(key.organization_id, limit)
-    request.state.rate_limit_limit = limit
-    request.state.rate_limit_remaining = remaining
-    if not allowed:
-        latency_ms = int((time.monotonic() - request.state.v1_started_at) * 1000)
-        await record_api_request(
-            db,
-            organization_id=key.organization_id,
-            api_key_id=key.id,
-            request_id=request.state.request_id,
-            method=request.method,
-            path=request.url.path,
-            status_code=429,
-            latency_ms=latency_ms,
-            error_code="rate_limit_exceeded",
-            environment=principal["environment"],
-        )
-        raise HTTPException(
-            status_code=429,
-            detail="rate_limit_exceeded",
-            headers={"Retry-After": "60", "X-RateLimit-Limit": str(limit)},
-        )
-
-    return principal
+def _route_path(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or request.url.path
 
 
 async def _log_outcome(
@@ -84,25 +45,91 @@ async def _log_outcome(
     request: Request,
     principal: dict,
     *,
-    route_path: str,
     status_code: int,
     error_code: str | None = None,
+    route_path: str | None = None,
 ) -> None:
     started = getattr(request.state, "v1_started_at", time.monotonic())
     latency_ms = int((time.monotonic() - started) * 1000)
-    req_id = getattr(request.state, "request_id", str(uuid.uuid4())[:8])
+    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())[:8]
     await record_api_request(
         db,
         organization_id=principal["organization_id"],
         api_key_id=principal.get("key_id"),
         request_id=req_id,
         method=request.method,
-        path=route_path,
+        path=route_path or _route_path(request),
         status_code=status_code,
         latency_ms=latency_ms,
         error_code=error_code,
         environment=principal.get("environment"),
     )
+
+
+async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+    """Authenticate X-API-Key, check the organization, apply both rate limits."""
+    request.state.v1_started_at = time.monotonic()
+    if not getattr(request.state, "request_id", None):
+        request.state.request_id = str(uuid.uuid4())[:8]
+
+    raw_key = request.headers.get("x-api-key")
+    if not raw_key:
+        raise HTTPException(status_code=401, detail="X-API-Key required")
+    key = await verify_api_key(db, raw_key.strip())
+    if not key:
+        raise HTTPException(status_code=401, detail=INVALID_KEY_DETAIL)
+
+    org = await db.get(OrganizationORM, key.organization_id)
+    if not org or getattr(org, "status", "active") != "active":
+        raise HTTPException(status_code=403, detail="Account suspended. Contact support.")
+
+    principal = {
+        "auth_method": "api_key",
+        "organization_id": key.organization_id,
+        "scopes": list(key.scopes or []),
+        "key_id": key.id,
+        "environment": key.environment,
+        "role": "api_key",
+    }
+    request.state.current_user = principal
+
+    org_limit = await get_org_rate_limit(db, key.organization_id)
+    decision = await get_api_key_rate_limiter().check(
+        organization_id=key.organization_id, environment=key.environment, key_id=key.id,
+        org_limit=org_limit, key_limit=key_rate_limit(key.environment),
+    )
+    request.state.rate_limit_limit = decision.limit
+    request.state.rate_limit_remaining = decision.remaining
+    if not decision.allowed:
+        await _log_outcome(db, request, principal, status_code=429, error_code="rate_limit_exceeded")
+        raise HTTPException(
+            status_code=429,
+            detail="rate_limit_exceeded",
+            headers={
+                "Retry-After": str(decision.retry_after),
+                "X-RateLimit-Limit": str(decision.limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Scope": decision.limited_by or "organization",
+            },
+        )
+    return principal
+
+
+def require_scope(scope: APIKeyScope):
+    """Route dependency: authenticated key that holds ``scope`` (else 403)."""
+
+    async def _dep(
+        request: Request,
+        db: AsyncSession = Depends(get_db),
+        principal: dict = Depends(_api_key_user),
+    ) -> dict:
+        if scope.value not in principal["scopes"]:
+            await _log_outcome(db, request, principal, status_code=403, error_code="missing_scope")
+            raise HTTPException(status_code=403, detail=f"{scope.value} scope required")
+        return principal
+
+    _dep.required_scope = scope
+    return _dep
 
 
 def _set_rate_headers(response: Response, request: Request) -> None:
@@ -135,15 +162,8 @@ async def external_create_ticket(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(_api_key_user),
+    current_user: dict = Depends(require_scope(APIKeyScope.TICKETS_WRITE)),
 ):
-    if "tickets:write" not in (current_user.get("scopes") or []):
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/tickets", status_code=403, error_code="missing_scope",
-        )
-        raise HTTPException(status_code=403, detail="tickets:write scope required")
-
     current_user["source"] = "api"
     ticket_data = TicketCreate(
         title=data.title,
@@ -152,19 +172,15 @@ async def external_create_ticket(
         category=data.category,  # type: ignore[arg-type]
     )
     try:
-        ticket = await ticket_service.create_ticket(db, ticket_data, current_user=current_user)
+        ticket = await ticket_service.create_ticket(
+            db, ticket_data, current_user=current_user, environment=current_user["environment"],
+        )
     except HTTPException as exc:
         err_code = exc.detail.get("code") if isinstance(exc.detail, dict) else "http_error"
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/tickets", status_code=exc.status_code, error_code=str(err_code),
-        )
+        await _log_outcome(db, request, current_user, status_code=exc.status_code, error_code=str(err_code))
         raise
 
-    await _log_outcome(
-        db, request, current_user,
-        route_path="/v1/tickets", status_code=201,
-    )
+    await _log_outcome(db, request, current_user, status_code=201)
     _set_rate_headers(response, request)
     return ticket
 
@@ -175,33 +191,19 @@ async def external_get_ticket(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(_api_key_user),
+    current_user: dict = Depends(require_scope(APIKeyScope.TICKETS_READ)),
 ):
-    if "tickets:read" not in (current_user.get("scopes") or []):
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/tickets/{ticket_id}", status_code=403, error_code="missing_scope",
-        )
-        raise HTTPException(status_code=403, detail="tickets:read scope required")
-
-    ticket = await ticket_service.get_ticket(db, ticket_id, organization_id=current_user["organization_id"])
-    if not ticket:
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/tickets/{ticket_id}", status_code=404, error_code="not_found",
-        )
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    if ticket.organization_id != current_user["organization_id"]:
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/tickets/{ticket_id}", status_code=403, error_code="forbidden",
-        )
-        raise HTTPException(status_code=403, detail="Forbidden")
-
-    await _log_outcome(
-        db, request, current_user,
-        route_path="/v1/tickets/{ticket_id}", status_code=200,
+    ticket = await ticket_service.get_ticket(
+        db, ticket_id,
+        organization_id=current_user["organization_id"],
+        environment=current_user["environment"],
     )
+    if not ticket:
+        # Other organizations' and other environments' tickets look absent.
+        await _log_outcome(db, request, current_user, status_code=404, error_code="not_found")
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return ticket
 
@@ -211,28 +213,20 @@ async def external_list_knowledge_documents(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(_api_key_user),
+    current_user: dict = Depends(require_scope(APIKeyScope.KNOWLEDGE_READ)),
 ):
-    if "knowledge:read" not in (current_user.get("scopes") or []):
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/knowledge/documents", status_code=403, error_code="missing_scope",
-        )
-        raise HTTPException(status_code=403, detail="knowledge:read scope required")
-
-    org_id = current_user["organization_id"]
     rows = (
         await db.execute(
             select(KnowledgeDocumentORM)
-            .where(KnowledgeDocumentORM.organization_id == org_id)
+            .where(
+                KnowledgeDocumentORM.organization_id == current_user["organization_id"],
+                KnowledgeDocumentORM.environment == current_user["environment"],
+            )
             .order_by(KnowledgeDocumentORM.created_at.desc())
         )
     ).scalars().all()
 
-    await _log_outcome(
-        db, request, current_user,
-        route_path="/v1/knowledge/documents", status_code=200,
-    )
+    await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return [
         {
@@ -241,6 +235,7 @@ async def external_list_knowledge_documents(
             "content_type": d.content_type,
             "status": d.status,
             "source_id": d.source_id,
+            "environment": d.environment,
             "created_at": d.created_at,
             "updated_at": d.updated_at,
         }
@@ -254,24 +249,14 @@ async def external_search_knowledge(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(_api_key_user),
+    current_user: dict = Depends(require_scope(APIKeyScope.KNOWLEDGE_READ)),
 ):
-    if "knowledge:read" not in (current_user.get("scopes") or []):
-        await _log_outcome(
-            db, request, current_user,
-            route_path="/v1/knowledge/search", status_code=403, error_code="missing_scope",
-        )
-        raise HTTPException(status_code=403, detail="knowledge:read scope required")
-
-    org_id = current_user["organization_id"]
     results = await rag_service.search_knowledge(
         body.query,
         top_k=body.top_k,
-        organization_id=org_id,
+        organization_id=current_user["organization_id"],
+        environment=current_user["environment"],
     )
-    await _log_outcome(
-        db, request, current_user,
-        route_path="/v1/knowledge/search", status_code=200,
-    )
+    await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return {"query": body.query, "results": results}

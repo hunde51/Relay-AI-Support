@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.core.middleware import api_key_rate_limiter
+from app.core.api_key_rate_limit import get_api_key_rate_limiter
 from app.models.base import utc_now
 from app.services.api_key_service import create_api_key
 
@@ -49,7 +49,7 @@ def test_anonymous_portal_requests_rejected(client):
         assert resp.status_code == 401, f"{path} unexpectedly returned {resp.status_code}"
 
     assert client.post("/knowledge/search", json={"query": "billing"}).status_code == 401
-    assert client.post("/api-keys", json={"name": "Anon"}).status_code == 401
+    assert client.post("/api-keys", json={"name": "Anon", "scopes": ["tickets:read", "tickets:write"]}).status_code == 401
 
 
 def test_forged_jwt_without_persisted_membership_rejected(client):
@@ -150,12 +150,12 @@ def test_role_permissions_for_developer_and_viewer(client, session_factory):
     # Viewer can read portal data but cannot mutate keys, knowledge, or settings
     assert client.get("/api-keys", headers=view_h).status_code == 200
     assert client.get("/usage/requests", headers=view_h).status_code == 200
-    assert client.post("/api-keys", json={"name": "Nope"}, headers=view_h).status_code == 403
+    assert client.post("/api-keys", json={"name": "Nope", "scopes": ["tickets:read", "tickets:write"]}, headers=view_h).status_code == 403
     assert client.post("/knowledge/sources", json={"name": "Nope"}, headers=view_h).status_code == 403
 
     # Developer can manage API keys, knowledge and webhooks (Step 5 spec:
     # "configure permitted webhooks"), but cannot change the company plan.
-    dev_key = client.post("/api-keys", json={"name": "Dev Key", "environment": "test", "expires_in_days": 30}, headers=dev_h)
+    dev_key = client.post("/api-keys", json={"name": "Dev Key", "environment": "test", "expires_in_days": 30, "scopes": ["tickets:read", "tickets:write"]}, headers=dev_h)
     assert dev_key.status_code == 201
     assert dev_key.json()["environment"] == "test"
     assert dev_key.json()["expires_at"] is not None
@@ -194,12 +194,12 @@ def test_v1_knowledge_search_and_scopes(client):
         )
         assert resp.status_code == 200
         assert resp.json()["results"][0]["chunk_id"] == "DOC-1-0"
-        mock_search.assert_awaited_once_with("refund policy", top_k=3, organization_id=org_id)
+        mock_search.assert_awaited_once_with("refund policy", top_k=3, organization_id=org_id, environment="production")
 
 
 def test_v1_api_key_rate_limit_enforced_and_logged(client):
     org_id, _, headers = _signup_org(client, "Rate Co", "rate@rateco.io")
-    api_key_rate_limiter._buckets.pop(org_id, None)
+    get_api_key_rate_limiter().clear_local_state()
 
     assert client.patch("/settings/plan", json={"api_rate_limit": 2}, headers=headers).status_code == 200
     full_key = client.post("/api-keys", json={"name": "Limited", "scopes": ["tickets:write"]}, headers=headers).json()["key"]
@@ -221,14 +221,16 @@ def test_expired_api_key_rejected(client, session_factory):
 
     async def _make_expired():
         async with session_factory() as db:
-            _, full_key = await create_api_key(
+            key, full_key = await create_api_key(
                 db,
                 org_id,
                 "Expired Key",
                 scopes=["tickets:read"],
                 created_by_user_id=user_id,
-                expires_at=utc_now() - timedelta(minutes=5),
             )
+            # Creation refuses past expiries; simulate the clock passing it.
+            key.expires_at = utc_now() - timedelta(minutes=5)
+            await db.commit()
             return full_key
 
     expired_key = asyncio.run(_make_expired())

@@ -86,7 +86,7 @@ def test_api_key_blocked(client):
     """API keys must not access platform-admin routes."""
     company = _create_company(client, "APIKeyBlock")
     cust_headers = {"Authorization": f"Bearer {company['access_token']}"}
-    key_resp = client.post("/api-keys", json={"name": "k"}, headers=cust_headers)
+    key_resp = client.post("/api-keys", json={"name": "k", "scopes": ["tickets:read", "tickets:write"]}, headers=cust_headers)
     assert key_resp.status_code == 201
     raw_key = key_resp.json()["key"]
 
@@ -287,7 +287,7 @@ def test_assign_invalid_plan(client):
 def test_admin_revoke_api_key(client):
     company = _create_company(client, "RevokeKeyCo")
     cust_headers = {"Authorization": f"Bearer {company['access_token']}"}
-    key_resp = client.post("/api-keys", json={"name": "k-to-revoke"}, headers=cust_headers)
+    key_resp = client.post("/api-keys", json={"name": "k-to-revoke", "scopes": ["tickets:read", "tickets:write"]}, headers=cust_headers)
     key_id = key_resp.json()["id"]
     raw_key = key_resp.json()["key"]
 
@@ -365,7 +365,7 @@ def test_audit_no_secrets_in_records(client):
     """Audit entries must not contain API key material."""
     company = _create_company(client, "SecretAuditCo")
     cust_headers = {"Authorization": f"Bearer {company['access_token']}"}
-    key_resp = client.post("/api-keys", json={"name": "secret-k"}, headers=cust_headers)
+    key_resp = client.post("/api-keys", json={"name": "secret-k", "scopes": ["tickets:read", "tickets:write"]}, headers=cust_headers)
     key_id = key_resp.json()["id"]
 
     token = _bootstrap_admin(client)

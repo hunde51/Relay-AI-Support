@@ -226,7 +226,10 @@ async def retrieve_knowledge(state: AgentState) -> AgentState:
         except Exception:
             # Fallback to direct search if tool invocation fails (org-scoped)
             try:
-                results = await search_knowledge(query, top_k=4, organization_id=org_id)
+                results = await search_knowledge(
+                    query, top_k=4, organization_id=org_id,
+                    environment=state.get("environment") or "production",
+                )
             except Exception:
                 results = []
 

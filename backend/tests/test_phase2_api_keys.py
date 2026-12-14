@@ -30,8 +30,8 @@ def _admin_headers(client: TestClient) -> dict:
 @pytest.mark.asyncio
 async def test_create_and_verify_key(session_factory):
     async with session_factory() as db:
-        key_orm, full_key = await create_api_key(db, DEFAULT_ORG_ID, "Test Key")
-        assert full_key.startswith("relay_")
+        key_orm, full_key = await create_api_key(db, DEFAULT_ORG_ID, "Test Key", scopes=["tickets:read"])
+        assert full_key.startswith("relayai_live_")
         assert key_orm.is_active is True
 
         found = await verify_api_key(db, full_key)
@@ -49,7 +49,7 @@ async def test_invalid_key_returns_none(session_factory):
 @pytest.mark.asyncio
 async def test_revoke_key(session_factory):
     async with session_factory() as db:
-        key_orm, full_key = await create_api_key(db, DEFAULT_ORG_ID, "Revoke Me")
+        key_orm, full_key = await create_api_key(db, DEFAULT_ORG_ID, "Revoke Me", scopes=["tickets:read"])
         await revoke_api_key(db, key_orm.id, DEFAULT_ORG_ID)
         result = await verify_api_key(db, full_key)
         assert result is None
@@ -58,13 +58,14 @@ async def test_revoke_key(session_factory):
 @pytest.mark.asyncio
 async def test_rotate_key(session_factory):
     async with session_factory() as db:
-        old_orm, old_key = await create_api_key(db, DEFAULT_ORG_ID, "Rotate Me")
+        old_orm, old_key = await create_api_key(db, DEFAULT_ORG_ID, "Rotate Me", scopes=["tickets:read"])
         result = await rotate_api_key(db, old_orm.id, DEFAULT_ORG_ID)
         assert result is not None
         new_orm, new_key = result
 
-        # old key no longer works
-        assert await verify_api_key(db, old_key) is None
+        # production rotation: the old key keeps working during the grace
+        # period (at most 24 h, see test_api_keys.py for the cut-off)
+        assert await verify_api_key(db, old_key) is not None
         # new key works
         assert await verify_api_key(db, new_key) is not None
         assert new_orm.name == old_orm.name
@@ -74,19 +75,19 @@ async def test_rotate_key(session_factory):
 
 def test_create_key_endpoint(client: TestClient):
     headers = _admin_headers(client)
-    resp = client.post("/api-keys", json={"name": "Production"}, headers=headers)
+    resp = client.post("/api-keys", json={"name": "Production", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
     assert resp.status_code == 201
     data = resp.json()
     assert "key" in data          # shown once
-    assert data["key"].startswith("relay_")
+    assert data["key"].startswith("relayai_live_")
     assert data["name"] == "Production"
     assert data["is_active"] is True
 
 
 def test_list_keys_endpoint(client: TestClient):
     headers = _admin_headers(client)
-    client.post("/api-keys", json={"name": "Key A"}, headers=headers)
-    client.post("/api-keys", json={"name": "Key B"}, headers=headers)
+    client.post("/api-keys", json={"name": "Key A", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
+    client.post("/api-keys", json={"name": "Key B", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
     resp = client.get("/api-keys", headers=headers)
     assert resp.status_code == 200
     names = [k["name"] for k in resp.json()]
@@ -96,7 +97,7 @@ def test_list_keys_endpoint(client: TestClient):
 
 def test_revoke_key_endpoint(client: TestClient):
     headers = _admin_headers(client)
-    create_resp = client.post("/api-keys", json={"name": "To Revoke"}, headers=headers)
+    create_resp = client.post("/api-keys", json={"name": "To Revoke", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
     key_id = create_resp.json()["id"]
     resp = client.delete(f"/api-keys/{key_id}", headers=headers)
     assert resp.status_code == 204
@@ -104,13 +105,13 @@ def test_revoke_key_endpoint(client: TestClient):
 
 def test_rotate_key_endpoint(client: TestClient):
     headers = _admin_headers(client)
-    create_resp = client.post("/api-keys", json={"name": "To Rotate"}, headers=headers)
+    create_resp = client.post("/api-keys", json={"name": "To Rotate", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
     key_id = create_resp.json()["id"]
     resp = client.post(f"/api-keys/{key_id}/rotate", headers=headers)
     assert resp.status_code == 201
     data = resp.json()
     assert "key" in data
-    assert data["key"].startswith("relay_")
+    assert data["key"].startswith("relayai_live_")
 
 
 def test_viewer_role_cannot_create_key(client: TestClient, session_factory):
@@ -126,7 +127,7 @@ def test_viewer_role_cannot_create_key(client: TestClient, session_factory):
         "user_id": "USR-AGENT", "organization_id": DEFAULT_ORG_ID, "role": "viewer"
     })
     headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
-    resp = client.post("/api-keys", json={"name": "Forbidden"}, headers=headers)
+    resp = client.post("/api-keys", json={"name": "Forbidden", "scopes": ["tickets:read", "tickets:write"]}, headers=headers)
     assert resp.status_code == 403
 
 
@@ -135,7 +136,7 @@ def test_viewer_role_cannot_create_key(client: TestClient, session_factory):
 def test_external_create_ticket_with_api_key(client: TestClient):
     # create a key via the admin endpoint first
     admin_headers = _admin_headers(client)
-    key_resp = client.post("/api-keys", json={"name": "External"}, headers=admin_headers)
+    key_resp = client.post("/api-keys", json={"name": "External", "scopes": ["tickets:read", "tickets:write"]}, headers=admin_headers)
     full_key = key_resp.json()["key"]
 
     resp = client.post(
@@ -152,7 +153,7 @@ def test_external_create_ticket_with_api_key(client: TestClient):
 
 def test_external_get_ticket_with_api_key(client: TestClient):
     admin_headers = _admin_headers(client)
-    key_resp = client.post("/api-keys", json={"name": "Read Key"}, headers=admin_headers)
+    key_resp = client.post("/api-keys", json={"name": "Read Key", "scopes": ["tickets:read", "tickets:write"]}, headers=admin_headers)
     full_key = key_resp.json()["key"]
 
     create = client.post(

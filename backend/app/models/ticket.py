@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, make_id, utc_now
@@ -59,6 +59,8 @@ class TicketORM(Base):
     priority: Mapped[str] = mapped_column(String, default="medium", nullable=False, index=True)
     category: Mapped[str] = mapped_column(String, default="general", nullable=False, index=True)
     source: Mapped[str] = mapped_column(String, default="manual", nullable=False)
+    # Data environment (doc 12): API keys only see their own environment.
+    environment: Mapped[str] = mapped_column(String, default="production", server_default="production", nullable=False)
     sentiment: Mapped[str | None] = mapped_column(String)
     summary: Mapped[str | None] = mapped_column(Text)
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -74,6 +76,11 @@ class TicketORM(Base):
     messages: Mapped[list["TicketMessageORM"]] = relationship(back_populates="ticket")
     events: Mapped[list["TicketEventORM"]] = relationship(back_populates="ticket")
     ai_runs: Mapped[list["AIRunORM"]] = relationship(back_populates="ticket")
+
+    __table_args__ = (
+        Index("ix_tickets_org_environment", "organization_id", "environment"),
+        CheckConstraint("environment IN ('test', 'production')", name="ck_tickets_environment"),
+    )
 
 
 class TicketMessageORM(TimestampMixin, Base):

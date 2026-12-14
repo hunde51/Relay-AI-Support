@@ -45,7 +45,7 @@ async def test_search_knowledge_filters_by_org():
     filter_obj = call_args.kwargs.get("filter")
     assert filter_obj is not None
     conditions = filter_obj.must
-    assert any(c.key == "organization_id" and c.match.value == "org-123" for c in conditions)
+    assert any(c.key == "metadata.organization_id" and c.match.value == "org-123" for c in conditions)
 
 
 @pytest.mark.asyncio

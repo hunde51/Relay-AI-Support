@@ -148,7 +148,7 @@ class TestAccessMatrix:
         org_values = [
             getattr(c.match, "value", None)
             for c in conds
-            if getattr(c, "key", None) == "organization_id"
+            if getattr(c, "key", None) == "metadata.organization_id"  # langchain_qdrant payload path
         ]
         assert a["org_id"] in org_values, f"filter did not carry A's org: {org_values}"
         assert b["org_id"] not in org_values
@@ -352,7 +352,7 @@ class TestVectorRetrievalIsolation:
         org_values = [
             getattr(c.match, "value", None)
             for c in (getattr(flt, "must", None) or [])
-            if getattr(c, "key", None) == "organization_id"
+            if getattr(c, "key", None) == "metadata.organization_id"  # langchain_qdrant payload path
         ]
         assert org_values == ["ORG-REQ"]
 
@@ -390,7 +390,9 @@ class TestVectorRetrievalIsolation:
         flt = call.kwargs.get("filter")
         assert flt is not None, "search went out WITHOUT an org filter"
         assert any(
-            getattr(c, "key", None) == "organization_id"
+            getattr(c, "key", None) == "metadata.organization_id"
             and getattr(c.match, "value", None) == "ORG-MINE"
             for c in (getattr(flt, "must", None) or [])
         )
+        # Defence in depth: a foreign chunk that slipped past the filter is dropped.
+        assert results == []

@@ -298,6 +298,13 @@ async def _handler_check_policy(db, args: dict):
     }
 
 
+async def _ticket_environment(db, ticket_id: str | None) -> str:
+    if not ticket_id:
+        return "production"
+    row = (await db.execute(select(TicketORM.environment).where(TicketORM.id == ticket_id))).first()
+    return (row[0] if row else None) or "production"
+
+
 async def _handler_search_knowledge(db, args: dict):
     query = args.get("query", "")
     top_k = int(args.get("top_k", 4))
@@ -305,7 +312,10 @@ async def _handler_search_knowledge(db, args: dict):
     source = args.get("source")
     if not org:
         raise ValueError("organization_id is required for knowledge search (tenant isolation)")
-    results = await rag_service.search_knowledge(query, top_k=top_k, organization_id=org, source_filter=source)
+    results = await rag_service.search_knowledge(
+        query, top_k=top_k, organization_id=org, source_filter=source,
+        environment=args.get("environment") or "production",
+    )
     return {"results": results}
 
 
@@ -332,7 +342,10 @@ async def _handler_draft_customer_reply(db, args: dict):
     if not ticket:
         raise ValueError("ticket not found")
     query = f"{ticket.title}\n{ticket.message}"
-    knowledge = await rag_service.search_knowledge(query, top_k=int(args.get("top_k", 3)), organization_id=ticket.organization_id)
+    knowledge = await rag_service.search_knowledge(
+        query, top_k=int(args.get("top_k", 3)), organization_id=ticket.organization_id,
+        environment=getattr(ticket, "environment", None) or "production",
+    )
     knowledge_snippets = "\n".join(f"- {item['source']}: {item['content']}" for item in knowledge)
     body = args.get("draft") or (
         f"Thanks for reaching out about {ticket.title.lower()}. "
@@ -463,6 +476,9 @@ async def invoke_tool(
         raise ValueError("Cannot invoke a tool without organization context (tenant attribution required)")
     arguments["organization_id"] = tenant_org
     await _assert_tool_targets_in_org(db, tenant_org, ticket_id, arguments)
+    # Data environment comes from the ticket, never from the caller: a test
+    # ticket's tools only see test knowledge (doc 12).
+    arguments["environment"] = await _ticket_environment(db, ticket_id or arguments.get("ticket_id"))
     tool_type = entry.get("type", "read")
 
     if tool_type == "controlled":

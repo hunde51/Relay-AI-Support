@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.models.api_key import ApiKeyORM
+from app.services import api_key_service
 from app.models.base import utc_now
 from app.models.knowledge import KnowledgeDocumentORM
 from app.models.org import OrganizationORM, OrganizationSettingsORM, UserORM
@@ -170,7 +171,7 @@ async def platform_overview(
             await db.execute(
                 select(func.count())
                 .select_from(ApiKeyORM)
-                .where(ApiKeyORM.is_active == True)  # noqa: E712
+                .where(api_key_service.usable_key_filter(utc_now()))
             )
         ).scalar_one()
         or 0
@@ -256,7 +257,7 @@ async def get_company(
             await db.execute(
                 select(func.count())
                 .select_from(ApiKeyORM)
-                .where(ApiKeyORM.organization_id == company_id, ApiKeyORM.is_active == True)  # noqa: E712
+                .where(ApiKeyORM.organization_id == company_id, api_key_service.usable_key_filter(utc_now()))
             )
         ).scalar_one()
         or 0

@@ -9,6 +9,7 @@ class AgentState(TypedDict):
     # ── Input ──────────────────────────────────────────────────────────────
     ticket_id: str
     organization_id: str
+    environment: str  # "test" | "production" — the ticket's data environment
     ai_run_id: str
     # injected so nodes can write steps to DB in real-time
     db: AsyncSession

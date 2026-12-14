@@ -21,6 +21,7 @@ async def create(
     source: str | None = None,
     customer_id: str | None = None,
     organization_id: str | None = None,
+    environment: str = "production",
 ) -> TicketORM:
     ticket = TicketORM(
         id=f"TKT-{uuid4().hex[:6].upper()}",
@@ -31,6 +32,7 @@ async def create(
         category=data.category,
         source=source or (current_user.get("source", "manual") if current_user else "manual"),
         customer_id=customer_id,
+        environment=environment,
         created_at=_utc_now(),
         updated_at=_utc_now(),
     )
@@ -61,6 +63,8 @@ async def get_all(db: AsyncSession, filters: TicketFilters, current_user: dict |
         q = q.where(TicketORM.assignee_id == filters.assignee_id)
     if filters.customer_id:
         q = q.where(TicketORM.customer_id == filters.customer_id)
+    if filters.environment:
+        q = q.where(TicketORM.environment == filters.environment)
     if filters.created_from:
         q = q.where(TicketORM.created_at >= filters.created_from)
     if filters.created_to:
@@ -92,18 +96,21 @@ async def get_by_id(db: AsyncSession, ticket_id: str) -> TicketORM | None:
     return result.scalar_one_or_none()
 
 
-async def get_by_id_scoped(db: AsyncSession, ticket_id: str, organization_id: str) -> TicketORM | None:
+async def get_by_id_scoped(
+    db: AsyncSession, ticket_id: str, organization_id: str, environment: str | None = None,
+) -> TicketORM | None:
     """Fetch a ticket with the tenant predicate baked in.
 
     This is the preferred read path: it cannot return another org's ticket
     even when a caller forgets a follow-up ownership check.
     """
-    result = await db.execute(
-        select(TicketORM).where(
-            TicketORM.id == ticket_id,
-            TicketORM.organization_id == organization_id,
-        )
+    q = select(TicketORM).where(
+        TicketORM.id == ticket_id,
+        TicketORM.organization_id == organization_id,
     )
+    if environment is not None:  # API keys: their own data environment only
+        q = q.where(TicketORM.environment == environment)
+    result = await db.execute(q)
     return result.scalar_one_or_none()
 
 

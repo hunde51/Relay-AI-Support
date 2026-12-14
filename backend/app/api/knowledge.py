@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 import hashlib
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
@@ -27,6 +27,7 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 class SearchRequest(BaseModel):
     query: str
     top_k: int = 4
+    environment: Literal["test", "production"] = "production"
 
 
 class SourceCreateRequest(BaseModel):
@@ -121,15 +122,15 @@ async def delete_source(
 
 @router.get("/documents")
 async def list_documents(
+    environment: Optional[str] = Query(None, pattern="^(test|production)$"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_portal_user),
 ):
     org_id = current_user["organization_id"]
-    result = await db.execute(
-        select(KnowledgeDocumentORM)
-        .where(KnowledgeDocumentORM.organization_id == org_id)
-        .order_by(KnowledgeDocumentORM.created_at.desc())
-    )
+    q = select(KnowledgeDocumentORM).where(KnowledgeDocumentORM.organization_id == org_id)
+    if environment:
+        q = q.where(KnowledgeDocumentORM.environment == environment)
+    result = await db.execute(q.order_by(KnowledgeDocumentORM.created_at.desc()))
     docs = result.scalars().all()
     return [_fmt_doc(d) for d in docs]
 
@@ -138,6 +139,9 @@ async def list_documents(
 async def upload_document(
     file: UploadFile = File(...),
     source_id: Optional[str] = None,
+    # Data environment: test documents are only searchable by test API keys
+    # and test tickets; production never sees them (doc 12).
+    environment: str = Query("production", pattern="^(test|production)$"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.KNOWLEDGE_WRITE)),
 ):
@@ -156,6 +160,7 @@ async def upload_document(
             select(KnowledgeDocumentORM)
             .where(
                 KnowledgeDocumentORM.organization_id == org_id,
+                KnowledgeDocumentORM.environment == environment,
                 KnowledgeDocumentORM.checksum == checksum,
             )
             .limit(1)
@@ -212,6 +217,7 @@ async def upload_document(
         file_size_bytes=len(content),
         checksum=checksum,
         status="pending",
+        environment=environment,
     )
     db.add(doc)
     await db.flush()
@@ -320,6 +326,7 @@ async def ingest_document(
             doc.organization_id,
             source_name,
             force=force,
+            environment=doc.environment,
         )
         doc.status = "ingested"
         doc.error_message = None
@@ -359,7 +366,7 @@ async def search_knowledge(
 ):
     org_id = current_user["organization_id"]
     results = await rag_service.search_knowledge(
-        body.query, body.top_k, organization_id=org_id
+        body.query, body.top_k, organization_id=org_id, environment=body.environment
     )
     return {"query": body.query, "results": results}
 
@@ -520,6 +527,7 @@ def _fmt_doc(d: KnowledgeDocumentORM) -> dict:
         "error_message": getattr(d, "error_message", None),
         "source_id": d.source_id,
         "organization_id": d.organization_id,
+        "environment": getattr(d, "environment", None) or "production",
         "created_at": d.created_at,
         "updated_at": d.updated_at,
     }

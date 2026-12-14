@@ -13,6 +13,32 @@ DOCS_DIR = Path(__file__).parents[1] / "ai_engine" / "sample_docs"
 splitter = RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=50)
 
 
+# langchain_qdrant stores Document.metadata under this payload key, so payload
+# filters must address ``metadata.<field>`` (a bare ``organization_id`` key
+# matches nothing: searches returned no results and deletes removed nothing).
+_META = "metadata."
+
+
+def _meta_condition(field: str, value: str):
+    from qdrant_client.models import FieldCondition, MatchValue
+
+    return FieldCondition(key=f"{_META}{field}", match=MatchValue(value=value))
+
+
+def environment_filter(organization_id: str, environment: str):
+    """Qdrant filter for one organization's data in one environment.
+
+    Vectors written before environments existed carry no ``environment``
+    field and are production data, so production is "not test".
+    """
+    from qdrant_client.models import Filter
+
+    org = _meta_condition("organization_id", organization_id)
+    if environment == "test":
+        return Filter(must=[org, _meta_condition("environment", "test")])
+    return Filter(must=[org], must_not=[_meta_condition("environment", "test")])
+
+
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -33,7 +59,7 @@ async def ingest_documents(organization_id: str = "__seed__") -> dict:
 async def delete_document_vectors(document_id: str, organization_id: str) -> None:
     """Remove all vectors belonging to (organization_id, document_id) from Qdrant."""
     try:
-        from qdrant_client.models import FieldCondition, Filter, FilterSelector, MatchValue
+        from qdrant_client.models import Filter, FilterSelector
 
         client = get_qdrant_client()
         existing = [c.name for c in client.get_collections().collections]
@@ -44,8 +70,8 @@ async def delete_document_vectors(document_id: str, organization_id: str) -> Non
             points_selector=FilterSelector(
                 filter=Filter(
                     must=[
-                        FieldCondition(key="organization_id", match=MatchValue(value=organization_id)),
-                        FieldCondition(key="document_id", match=MatchValue(value=document_id)),
+                        _meta_condition("organization_id", organization_id),
+                        _meta_condition("document_id", document_id),
                     ]
                 )
             ),
@@ -64,6 +90,7 @@ async def ingest_document_file(
     source_name: str = "",
     *,
     force: bool = False,
+    environment: str = "production",
 ) -> dict:
     """
     Ingest a single uploaded document file.
@@ -125,6 +152,7 @@ async def ingest_document_file(
                     "chunk_id": chunk_id,
                     "document_id": document_id,
                     "organization_id": organization_id,
+                    "environment": environment,
                     "source": source_name or title,
                     "chunk_index": idx,
                 },
@@ -171,12 +199,15 @@ async def search_knowledge(
     organization_id: str | None = None,
     source_filter: str | None = None,
     score_threshold: float = 0.5,
+    environment: str = "production",
 ) -> list[dict]:
     """
-    Vector similarity search — STRICTLY organization-scoped.
+    Vector similarity search — STRICTLY organization- and environment-scoped.
 
     organization_id is REQUIRED. A missing org_id raises ValueError instead of
     silently searching across all tenants (critical multi-tenancy guard).
+    ``environment`` selects the data environment (test API keys and test
+    tickets search test documents only; production never sees test data).
     Returns results with chunk_id, document_id, source, content, score.
     Results below score_threshold are excluded.
     """
@@ -186,20 +217,15 @@ async def search_knowledge(
             "organization_id is required for knowledge search "
             "(tenant isolation guard)"
         )
+    if environment not in ("test", "production"):
+        raise ValueError("environment must be 'test' or 'production'")
 
     store = get_vector_store()
 
-    # Build Qdrant filter — organization filter is always applied
-    from qdrant_client.models import Filter, FieldCondition, MatchValue
-
-    conditions: list = [
-        FieldCondition(key="organization_id", match=MatchValue(value=organization_id))
-    ]
+    # Organization (and environment) filter is always applied.
+    filter_obj = environment_filter(organization_id, environment)
     if source_filter:
-        conditions.append(
-            FieldCondition(key="source", match=MatchValue(value=source_filter))
-        )
-    filter_obj = Filter(must=conditions)
+        filter_obj.must.append(_meta_condition("source", source_filter))
 
     results = store.similarity_search_with_score(query, k=top_k, filter=filter_obj)
 
@@ -213,4 +239,6 @@ async def search_knowledge(
         }
         for doc, score in results
         if score >= score_threshold
+        and doc.metadata.get("organization_id") == organization_id
+        and (doc.metadata.get("environment") or "production") == environment
     ]

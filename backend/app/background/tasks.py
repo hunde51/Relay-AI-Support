@@ -61,6 +61,7 @@ async def _process_document_ingestion_async(job_id: str) -> dict:
                 doc.id,
                 doc.organization_id,
                 source_name,
+                environment=doc.environment,
             )
 
             doc.status = "ingested"

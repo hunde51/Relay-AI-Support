@@ -228,7 +228,7 @@ def test_permission_matrix(client, org, outbox, role, expected):
     assert client.patch("/settings/workspace", json={"name": "Acme"}, headers=h).status_code == expected["settings"]
     plan = client.patch("/settings/plan", json={"plan": "starter"}, headers=h)
     assert (plan.status_code != 403) is expected["plan_ok"]
-    assert client.post("/api-keys", json={"name": f"k-{role}"}, headers=h).status_code == expected["api_key"]
+    assert client.post("/api-keys", json={"name": f"k-{role}", "scopes": ["tickets:read", "tickets:write"]}, headers=h).status_code == expected["api_key"]
     assert client.post("/tickets", json={"title": "T", "message": "M"}, headers=h).status_code == expected["ticket_write"]
     assert client.get("/tickets", headers=h).status_code == expected["ticket_read"]
 
@@ -243,11 +243,11 @@ def test_role_is_read_from_database_not_token(client, org):
     """Demoting a developer takes effect on their existing access token."""
     dev = org["developer"]
     h = H(dev["access_token"])
-    assert client.post("/api-keys", json={"name": "before"}, headers=h).status_code == 201
+    assert client.post("/api-keys", json={"name": "before", "scopes": ["tickets:read", "tickets:write"]}, headers=h).status_code == 201
     r = client.patch(f"/members/{dev['user_id']}/role", json={"role": "viewer"},
                      headers=H(org["admin"]["access_token"]))
     assert r.status_code == 200
-    assert client.post("/api-keys", json={"name": "after"}, headers=h).status_code == 403
+    assert client.post("/api-keys", json={"name": "after", "scopes": ["tickets:read", "tickets:write"]}, headers=h).status_code == 403
 
 
 def test_platform_admin_and_company_tokens_are_separate(client, org):
@@ -506,7 +506,7 @@ def test_admin_cannot_deactivate_or_remove_self(client, org):
 def test_remove_member_soft_deletes_releases_email_and_keeps_api_keys(client, org, outbox, session_factory):
     h = H(org["admin"]["access_token"])
     dev = org["developer"]
-    key = client.post("/api-keys", json={"name": "dev-key"}, headers=H(dev["access_token"])).json()
+    key = client.post("/api-keys", json={"name": "dev-key", "scopes": ["tickets:read", "tickets:write"]}, headers=H(dev["access_token"])).json()
     ticket = client.post("/tickets", json={"title": "by dev", "message": "m"}, headers=H(dev["access_token"])).json()
 
     r = client.delete(f"/members/{dev['user_id']}", headers=h)
@@ -554,7 +554,7 @@ def test_members_of_other_org_are_not_addressable(client, org):
 def test_suspension_blocks_every_entry_point(client, org, outbox):
     admin = org["admin"]
     h = H(admin["access_token"])
-    api_key = client.post("/api-keys", json={"name": "k"}, headers=h).json()["key"]
+    api_key = client.post("/api-keys", json={"name": "k", "scopes": ["tickets:read", "tickets:write"]}, headers=h).json()["key"]
     widget_key = client.post("/settings/widget", json={"name": "Site"}, headers=h).json()["key"]
     _, pending_token = invite(client, admin["access_token"], outbox, "pending@acme.example.com")
     client.post(f"/members/{org['developer']['user_id']}/deactivate", headers=h)
@@ -613,7 +613,7 @@ def test_two_orgs_cannot_see_each_others_data(client, org):
     b = H(b_body["access_token"])
 
     ticket = client.post("/tickets", json={"title": "secret A", "message": "m"}, headers=a).json()
-    key_a = client.post("/api-keys", json={"name": "A key"}, headers=a).json()
+    key_a = client.post("/api-keys", json={"name": "A key", "scopes": ["tickets:read", "tickets:write"]}, headers=a).json()
     src = client.post("/knowledge/sources", json={"name": "A docs"}, headers=a)
 
     assert client.get(f"/tickets/{ticket['id']}", headers=b).status_code == 404
@@ -624,7 +624,7 @@ def test_two_orgs_cannot_see_each_others_data(client, org):
         assert "A docs" not in json.dumps(client.get("/knowledge/sources", headers=b).json())
     assert client.get("/organizations/current", headers=b).json()["id"] == b_body["organization_id"]
     # B's API key cannot read A's ticket through /v1
-    key_b = client.post("/api-keys", json={"name": "B key"}, headers=b).json()["key"]
+    key_b = client.post("/api-keys", json={"name": "B key", "scopes": ["tickets:read", "tickets:write"]}, headers=b).json()["key"]
     r = client.get(f"/v1/tickets/{ticket['id']}", headers={"X-API-Key": key_b})
     assert r.status_code == 404 and "secret A" not in r.text
 

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, make_id, utc_now
@@ -38,13 +38,16 @@ class KnowledgeDocumentORM(TimestampMixin, Base):
     checksum: Mapped[str | None] = mapped_column(String, index=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
     error_message: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Data environment (doc 12): test API keys only search test documents.
+    environment: Mapped[str] = mapped_column(String, default="production", server_default="production", nullable=False)
 
     source: Mapped["KnowledgeSourceORM"] = relationship(back_populates="documents")
     chunks: Mapped[list["KnowledgeChunkORM"]] = relationship(back_populates="document")
 
     __table_args__ = (
         Index("ix_knowledge_documents_organization_id", "organization_id"),
-        UniqueConstraint("organization_id", "checksum", name="uq_knowledge_documents_org_checksum"),
+        UniqueConstraint("organization_id", "environment", "checksum", name="uq_knowledge_documents_org_env_checksum"),
+        CheckConstraint("environment IN ('test', 'production')", name="ck_knowledge_documents_environment"),
     )
 
 

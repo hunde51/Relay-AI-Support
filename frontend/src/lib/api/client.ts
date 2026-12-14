@@ -291,17 +291,28 @@ export type RecentActivity = {
   created_at: string;
 };
 
+export type ApiKeyStatus = "active" | "expired" | "revoked" | "rotation_pending" | "rotated";
+
 export type ApiKey = {
   id: string;
   name: string;
   key_prefix: string;
+  /** Non-secret display form, e.g. relayai_live_ab12cd34_•••• */
+  masked_key?: string;
   scopes: string[];
   environment: string;
   description: string | null;
+  /** Computed by the backend; the single source for the badge. */
+  status?: ApiKeyStatus;
   is_active: boolean;
   last_used_at: string | null;
   expires_at: string | null;
   revoked_at: string | null;
+  rotation_deadline?: string | null;
+  replaced_by_key_id?: string | null;
+  rotated_from_key_id?: string | null;
+  created_by_user_id?: string | null;
+  created_by_name?: string | null;
   created_at: string;
 };
 

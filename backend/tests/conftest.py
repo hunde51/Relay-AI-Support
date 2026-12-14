@@ -191,3 +191,12 @@ def _reset_login_rate_limiter():
     get_login_rate_limiter().clear_local_state()
     yield
     get_login_rate_limiter().clear_local_state()
+
+
+@pytest.fixture(autouse=True)
+def _reset_api_key_rate_limiter():
+    """Each test starts with empty /v1 rate-limit counters."""
+    from app.core.api_key_rate_limit import get_api_key_rate_limiter
+    get_api_key_rate_limiter().clear_local_state()
+    yield
+    get_api_key_rate_limiter().clear_local_state()

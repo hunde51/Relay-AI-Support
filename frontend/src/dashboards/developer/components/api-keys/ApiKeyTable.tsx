@@ -13,7 +13,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { useRevokeApiKey, useRotateApiKey } from "@/lib/queries";
-import { getApiErrorMessage, type ApiKey, type ApiKeyWithSecret } from "@/lib/api/client";
+import { getApiErrorMessage, type ApiKey, type ApiKeyStatus, type ApiKeyWithSecret } from "@/lib/api/client";
 import { EmptyState } from "@/components/shared/EmptyState";
 
 function formatDate(iso: string | null) {
@@ -27,10 +27,31 @@ function EnvBadge({ env }: { env: string }) {
   return <Badge variant="outline" className="text-[10px] border-green-500 text-green-600">production</Badge>;
 }
 
-function StatusBadge({ active, revoked }: { active: boolean; revoked: boolean }) {
-  if (revoked) return <Badge variant="destructive" className="text-[10px]">revoked</Badge>;
-  if (active) return <Badge variant="outline" className="text-[10px] border-green-500 text-green-600">active</Badge>;
-  return <Badge variant="secondary" className="text-[10px]">inactive</Badge>;
+function keyStatus(key: ApiKey): ApiKeyStatus {
+  if (key.status) return key.status;
+  // Older API responses without `status`: never show an expired key as active.
+  if (key.revoked_at) return "revoked";
+  if (key.expires_at && new Date(key.expires_at) <= new Date()) return "expired";
+  return key.is_active ? "active" : "revoked";
+}
+
+function StatusBadge({ status, until }: { status: ApiKeyStatus; until: string | null | undefined }) {
+  switch (status) {
+    case "active":
+      return <Badge variant="outline" className="text-[10px] border-green-500 text-green-600">active</Badge>;
+    case "rotation_pending":
+      return (
+        <Badge variant="outline" className="text-[10px] border-amber-400 text-amber-600" title={until ? `Valid until ${new Date(until).toLocaleString()}` : undefined}>
+          rotating{until ? ` · until ${formatDate(until)}` : ""}
+        </Badge>
+      );
+    case "rotated":
+      return <Badge variant="secondary" className="text-[10px]">rotated</Badge>;
+    case "expired":
+      return <Badge variant="secondary" className="text-[10px]">expired</Badge>;
+    default:
+      return <Badge variant="destructive" className="text-[10px]">revoked</Badge>;
+  }
 }
 
 interface ApiKeyTableProps {
@@ -60,7 +81,11 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
     try {
       const result = await rotate.mutateAsync(id) as ApiKeyWithSecret;
       onRevealRotated(result.key, result.name);
-      toast.success("Key rotated — save the new secret");
+      toast.success(
+        result.environment === "test"
+          ? "Key rotated: the old test key stopped working. Save the new secret."
+          : "Key rotated: the old key keeps working for up to 24 hours. Save the new secret.",
+      );
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -103,7 +128,9 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
           </thead>
           <tbody className="divide-y divide-border">
             {apiKeys.map((key) => {
-              const revoked = Boolean(key.revoked_at);
+              const status = keyStatus(key);
+              const canRotate = status === "active";
+              const canRevoke = status === "active" || status === "rotation_pending";
               return (
                 <tr key={key.id} className="hover:bg-accent/30 transition-colors">
                   <td className="px-4 py-3">
@@ -113,7 +140,7 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
                     )}
                   </td>
                   <td className="px-4 py-3 hidden sm:table-cell">
-                    <code className="text-xs bg-muted rounded px-1.5 py-0.5">{key.key_prefix}…</code>
+                    <code className="text-xs bg-muted rounded px-1.5 py-0.5">{key.masked_key ?? `${key.key_prefix}…`}</code>
                   </td>
                   <td className="px-4 py-3 hidden md:table-cell">
                     <div className="flex flex-wrap gap-1 max-w-[200px]">
@@ -132,15 +159,15 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
                     {formatDate(key.last_used_at)}
                   </td>
                   <td className="px-4 py-3 text-xs text-muted-foreground hidden xl:table-cell">
-                    {key.expires_at ? formatDate(key.expires_at) : "Never"}
+                    {formatDate(key.expires_at)}
                   </td>
                   <td className="px-4 py-3">
-                    <StatusBadge active={key.is_active} revoked={revoked} />
+                    <StatusBadge status={status} until={key.rotation_deadline} />
                   </td>
                   <td className="px-4 py-3 text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button size="icon" variant="ghost" className="h-7 w-7" disabled={revoked}>
+                        <Button size="icon" variant="ghost" className="h-7 w-7" disabled={!canRotate && !canRevoke}>
                           <MoreHorizontal className="h-4 w-4" />
                           <span className="sr-only">Key actions</span>
                         </Button>
@@ -148,7 +175,7 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem
                           onClick={() => handleRotate(key.id)}
-                          disabled={rotate.isPending}
+                          disabled={rotate.isPending || !canRotate}
                         >
                           <RefreshCw className="h-3.5 w-3.5 mr-2" />
                           Rotate
@@ -157,6 +184,7 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
                         <DropdownMenuItem
                           className="text-destructive focus:text-destructive"
                           onClick={() => setConfirmRevokeId(key.id)}
+                          disabled={!canRevoke}
                         >
                           <Trash2 className="h-3.5 w-3.5 mr-2" />
                           Revoke

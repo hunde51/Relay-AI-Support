@@ -23,6 +23,7 @@ class TicketFilters(BaseModel):
     category: Optional[TicketCategory] = None
     assignee_id: Optional[str] = None
     customer_id: Optional[str] = None
+    environment: Optional[Literal["test", "production"]] = None
     search: Optional[str] = None
     created_from: Optional[datetime] = None
     created_to: Optional[datetime] = None
@@ -45,6 +46,7 @@ class TicketResponse(BaseModel):
     priority: str
     category: str
     source: str
+    environment: str = "production"
     sentiment: Optional[str]
     summary: Optional[str]
     organization_id: Optional[str]

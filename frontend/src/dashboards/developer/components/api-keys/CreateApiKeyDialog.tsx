@@ -10,12 +10,18 @@ import { toast } from "sonner";
 import { useCreateApiKey } from "@/lib/queries";
 import { getApiErrorMessage } from "@/lib/api/client";
 
+// Only scopes backed by a /v1 endpoint can be granted (backend: app/core/api_scopes.py).
 const AVAILABLE_SCOPES = [
   { value: "tickets:read",   label: "tickets:read" },
   { value: "tickets:write",  label: "tickets:write" },
   { value: "knowledge:read", label: "knowledge:read" },
-  { value: "knowledge:write",label: "knowledge:write" },
 ];
+
+// Server-enforced lifetimes (days): the backend refuses anything above the maximum.
+const LIFETIME_DAYS: Record<string, { def: number; max: number }> = {
+  test: { def: 30, max: 90 },
+  production: { def: 90, max: 365 },
+};
 
 interface CreateApiKeyDialogProps {
   open: boolean;
@@ -40,7 +46,7 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || selectedScopes.length === 0) return;
     try {
       const result = await create.mutateAsync({
         name: name.trim(),
@@ -94,6 +100,9 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
                 <SelectItem value="test">Test</SelectItem>
               </SelectContent>
             </Select>
+            <p className="text-xs text-muted-foreground">
+              Test keys only see test tickets and test knowledge; production keys never see test data.
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -130,18 +139,22 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
               id="key-expiry"
               type="number"
               min={1}
-              max={3650}
-              placeholder="e.g. 365"
+              max={LIFETIME_DAYS[environment].max}
+              placeholder={`Default ${LIFETIME_DAYS[environment].def}`}
               value={expiresInDays}
               onChange={(e) => setExpiresInDays(e.target.value)}
             />
+            <p className="text-xs text-muted-foreground">
+              Every key expires. {environment === "test" ? "Test" : "Production"} keys default to{" "}
+              {LIFETIME_DAYS[environment].def} days, maximum {LIFETIME_DAYS[environment].max}.
+            </p>
           </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={create.isPending || !name.trim()}>
+            <Button type="submit" disabled={create.isPending || !name.trim() || selectedScopes.length === 0}>
               {create.isPending ? "Creating…" : "Create key"}
             </Button>
           </DialogFooter>

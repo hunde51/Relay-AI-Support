@@ -6,7 +6,13 @@ async def _fire_webhook(db: AsyncSession, ticket, event_type: str, extra: dict |
         return
     try:
         from app.services.webhook_service import trigger_webhook
-        payload = {"event": event_type, "ticket_id": ticket.id, **(extra or {})}
+        payload = {
+            "event": event_type,
+            "ticket_id": ticket.id,
+            # Lets receivers drop test-environment events (doc 12).
+            "environment": getattr(ticket, "environment", None) or "production",
+            **(extra or {}),
+        }
         await trigger_webhook(db, ticket.organization_id, event_type, payload)
     except Exception:
         pass

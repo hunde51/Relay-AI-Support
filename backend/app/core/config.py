@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     LOGIN_FAILURE_WINDOW_SECONDS: int = 900
     LOGIN_LOCKOUT_SECONDS: int = 900
 
+    # API keys (customer backends, /v1). Lifetimes are fixed by policy in
+    # app/services/api_key_service.py; caps and per-key rate limits are
+    # configurable so plans can raise them later.
+    API_KEY_MAX_ACTIVE_TEST: int = 10
+    API_KEY_MAX_ACTIVE_PRODUCTION: int = 10
+    API_KEY_RATE_LIMIT_TEST_PER_MINUTE: int = 30
+    API_KEY_RATE_LIMIT_PRODUCTION_PER_MINUTE: int = 300
+    API_KEY_ROTATION_GRACE_HOURS: int = 24
+
     # SMTP settings (for transactional emails)
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -83,10 +92,20 @@ class Settings(BaseSettings):
         "LOGIN_MAX_FAILED_ATTEMPTS",
         "LOGIN_FAILURE_WINDOW_SECONDS",
         "LOGIN_LOCKOUT_SECONDS",
+        "API_KEY_MAX_ACTIVE_TEST",
+        "API_KEY_MAX_ACTIVE_PRODUCTION",
+        "API_KEY_RATE_LIMIT_TEST_PER_MINUTE",
+        "API_KEY_RATE_LIMIT_PRODUCTION_PER_MINUTE",
     )
     def must_be_positive(cls, v: int):
         if v < 1:
             raise ValueError("must be a positive integer")
+        return v
+
+    @field_validator("API_KEY_ROTATION_GRACE_HOURS")
+    def rotation_grace_bounded(cls, v: int):
+        if not 0 <= v <= 24:
+            raise ValueError("API_KEY_ROTATION_GRACE_HOURS must be between 0 and 24")
         return v
 
     @field_validator("DATABASE_URL")
@@ -119,6 +138,11 @@ except Exception as e:
         LOGIN_MAX_FAILED_ATTEMPTS = 5
         LOGIN_FAILURE_WINDOW_SECONDS = 900
         LOGIN_LOCKOUT_SECONDS = 900
+        API_KEY_MAX_ACTIVE_TEST = 10
+        API_KEY_MAX_ACTIVE_PRODUCTION = 10
+        API_KEY_RATE_LIMIT_TEST_PER_MINUTE = 30
+        API_KEY_RATE_LIMIT_PRODUCTION_PER_MINUTE = 300
+        API_KEY_ROTATION_GRACE_HOURS = 24
         SMTP_HOST = ""
         SMTP_PORT = 587
         SMTP_USER = ""

@@ -23,6 +23,7 @@ def _build_initial_state(ticket, ai_run) -> AgentState:
         # Required inputs
         "ticket_id": ticket.id,
         "organization_id": ticket.organization_id or "",
+        "environment": getattr(ticket, "environment", None) or "production",
         "ai_run_id": ai_run.id,
         "db": None,  # injected per execution path
         # Ticket fields (refreshed by load_ticket_context node)

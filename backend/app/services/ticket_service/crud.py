@@ -14,6 +14,7 @@ async def create_ticket(
     source: str | None = None,
     customer_id: str | None = None,
     organization_id: str | None = None,
+    environment: str = "production",
 ):
     org_id = organization_id or (
         current_user.get("organization_id") if current_user else None
@@ -23,7 +24,7 @@ async def create_ticket(
 
     ticket = await ticket_repository.create(
         db, data, current_user=current_user, source=source, customer_id=customer_id,
-        organization_id=org_id,
+        organization_id=org_id, environment=environment,
     )
     if org_id:
         await manager.broadcast_ticket(org_id, {"event": "ticket_created", "ticket_id": ticket.id, "status": ticket.status})
@@ -37,9 +38,11 @@ async def get_all_tickets(db: AsyncSession, filters: TicketFilters, current_user
     return await ticket_repository.get_all(db, filters, current_user=current_user)
 
 
-async def get_ticket(db: AsyncSession, ticket_id: str, organization_id: str | None = None):
+async def get_ticket(
+    db: AsyncSession, ticket_id: str, organization_id: str | None = None, environment: str | None = None,
+):
     if organization_id:
-        return await ticket_repository.get_by_id_scoped(db, ticket_id, organization_id)
+        return await ticket_repository.get_by_id_scoped(db, ticket_id, organization_id, environment)
     return await ticket_repository.get_by_id(db, ticket_id)
 
 

@@ -218,23 +218,5 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-class InMemoryOrgRateLimiter:
-    """Shared sliding-window limiter usable from dependencies (e.g. X-API-Key routes)."""
+# /v1 (API-key) rate limiting lives in app/core/api_key_rate_limit.py.
 
-    def __init__(self, window_seconds: int = 60):
-        self.window = window_seconds
-        self._buckets: Dict[str, list[float]] = defaultdict(list)
-
-    def check(self, org_id: str, max_requests: int) -> tuple[bool, int]:
-        now = time.time()
-        window_start = now - self.window
-        bucket = self._buckets[org_id]
-        while bucket and bucket[0] < window_start:
-            bucket.pop(0)
-        if len(bucket) >= max_requests:
-            return False, 0
-        bucket.append(now)
-        return True, max(0, max_requests - len(bucket))
-
-
-api_key_rate_limiter = InMemoryOrgRateLimiter(window_seconds=60)
