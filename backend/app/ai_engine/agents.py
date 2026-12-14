@@ -221,14 +221,14 @@ async def retrieve_knowledge(state: AgentState) -> AgentState:
     else:
         # Use the tool service to perform a knowledge search so the call is persisted and streamed
         try:
-            res = await invoke_tool(state["db"], state.get("ai_run_id", ""), state.get("ticket_id"), "search_knowledge", {"query": query, "top_k": 4, "organization_id": org_id})
+            res = await invoke_tool(state["db"], state.get("ai_run_id", ""), state.get("ticket_id"), "search_knowledge", {"query": query[:2000], "top_k": 4, "organization_id": org_id})
             results = res.get("results", [])
         except Exception:
             # Fallback to direct search if tool invocation fails (org-scoped)
             try:
                 results = await search_knowledge(
-                    query, top_k=4, organization_id=org_id,
-                    environment=state.get("environment") or "production",
+                    query[:2000], top_k=4, organization_id=org_id,
+                    environment=state.get("environment") or "production", db=state["db"],
                 )
             except Exception:
                 results = []
@@ -361,6 +361,9 @@ async def draft_response(state: AgentState) -> AgentState:
         f"[{r['source']}] {r['content']}" for r in state["knowledge_results"]
     ) or "No specific knowledge available."
     citations = [r["chunk_id"] for r in state["knowledge_results"] if r.get("chunk_id")]
+    # Full references (document, version, chunk) so the conversation keeps
+    # pointing at the exact version used even after it is replaced.
+    references = [r["citation"] for r in state["knowledge_results"] if r.get("citation")]
 
     prompt = f"""Write a helpful, concise customer-facing support reply.
 Use only the knowledge base content below. Do not invent facts.
@@ -377,7 +380,7 @@ Knowledge:
         ai_run_id=state["ai_run_id"],
         ticket_id=state["ticket_id"],
         body=result.content.strip(),
-        citations={"chunk_ids": citations},
+        citations={"chunk_ids": citations, "references": references},
         confidence=str(state.get("decision_confidence", state.get("confidence", 0.5))),
     )
     db.add(response)

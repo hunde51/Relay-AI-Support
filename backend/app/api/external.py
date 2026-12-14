@@ -11,6 +11,7 @@ never consulted.
 """
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 
@@ -20,15 +21,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api_key_rate_limit import get_api_key_rate_limiter
+from app.core import knowledge_policy as kp
 from app.core.api_scopes import APIKeyScope
+from app.core.errors import api_error
 from app.db.database import get_db
-from app.models.knowledge import KnowledgeDocumentORM
+from app.models.knowledge import KnowledgeDocumentORM, KnowledgeSourceORM
 from app.models.org import OrganizationORM
 from app.schemas.ticket import TicketCreate, TicketResponse
 from app.services import rag_service, ticket_service
 from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["external"])
 
@@ -151,9 +156,8 @@ class ExternalTicketCreate(BaseModel):
     category: str = "general"
 
 
-class ExternalKnowledgeSearchRequest(BaseModel):
-    query: str = Field(..., min_length=1)
-    top_k: int = Field(default=4, ge=1, le=20)
+class ExternalKnowledgeSearchRequest(kp.KnowledgeSearchParams):
+    """Shared search limits (doc 13): query 1–2000 chars after trimming, top_k 1–20 (default 5)."""
 
 
 @router.post("/tickets", status_code=201, response_model=TicketResponse)
@@ -221,6 +225,7 @@ async def external_list_knowledge_documents(
             .where(
                 KnowledgeDocumentORM.organization_id == current_user["organization_id"],
                 KnowledgeDocumentORM.environment == current_user["environment"],
+                KnowledgeDocumentORM.status.not_in(kp.DOC_GONE),
             )
             .order_by(KnowledgeDocumentORM.created_at.desc())
         )
@@ -234,6 +239,8 @@ async def external_list_knowledge_documents(
             "title": d.title,
             "content_type": d.content_type,
             "status": d.status,
+            "searchable": d.status == kp.DOC_INGESTED,
+            "active_version_id": d.active_version_id,
             "source_id": d.source_id,
             "environment": d.environment,
             "created_at": d.created_at,
@@ -251,12 +258,32 @@ async def external_search_knowledge(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_scope(APIKeyScope.KNOWLEDGE_READ)),
 ):
-    results = await rag_service.search_knowledge(
-        body.query,
-        top_k=body.top_k,
-        organization_id=current_user["organization_id"],
-        environment=current_user["environment"],
-    )
+    org_id = current_user["organization_id"]
+    if body.source_id:
+        src = (
+            await db.execute(select(KnowledgeSourceORM.id).where(
+                KnowledgeSourceORM.id == body.source_id,
+                KnowledgeSourceORM.organization_id == org_id,
+                KnowledgeSourceORM.status != kp.SOURCE_DELETED,
+            ))
+        ).first()
+        if not src:
+            # Other organizations' sources look absent.
+            await _log_outcome(db, request, current_user, status_code=404, error_code="not_found")
+            raise HTTPException(status_code=404, detail="Source not found")
+    try:
+        results = await rag_service.search_knowledge(
+            body.query,
+            top_k=body.top_k,
+            organization_id=org_id,
+            environment=current_user["environment"],
+            db=db,
+            source_id=body.source_id,
+        )
+    except Exception:
+        logger.exception("v1.knowledge_search.failed")
+        await _log_outcome(db, request, current_user, status_code=503, error_code="search_unavailable")
+        raise api_error(request, 503, "search_unavailable", "Search is temporarily unavailable. Please try again.")
     await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return {"query": body.query, "results": results}

@@ -194,7 +194,11 @@ def test_v1_knowledge_search_and_scopes(client):
         )
         assert resp.status_code == 200
         assert resp.json()["results"][0]["chunk_id"] == "DOC-1-0"
-        mock_search.assert_awaited_once_with("refund policy", top_k=3, organization_id=org_id, environment="production")
+        mock_search.assert_awaited_once()
+        args, kwargs = mock_search.call_args
+        assert args == ("refund policy",)
+        assert kwargs["top_k"] == 3 and kwargs["organization_id"] == org_id
+        assert kwargs["environment"] == "production" and kwargs["source_id"] is None
 
 
 def test_v1_api_key_rate_limit_enforced_and_logged(client):
@@ -239,7 +243,7 @@ def test_expired_api_key_rejected(client, session_factory):
 
 
 def test_knowledge_upload_validation_and_delete(client, session_factory):
-    _, _, headers = _signup_org(client, "KB Clean Co", "clean@kb.io")
+    org_id, _, headers = _signup_org(client, "KB Clean Co", "clean@kb.io")
 
     bad_type = client.post(
         "/knowledge/documents/upload",
@@ -263,7 +267,9 @@ def test_knowledge_upload_validation_and_delete(client, session_factory):
     assert up.status_code == 201
     doc_id = up.json()["id"]
 
-    with patch("app.services.rag_service.delete_document_vectors", new_callable=AsyncMock) as mock_del:
+    with patch("app.services.rag_service.delete_vectors") as mock_del:
         del_resp = client.delete(f"/knowledge/documents/{doc_id}", headers=headers)
         assert del_resp.status_code == 204
-        mock_del.assert_awaited_once()
+        mock_del.assert_called_once()
+        # The vector delete is always scoped to the document's organization.
+        assert mock_del.call_args.args[0] == org_id and mock_del.call_args.kwargs == {"document_id": doc_id}

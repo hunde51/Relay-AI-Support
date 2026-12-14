@@ -254,11 +254,85 @@ export type ApiKnowledgeSource = {
 
 export type ApiKnowledgeChunk = {
   id: string;
+  version_id?: string;
   chunk_index: string;
   content: string;
   token_count: string | null;
   content_hash: string;
   created_at: string;
+};
+
+/** Document lifecycle (doc 13). */
+export type KnowledgeDocumentStatus =
+  | "pending"
+  | "processing"
+  | "ingested"
+  | "empty_content"
+  | "failed"
+  | "deleting"
+  | "deleted";
+
+export type ApiKnowledgeVersion = {
+  id: string;
+  version_number: number;
+  status: string;
+  is_active: boolean;
+  original_filename: string | null;
+  content_type: string;
+  file_size_bytes: number | null;
+  chunk_count: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  published_at: string | null;
+  superseded_at: string | null;
+  retain_until: string | null;
+  file_available: boolean;
+};
+
+export type ApiKnowledgeJob = {
+  id: string;
+  document_id: string;
+  version_id: string;
+  kind: "ingest" | "reindex";
+  status: "queued" | "processing" | "completed" | "failed" | "canceled";
+  chunks_created: number | null;
+  error_code: string | null;
+  error: string | null;
+  attempts: number;
+  auto_retries: number;
+  next_retry_at: string | null;
+  cancel_requested: boolean;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+};
+
+export type ApiKnowledgeDocument = {
+  id: string;
+  title: string;
+  content_type: string;
+  status: KnowledgeDocumentStatus;
+  file_size_bytes: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  source_id: string | null;
+  environment: "test" | "production";
+  active_version_id: string | null;
+  latest_version: ApiKnowledgeVersion | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ApiKnowledgeSearchResult = {
+  chunk_id: string;
+  document_id: string;
+  version_id: string;
+  version_number: number;
+  title: string;
+  source: string;
+  content: string;
+  score: number;
 };
 
 export type WorkspaceSettings = {
@@ -592,16 +666,44 @@ export const api = {
 
   knowledge: {
     sources: () => request<ApiKnowledgeSource[]>(`${BASE}/knowledge/sources`),
-    documents: () => request<unknown[]>(`${BASE}/knowledge/documents`),
+    documents: () => request<ApiKnowledgeDocument[]>(`${BASE}/knowledge/documents`),
     chunks: (documentId: string) => request<ApiKnowledgeChunk[]>(`${BASE}/knowledge/documents/${documentId}/chunks`),
     search: (query: string, top_k = 4) =>
-      request<{ query: string; results: unknown[] }>(`${BASE}/knowledge/search`, {
+      request<{ query: string; results: ApiKnowledgeSearchResult[] }>(`${BASE}/knowledge/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, top_k }),
       }),
     ingest: (documentId: string) =>
       request(`${BASE}/knowledge/documents/${documentId}/ingest`, { method: "POST" }),
+    reindex: (documentId: string) =>
+      request(`${BASE}/knowledge/documents/${documentId}/reindex`, { method: "POST" }),
+    retry: (documentId: string) =>
+      request(`${BASE}/knowledge/documents/${documentId}/retry`, { method: "POST" }),
+    cancelJob: (documentId: string, jobId: string) =>
+      request<ApiKnowledgeJob>(`${BASE}/knowledge/documents/${documentId}/jobs/${jobId}/cancel`, {
+        method: "POST",
+      }),
+    jobs: (documentId: string) =>
+      request<ApiKnowledgeJob[]>(`${BASE}/knowledge/documents/${documentId}/jobs`),
+    versions: (documentId: string) =>
+      request<ApiKnowledgeVersion[]>(`${BASE}/knowledge/documents/${documentId}/versions`),
+    /** 204 when everything is removed; 202 while cleanup is still being retried. */
+    remove: (documentId: string) =>
+      request<{ status?: string; message?: string } | null>(
+        `${BASE}/knowledge/documents/${documentId}`,
+        { method: "DELETE" },
+      ),
+    /** Upload a new version; the current version stays searchable until it is ready. */
+    replace: (documentId: string, file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<{
+        document: ApiKnowledgeDocument;
+        version: ApiKnowledgeVersion;
+        job: ApiKnowledgeJob | null;
+      }>(`${BASE}/knowledge/documents/${documentId}/versions`, { method: "POST", body: form });
+    },
   },
 
   settings: {

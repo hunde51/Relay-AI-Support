@@ -133,6 +133,8 @@ async def check_knowledge_doc_limit(db: AsyncSession, organization_id: str) -> N
     result = await db.execute(
         select(func.count()).select_from(KnowledgeDocumentORM).where(
             KnowledgeDocumentORM.organization_id == organization_id,
+            # Deleting/deleted documents no longer count toward the plan limit.
+            KnowledgeDocumentORM.status.not_in(("deleting", "deleted")),
         )
     )
     current_count: int = result.scalar_one()
@@ -172,6 +174,8 @@ async def get_usage_vs_limits(
     result = await db.execute(
         select(func.count()).select_from(KnowledgeDocumentORM).where(
             KnowledgeDocumentORM.organization_id == organization_id,
+            # Deleting/deleted documents no longer count toward the plan limit.
+            KnowledgeDocumentORM.status.not_in(("deleting", "deleted")),
         )
     )
     knowledge_docs: int = result.scalar_one()

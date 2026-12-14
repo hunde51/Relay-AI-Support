@@ -40,6 +40,17 @@ def _signup(client, name: str, email: str):
     }
 
 
+def _ingest(client, org, content: bytes, name: str = "kb.txt") -> dict:
+    """Upload and ingest a document through the real pipeline (conftest index)."""
+    up = client.post("/knowledge/documents/upload", files={"file": (name, content, "text/plain")},
+                     headers=org["headers"])
+    assert up.status_code == 201, up.text
+    r = client.post(f"/knowledge/documents/{up.json()['id']}/ingest", headers=org["headers"])
+    assert r.json()["status"] == "ingested", r.text
+    return r.json()["document"]
+
+
+
 def _create_key(client, org, name, scopes):
     resp = client.post(
         "/api-keys",
@@ -115,43 +126,40 @@ class TestAccessMatrix:
         items = listing.get("items", listing) if isinstance(listing, dict) else listing
         assert all(i["id"] != tid for i in items)
 
-    def test_A_searches_B_knowledge_no_leak(self, client):
+    def test_A_searches_B_knowledge_no_leak(self, client, knowledge_index):
         """A searches B's knowledge → no B data returned.
 
-        The vector store is mocked to return B-flavoured content; the
-        caller must not see it because the org filter must be applied
-        client-side too. We verify the FILTER carries A's org id and that
-        the portal search would have scoped it to A.
+        Both orgs have live indexes in a real in-memory Qdrant. A searches
+        with B's exact text (score 1.0 with deterministic embeddings): the
+        filter carries A's org and nothing of B's comes back.
         """
         a, b = _signup(client, "Alpha M3", "am3@alpha.io"), _signup(client, "Beta M3", "bm3@beta.io")
+        _ingest(client, a, b"Alpha public FAQ content.")
+        secret = "Beta confidential roadmap."
+        _ingest(client, b, secret.encode())
 
-        # Vector store that records the filter it received
         captured = {}
+        real = knowledge_index.store.similarity_search_with_score
 
-        def fake_search(query, k, filter=None, **kw):
+        def spy(query, k, filter=None, **kw):
             captured["filter"] = filter
-            return []
+            return real(query, k=k, filter=filter)
 
-        mock_store = MagicMock()
-        mock_store.similarity_search_with_score = MagicMock(side_effect=fake_search)
-
-        with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-            resp = client.post(
-                "/knowledge/search", json={"query": "anything"},
-                headers=a["headers"],
-            )
+        with patch.object(knowledge_index.store, "similarity_search_with_score", spy):
+            resp = client.post("/knowledge/search", json={"query": secret}, headers=a["headers"])
         assert resp.status_code == 200
+        assert resp.json()["results"] == []
 
         flt = captured.get("filter")
         assert flt is not None, "org filter was not applied"
-        conds = [c for c in (getattr(flt, "must", None) or [])]
         org_values = [
             getattr(c.match, "value", None)
-            for c in conds
+            for c in (getattr(flt, "must", None) or [])
             if getattr(c, "key", None) == "metadata.organization_id"  # langchain_qdrant payload path
         ]
-        assert a["org_id"] in org_values, f"filter did not carry A's org: {org_values}"
-        assert b["org_id"] not in org_values
+        assert org_values == [a["org_id"]]
+        # B still finds its own document.
+        assert client.post("/knowledge/search", json={"query": secret}, headers=b["headers"]).json()["results"]
 
     def test_A_accesses_B_api_key(self, client):
         """A accesses B's API key → denied."""
@@ -207,14 +215,14 @@ class TestAccessMatrix:
 
 
 class TestBackgroundJobIsolation:
-    def test_ingestion_job_writes_org_scoped_chunks(self, client, session_factory):
+    def test_ingestion_job_writes_org_scoped_chunks(self, client, session_factory, knowledge_index):
         """The Celery ingestion path must tag every chunk with the document's org.
 
-        Simulates the background task with a patched SessionLocal so the
-        in-memory test DB is used, and a mocked Qdrant store. Verifies:
+        Runs the real background task (patched SessionLocal → in-memory test
+        DB) against the real in-memory Qdrant. Verifies:
         1. chunks carry organization_id of the owning org
-        2. the vectors sent to Qdrant embed the same org
-        3. another org's document rows are never touched
+        2. the vectors written to Qdrant carry the same org
+        3. another org's data is never touched
         """
         a, b = _signup(client, "Alpha J1", "aj1@alpha.io"), _signup(client, "Beta J1", "bj1@beta.io")
 
@@ -226,59 +234,41 @@ class TestBackgroundJobIsolation:
         assert up.status_code == 201
         doc = up.json()
 
-        # Record what got sent to the (mocked) vector store
-        sent_docs = []
-        mock_store = MagicMock()
-        mock_store.add_documents = MagicMock(side_effect=lambda docs: sent_docs.extend(docs))
-
-        # The ingestion service needs a real file on disk (uploaded above)
         from app.background import tasks as bg_tasks
 
+        # Queue the job as if a broker accepted it, then run the worker code.
+        with patch("app.services.knowledge_service.dispatch", return_value=True):
+            job_id = client.post(f"/knowledge/documents/{doc['id']}/ingest", headers=a["headers"]).json()["job_id"]
+
         async def _run_job():
-            # Create the job row
-            from app.db.models import KnowledgeIngestionJobORM
-            async with session_factory() as db:
-                job = KnowledgeIngestionJobORM(
-                    organization_id=a["org_id"],
-                    document_id=doc["id"],
-                    status="queued",
-                )
-                db.add(job)
-                await db.commit()
-                job_id = job.id
+            with patch.object(bg_tasks, "SessionLocal", session_factory):
+                return await bg_tasks._process_document_ingestion_async(job_id)
 
-            with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-                with patch.object(bg_tasks, "SessionLocal", session_factory):
-                    result = await bg_tasks._process_document_ingestion_async(job_id)
-            return result, job_id
-
-        result, _ = asyncio.run(_run_job())
-        assert "error" not in result, f"job failed: {result}"
+        result = asyncio.run(_run_job())
+        assert result.status == "completed", result
 
         # 1. DB chunks scoped to A
         async def _check_chunks():
             from app.db.models import KnowledgeChunkORM
             async with session_factory() as db:
                 from sqlalchemy import select
-                rows = (await db.execute(
-                    select(KnowledgeChunkORM).where(
-                        KnowledgeChunkORM.document_id == doc["id"]
-                    )
+                return (await db.execute(
+                    select(KnowledgeChunkORM).where(KnowledgeChunkORM.document_id == doc["id"])
                 )).scalars().all()
-                return rows
         chunks = asyncio.run(_check_chunks())
         assert chunks, "no chunks created"
         for c in chunks:
             assert c.organization_id == a["org_id"], \
                 f"chunk org mismatch: {c.organization_id} != {a['org_id']}"
 
-        # 2. Vectors sent to Qdrant carry A's org in metadata
-        assert sent_docs, "no vectors were added"
-        for d in sent_docs:
-            meta = getattr(d, "metadata", {}) or {}
-            assert meta.get("organization_id") == a["org_id"], \
-                f"vector org mismatch: {meta.get('organization_id')}"
-            assert meta.get("organization_id") != b["org_id"]
+        # 2. Vectors in Qdrant carry A's org in metadata
+        points, _ = knowledge_index.client.scroll(knowledge_index.collection, limit=100, with_payload=True)
+        assert points, "no vectors were added"
+        for pt in points:
+            meta = pt.payload["metadata"]
+            assert meta["organization_id"] == a["org_id"]
+            assert meta["organization_id"] != b["org_id"]
+            assert meta["index_id"] == job_id and meta["document_id"] == doc["id"]
 
     def test_ai_run_background_only_processes_own_org_ticket(self, client, session_factory):
         """The AI-run background task must scope its writes to the run's org."""
@@ -329,23 +319,19 @@ class TestBackgroundJobIsolation:
 
 
 class TestVectorRetrievalIsolation:
-    @pytest.mark.asyncio
-    async def test_search_filters_by_requesting_org(self):
+    def test_search_filters_by_requesting_org(self, client, knowledge_index):
         """search_knowledge must always send an organization_id filter."""
-        from app.services.rag_service import search_knowledge
-
+        a = _signup(client, "Alpha V1", "av1@alpha.io")
+        _ingest(client, a, b"Alpha vector content.")
         captured = {}
+        real = knowledge_index.store.similarity_search_with_score
 
-        def fake(query, k, filter=None, **kw):
+        def spy(query, k, filter=None, **kw):
             captured["filter"] = filter
-            captured["k"] = k
-            return []
+            return real(query, k=k, filter=filter)
 
-        mock_store = MagicMock()
-        mock_store.similarity_search_with_score = MagicMock(side_effect=fake)
-
-        with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-            await search_knowledge("query", organization_id="ORG-REQ")
+        with patch.object(knowledge_index.store, "similarity_search_with_score", spy):
+            assert client.post("/knowledge/search", json={"query": "anything"}, headers=a["headers"]).status_code == 200
 
         flt = captured.get("filter")
         assert flt is not None
@@ -354,44 +340,49 @@ class TestVectorRetrievalIsolation:
             for c in (getattr(flt, "must", None) or [])
             if getattr(c, "key", None) == "metadata.organization_id"  # langchain_qdrant payload path
         ]
-        assert org_values == ["ORG-REQ"]
+        assert org_values == [a["org_id"]]
 
-    @pytest.mark.asyncio
-    async def test_results_from_foreign_org_never_returned(self):
-        """Even if Qdrant somehow returns foreign chunks, content must be org-consistent.
+    def test_results_from_foreign_org_never_returned(self, client, session_factory):
+        """Even if Qdrant somehow returns foreign chunks, they are dropped.
 
-        Guards the contract: retrieved chunk metadata must match the
-        requesting org; any mismatch must be dropped or treated as an error.
-        (Current implementation relies on the Qdrant filter; this test pins
-        the filter contract so a library change that silently drops the
-        filter is caught by test_search_filters_by_requesting_org.)
+        Simulates a vector store that ignores the filter and returns a chunk
+        of another org (even one claiming A's live index id): the service
+        re-checks organization and liveness and drops it.
         """
+        from langchain_core.documents import Document
+
+        from app.db.models import KnowledgeDocumentVersionORM
         from app.services.rag_service import search_knowledge
 
-        # Simulate Qdrant returning a chunk for ANOTHER org (filter dropped scenario)
-        from langchain_core.documents import Document
+        a = _signup(client, "Alpha V2", "av2@alpha.io")
+        doc = _ingest(client, a, b"Alpha own content.")
+
+        async def _version():
+            async with session_factory() as db:
+                return await db.get(KnowledgeDocumentVersionORM, doc["active_version_id"])
+        index_id = asyncio.run(_version()).indexed_job_id
+
         foreign = [(
             Document(page_content="foreign secret", metadata={
-                "organization_id": "ORG-OTHER", "chunk_id": "c1", "document_id": "d1",
+                "organization_id": "ORG-OTHER", "chunk_id": "c1", "document_id": doc["id"], "index_id": index_id,
             }),
             0.9,
         )]
-
         mock_store = MagicMock()
         mock_store.similarity_search_with_score = MagicMock(return_value=foreign)
 
-        with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-            results = await search_knowledge("q", organization_id="ORG-MINE")
+        async def _search():
+            async with session_factory() as db:
+                return await search_knowledge("q", organization_id=a["org_id"], db=db)
 
-        # The filter MUST have been sent — if Qdrant returned foreign data,
-        # that is a vector-store bug; the service must still have requested
-        # the correct filter.
-        call = mock_store.similarity_search_with_score.call_args
-        flt = call.kwargs.get("filter")
+        with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+            results = asyncio.run(_search())
+
+        flt = mock_store.similarity_search_with_score.call_args.kwargs.get("filter")
         assert flt is not None, "search went out WITHOUT an org filter"
         assert any(
             getattr(c, "key", None) == "metadata.organization_id"
-            and getattr(c.match, "value", None) == "ORG-MINE"
+            and getattr(c.match, "value", None) == a["org_id"]
             for c in (getattr(flt, "must", None) or [])
         )
         # Defence in depth: a foreign chunk that slipped past the filter is dropped.

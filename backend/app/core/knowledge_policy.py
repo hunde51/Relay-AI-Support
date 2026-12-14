@@ -53,9 +53,18 @@ JOB_KIND_INGEST = "ingest"    # first publication of a version
 JOB_KIND_REINDEX = "reindex"  # rebuild the index of the already-active version
 JOB_KINDS = (JOB_KIND_INGEST, JOB_KIND_REINDEX)
 
-# Index id of chunks/vectors written before index builds existed (migration
-# d1e2f3a4b5c6). Their Qdrant points carry no ``index_id`` payload field.
-LEGACY_INDEX_ID = "legacy"
+# Index ids of chunks/vectors written before index builds existed are
+# ``legacy:<version_id>`` (set by the doc-13 migration). Their Qdrant points
+# carry no ``index_id`` payload field and are selected by document id.
+LEGACY_INDEX_PREFIX = "legacy:"
+
+
+def legacy_index_id(version_id: str) -> str:
+    return f"{LEGACY_INDEX_PREFIX}{version_id}"
+
+
+def is_legacy_index(index_id: str | None) -> bool:
+    return bool(index_id) and index_id.startswith(LEGACY_INDEX_PREFIX)
 
 # ── Retry, timeout and retention policy ──────────────────────────────────────
 MAX_AUTO_RETRIES = 3
@@ -100,7 +109,7 @@ ERRORS: dict[str, KnowledgeErrorSpec] = {
     "duplicate_document": KnowledgeErrorSpec(
         "A document with identical content already exists in this workspace.", retryable=False,
     ),
-    "organization_inactive": KnowledgeErrorSpec("This workspace is not active.", retryable=False),
+    "organization_inactive": KnowledgeErrorSpec("This workspace is not active."),
     "canceled": KnowledgeErrorSpec("Processing was canceled."),
     "unexpected_error": KnowledgeErrorSpec("Something went wrong while processing this document."),
 }

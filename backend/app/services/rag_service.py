@@ -198,9 +198,9 @@ def delete_vectors(
     """Delete one organization's vectors by document and/or index build.
 
     Strict: Qdrant errors propagate (callers keep state and retry). The
-    organization condition is always part of the filter. ``index_id`` equal
-    to ``LEGACY_INDEX_ID`` selects the document's points written before index
-    builds existed (they have no ``index_id`` field).
+    organization condition is always part of the filter. A legacy index id
+    (``legacy:<version>``) selects the document's points written before
+    index builds existed (they have no ``index_id`` field).
     """
     from qdrant_client.models import Filter, FilterSelector
 
@@ -209,7 +209,7 @@ def delete_vectors(
     must = [_meta_condition("organization_id", organization_id)]
     if document_id:
         must.append(_meta_condition("document_id", document_id))
-    if index_id == kp.LEGACY_INDEX_ID:
+    if kp.is_legacy_index(index_id):
         if not document_id:
             raise ValueError("legacy index deletes need a document id")
         must.append(_meta_missing("index_id"))
@@ -241,7 +241,7 @@ async def live_indexes(
     Only documents with status ``ingested`` in an active organization count,
     so ``deleting``/``deleted``/``failed``/``empty_content`` documents and
     superseded versions or stale builds are never returned.
-    Keys are index ids, except legacy builds keyed ``legacy:<document_id>``.
+    Keys are index ids (legacy builds: ``legacy:<version_id>``).
     """
     from app.models.knowledge import KnowledgeDocumentORM, KnowledgeDocumentVersionORM, KnowledgeSourceORM
     from app.models.org import OrganizationORM
@@ -265,8 +265,7 @@ async def live_indexes(
         q = q.where(D.source_id == source_id)
     out: dict[str, dict] = {}
     for index_id, version_id, number, doc_id, title, src_id, src_name in (await db.execute(q)).all():
-        key = f"{kp.LEGACY_INDEX_ID}:{doc_id}" if index_id == kp.LEGACY_INDEX_ID else index_id
-        out[key] = {
+        out[index_id] = {
             "document_id": doc_id, "version_id": version_id, "version_number": number,
             "title": title, "source_id": src_id, "source_name": src_name,
         }
@@ -317,8 +316,9 @@ async def search_knowledge(
     from qdrant_client.models import Filter
 
     base = environment_filter(organization_id, environment)
-    builds = [k for k in live if not k.startswith(f"{kp.LEGACY_INDEX_ID}:")]
-    legacy_docs = [v["document_id"] for k, v in live.items() if k.startswith(f"{kp.LEGACY_INDEX_ID}:")]
+    builds = [k for k in live if not kp.is_legacy_index(k)]
+    legacy = {v["document_id"]: v for k, v in live.items() if kp.is_legacy_index(k)}
+    legacy_docs = list(legacy)
     should = []
     if builds:
         should.append(_meta_any("index_id", builds))
@@ -343,7 +343,7 @@ async def search_knowledge(
         if (meta.get("environment") or "production") != environment:
             continue
         idx = meta.get("index_id")
-        info = live.get(idx) if idx else live.get(f"{kp.LEGACY_INDEX_ID}:{meta.get('document_id')}")
+        info = live.get(idx) if idx else legacy.get(meta.get("document_id"))
         if not info or info["document_id"] != meta.get("document_id"):
             continue
         source = meta.get("source") or info["source_name"] or info["title"]

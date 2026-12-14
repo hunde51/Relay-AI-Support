@@ -15,6 +15,8 @@ export const keys = {
   kbSources:        ["kb", "sources"] as const,
   kbChunks:         (id: string) => ["kb", "chunks", id] as const,
   kbSearch:         (q: string) => ["kb", "search", q] as const,
+  kbJobs: (id: string) => ["kb", "jobs", id] as const,
+  kbVersions: (id: string) => ["kb", "versions", id] as const,
   analyticsCategories:     ["analytics", "categories"] as const,
   analyticsResolution:     ["analytics", "resolution"] as const,
   analyticsAutoRate:       ["analytics", "auto-rate"] as const,
@@ -199,6 +201,31 @@ export const useIngestDocument = () => {
   return useMutation({
     mutationFn: (id: string) => api.knowledge.ingest(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.kbDocuments }),
+  });
+};
+
+export const useKBJobs = (documentId: string | null) =>
+  useQuery({
+    queryKey: documentId ? keys.kbJobs(documentId) : ["kb", "jobs", "none"],
+    queryFn: () => api.knowledge.jobs(documentId as string),
+    enabled: Boolean(documentId),
+  });
+
+export const useKBVersions = (documentId: string | null) =>
+  useQuery({
+    queryKey: documentId ? keys.kbVersions(documentId) : ["kb", "versions", "none"],
+    queryFn: () => api.knowledge.versions(documentId as string),
+    enabled: Boolean(documentId),
+  });
+
+/** Any document action; refreshes documents, chunks, jobs, versions and search afterwards. */
+export const useKBDocumentAction = <TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["kb"] });
+    },
   });
 };
 

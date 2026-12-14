@@ -313,8 +313,8 @@ async def _handler_search_knowledge(db, args: dict):
     if not org:
         raise ValueError("organization_id is required for knowledge search (tenant isolation)")
     results = await rag_service.search_knowledge(
-        query, top_k=top_k, organization_id=org, source_filter=source,
-        environment=args.get("environment") or "production",
+        query, top_k=min(max(top_k, 1), 20), organization_id=org, source_filter=source,
+        environment=args.get("environment") or "production", db=db,
     )
     return {"results": results}
 
@@ -343,15 +343,20 @@ async def _handler_draft_customer_reply(db, args: dict):
         raise ValueError("ticket not found")
     query = f"{ticket.title}\n{ticket.message}"
     knowledge = await rag_service.search_knowledge(
-        query, top_k=int(args.get("top_k", 3)), organization_id=ticket.organization_id,
-        environment=getattr(ticket, "environment", None) or "production",
+        query[:2000], top_k=min(max(int(args.get("top_k", 3)), 1), 20), organization_id=ticket.organization_id,
+        environment=getattr(ticket, "environment", None) or "production", db=db,
     )
     knowledge_snippets = "\n".join(f"- {item['source']}: {item['content']}" for item in knowledge)
     body = args.get("draft") or (
         f"Thanks for reaching out about {ticket.title.lower()}. "
         f"We reviewed the available guidance and recommend the following next step:\n{knowledge_snippets or '- No matching knowledge found.'}"
     )
-    return {"draft": body, "citations": [item.get("chunk_id") for item in knowledge if item.get("chunk_id")]}
+    return {
+        "draft": body,
+        "citations": [item.get("chunk_id") for item in knowledge if item.get("chunk_id")],
+        # Document, version and chunk ids stay resolvable after re-indexing.
+        "references": [item["citation"] for item in knowledge if item.get("citation")],
+    }
 
 
 async def _handler_send_customer_reply(db, args: dict):

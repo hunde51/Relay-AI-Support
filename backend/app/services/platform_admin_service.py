@@ -208,6 +208,10 @@ async def suspend_company(
     org.suspended_at = utc_now()
     org.suspended_by_admin_id = actor_admin_id
     await db.flush()
+    # Suspended organizations process no documents (doc 13): stop their jobs.
+    from app.services.knowledge_service import cancel_organization_jobs
+
+    await cancel_organization_jobs(db, company_id)
 
     await record_platform_audit(
         db,

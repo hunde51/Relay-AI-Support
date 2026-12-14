@@ -190,7 +190,7 @@ def test_knowledge_doc_limit_exceeded_raises_402(session_factory):
             src = KnowledgeSourceORM(
                 organization_id=DEFAULT_ORG_ID,
                 name="test-source",
-                source_type="manual_upload",
+                source_type="file_upload",
             )
             db.add(src)
             await db.flush()
@@ -227,7 +227,7 @@ def test_knowledge_doc_limit_boundary_allows_last(session_factory):
             src = KnowledgeSourceORM(
                 organization_id=DEFAULT_ORG_ID,
                 name="test-source-2",
-                source_type="manual_upload",
+                source_type="file_upload",
             )
             db.add(src)
             await db.flush()
@@ -466,7 +466,7 @@ def test_knowledge_doc_upload_blocked_when_over_limit(client, session_factory):
             src = KnowledgeSourceORM(
                 organization_id=DEFAULT_ORG_ID,
                 name="fill-source",
-                source_type="manual_upload",
+                source_type="file_upload",
             )
             db.add(src)
             await db.flush()

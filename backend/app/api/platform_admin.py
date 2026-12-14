@@ -269,7 +269,8 @@ async def get_company(
             await db.execute(
                 select(func.count())
                 .select_from(KnowledgeDocumentORM)
-                .where(KnowledgeDocumentORM.organization_id == company_id)
+                .where(KnowledgeDocumentORM.organization_id == company_id,
+                       KnowledgeDocumentORM.status != "deleted")
             )
         ).scalar_one()
         or 0

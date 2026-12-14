@@ -200,3 +200,33 @@ def _reset_api_key_rate_limiter():
     get_api_key_rate_limiter().clear_local_state()
     yield
     get_api_key_rate_limiter().clear_local_state()
+
+
+@pytest.fixture(autouse=True)
+def knowledge_index(monkeypatch):
+    """Hermetic vector index for every test (doc 13).
+
+    A real in-memory Qdrant collection with deterministic fake embeddings, so
+    ingestion, search and deletion run the real code paths without Gemini or
+    an on-disk Qdrant. Tests may patch these seams again (e.g. to simulate an
+    outage).
+    """
+    from types import SimpleNamespace
+
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from langchain_qdrant import QdrantVectorStore
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, VectorParams
+
+    from app.services import rag_service
+
+    client = QdrantClient(location=":memory:")
+    collection = "kb_test"
+    embeddings = DeterministicFakeEmbedding(size=16)
+    client.create_collection(collection, vectors_config=VectorParams(size=16, distance=Distance.COSINE))
+    store = QdrantVectorStore(client=client, collection_name=collection, embedding=embeddings)
+    monkeypatch.setattr(rag_service, "get_index", lambda: (client, collection))
+    monkeypatch.setattr(rag_service, "get_embeddings", lambda: embeddings)
+    monkeypatch.setattr(rag_service, "get_vector_store", lambda: store)
+    yield SimpleNamespace(client=client, collection=collection, store=store, embeddings=embeddings)
+    client.close()

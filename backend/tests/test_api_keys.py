@@ -225,65 +225,65 @@ def test_knowledge_document_environment_isolation(client, org):
     assert seen_live == {live_doc["id"]}
 
 
-@pytest.fixture()
-def real_qdrant():
-    """A real in-memory Qdrant + langchain store with deterministic embeddings."""
-    from langchain_core.documents import Document
-    from langchain_core.embeddings import DeterministicFakeEmbedding
-    from langchain_qdrant import QdrantVectorStore
-    from qdrant_client import QdrantClient
-    from qdrant_client.models import Distance, VectorParams
-
-    qc = QdrantClient(location=":memory:")
-    qc.create_collection("kb", vectors_config=VectorParams(size=16, distance=Distance.COSINE))
-    store = QdrantVectorStore(client=qc, collection_name="kb", embedding=DeterministicFakeEmbedding(size=16))
-
-    def add(text, **meta):
-        store.add_documents([Document(page_content=text, metadata=meta)])
-
-    with patch("app.services.rag_service.get_vector_store", return_value=store):
-        yield add
+def _ingested(client, org, text, env="production", name="kb.txt"):
+    r = client.post(f"/knowledge/documents/upload?environment={env}",
+                    files={"file": (name, text.encode(), "text/plain")}, headers=org["h"])
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    ing = client.post(f"/knowledge/documents/{doc['id']}/ingest", headers=org["h"])
+    assert ing.json()["status"] == "ingested", ing.text
+    return doc
 
 
-def test_vector_search_isolates_organization_and_environment(real_qdrant):
+def test_vector_search_isolates_organization_and_environment(client, org, session_factory):
+    """Real pipeline + in-memory Qdrant (conftest ``knowledge_index``)."""
     from app.services.rag_service import search_knowledge
 
     q = "how do refunds work"
-    real_qdrant(q, organization_id="ORG-A", environment="production", chunk_id="a-live")
-    real_qdrant(q, organization_id="ORG-A", environment="test", chunk_id="a-test")
-    real_qdrant(q, organization_id="ORG-A", chunk_id="a-legacy")  # written before environments
-    real_qdrant(q, organization_id="ORG-B", environment="production", chunk_id="b-live")
-    real_qdrant(q, organization_id="ORG-B", environment="test", chunk_id="b-test")
+    other = signup(client, "Other Keys Co", "owner@other-keys.example.com")
+    a_live = _ingested(client, org, q)
+    a_test = _ingested(client, org, q, env="test")
+    _ingested(client, other, q)
+    _ingested(client, other, q, env="test")
 
-    live = run(search_knowledge(q, top_k=10, organization_id="ORG-A", environment="production"))
-    test = run(search_knowledge(q, top_k=10, organization_id="ORG-A", environment="test"))
-    assert {r["chunk_id"] for r in live} == {"a-live", "a-legacy"}
-    assert {r["chunk_id"] for r in test} == {"a-test"}
+    async def find(env):
+        async with session_factory() as db:
+            return await search_knowledge(q, top_k=10, organization_id=org["organization_id"],
+                                          environment=env, db=db)
+
+    assert {r["document_id"] for r in run(find("production"))} == {a_live["id"]}
+    assert {r["document_id"] for r in run(find("test"))} == {a_test["id"]}
 
 
-def test_v1_knowledge_search_uses_key_environment(client, org, real_qdrant):
+def test_v1_knowledge_search_uses_key_environment(client, org):
     q = "reset my password"
-    real_qdrant(q, organization_id=org["organization_id"], environment="production", chunk_id="live")
-    real_qdrant(q, organization_id=org["organization_id"], environment="test", chunk_id="test")
-    real_qdrant(q, organization_id="ORG-OTHER", environment="test", chunk_id="other")
+    live = _ingested(client, org, q)
+    test = _ingested(client, org, q, env="test")
+    other = signup(client, "Other Env Co", "owner@other-env.example.com")
+    _ingested(client, other, q, env="test")
 
-    for env, expected in (("test", {"test"}), ("production", {"live"})):
+    for env, expected in (("test", {test["id"]}), ("production", {live["id"]})):
         key = make_key(client, org, env=env, scopes=["knowledge:read"], name=env)["key"]
         r = client.post("/v1/knowledge/search", json={"query": q, "top_k": 10}, headers=K(key))
         assert r.status_code == 200
-        assert {x["chunk_id"] for x in r.json()["results"]} == expected
+        assert {x["document_id"] for x in r.json()["results"]} == expected
 
 
-def test_document_vector_delete_targets_payload_fields(real_qdrant):
+def test_document_vector_delete_targets_payload_fields(client, org, knowledge_index):
     """Regression: deletes used bare keys and removed nothing."""
+    from qdrant_client.models import FieldCondition, Filter, MatchValue
+
     from app.services import rag_service
 
-    real_qdrant("doc text", organization_id="ORG-A", document_id="DOC-1", chunk_id="c1")
-    store = rag_service.get_vector_store()
-    with patch("app.services.rag_service.get_qdrant_client", return_value=store.client), \
-         patch("app.services.rag_service.COLLECTION_NAME", "kb"):
-        run(rag_service.delete_document_vectors("DOC-1", "ORG-A"))
-    assert run(rag_service.search_knowledge("doc text", organization_id="ORG-A")) == []
+    doc = _ingested(client, org, "doc text")
+
+    def count():
+        flt = Filter(must=[FieldCondition(key="metadata.document_id", match=MatchValue(value=doc["id"]))])
+        return knowledge_index.client.count(knowledge_index.collection, count_filter=flt, exact=True).count
+
+    assert count() == 1
+    run(rag_service.delete_document_vectors(doc["id"], org["organization_id"]))
+    assert count() == 0
 
 
 # ══════════════════════════════════════════════════════════════════════════════

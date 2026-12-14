@@ -5,10 +5,10 @@ from sqlalchemy import select
 
 from app.background.celery_app import celery_app
 from app.db.database import SessionLocal
-from app.db.models import AIRunORM, EmailIntegrationORM, KnowledgeDocumentORM, KnowledgeIngestionJobORM, KnowledgeSourceORM, UsageRecordORM, UsageEventORM
+from app.db.models import AIRunORM, EmailIntegrationORM, UsageRecordORM, UsageEventORM
 from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
-from app.services import rag_service
+from app.core import knowledge_policy as kp
 
 
 async def _process_ai_run_async(ai_run_id: str) -> dict:
@@ -24,62 +24,25 @@ async def _process_ai_run_async(ai_run_id: str) -> dict:
         return await process_ai_run(db, ai_run_id)
 
 
-async def _process_document_ingestion_async(job_id: str) -> dict:
+async def _process_document_ingestion_async(job_id: str):
+    from app.services import knowledge_service
+
     async with SessionLocal() as db:
-        job_result = await db.execute(select(KnowledgeIngestionJobORM).where(KnowledgeIngestionJobORM.id == job_id))
-        job = job_result.scalar_one_or_none()
-        if not job:
-            return {"error": "Ingestion job not found"}
+        return await knowledge_service.run_ingestion_job(db, job_id, allow_auto_retry=True)
 
-        doc_result = await db.execute(select(KnowledgeDocumentORM).where(KnowledgeDocumentORM.id == job.document_id))
-        doc = doc_result.scalar_one_or_none()
-        if not doc:
-            job.status = "failed"
-            job.error = "Document not found"
-            job.started_at = datetime.now(UTC).replace(tzinfo=None)
-            job.completed_at = datetime.now(UTC).replace(tzinfo=None)
-            await db.commit()
-            return {"error": "Document not found"}
 
-        source_name = ""
-        if doc.source_id:
-            src_result = await db.execute(select(KnowledgeSourceORM).where(KnowledgeSourceORM.id == doc.source_id))
-            source = src_result.scalar_one_or_none()
-            source_name = source.name if source else ""
+async def _cleanup_knowledge_document_async(document_id: str) -> str:
+    from app.services import knowledge_service
 
-        now = datetime.now(UTC).replace(tzinfo=None)
-        try:
-            job.status = "running"
-            job.started_at = now
-            doc.status = "ingesting"
-            await db.commit()
+    async with SessionLocal() as db:
+        return await knowledge_service.cleanup_document(db, document_id)
 
-            result = await rag_service.ingest_document_file(
-                db,
-                doc.storage_path,
-                doc.title,
-                doc.id,
-                doc.organization_id,
-                source_name,
-                environment=doc.environment,
-            )
 
-            doc.status = "ingested"
-            doc.error_message = None
-            job.status = "completed"
-            job.completed_at = datetime.now(UTC).replace(tzinfo=None)
-            job.chunks_created = result.get("ingested", 0)
-            job.metadata_json = result
-            await db.commit()
-            return {"status": "completed", "job_id": job.id, "result": result}
-        except Exception as exc:
-            doc.status = "failed"
-            doc.error_message = str(exc)
-            job.status = "failed"
-            job.error = str(exc)
-            job.completed_at = datetime.now(UTC).replace(tzinfo=None)
-            await db.commit()
-            return {"status": "failed", "job_id": job.id, "error": str(exc)}
+async def _knowledge_maintenance_async() -> dict:
+    from app.services import knowledge_service
+
+    async with SessionLocal() as db:
+        return await knowledge_service.run_maintenance(db)
 
 
 @celery_app.task(
@@ -113,13 +76,34 @@ def process_ai_run_task(self, ai_run_id: str):
 @celery_app.task(
     name="app.background.tasks.process_document_ingestion_task",
     bind=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_jitter=True,
-    max_retries=3,
+    acks_late=True,
+    # Hard stop shortly after the in-process timeout (knowledge_policy).
+    time_limit=kp.PROCESSING_TIMEOUT_SECONDS + 120,
 )
 def process_document_ingestion_task(self, job_id: str):
-    return asyncio.run(_process_document_ingestion_async(job_id))
+    """Run one ingestion job.
+
+    Retries are decided by ``knowledge_service`` (transient failures only, at
+    most ``MAX_AUTO_RETRIES``, exponential backoff); the job is back in
+    ``queued`` before the retry is scheduled, and a run starts only after an
+    atomic queued→processing claim, so duplicate deliveries do nothing.
+    """
+    outcome = asyncio.run(_process_document_ingestion_async(job_id))
+    if outcome.retry_in is not None:
+        raise self.retry(countdown=outcome.retry_in, max_retries=kp.MAX_AUTO_RETRIES + 1)
+    return {"status": outcome.status, "job_id": job_id, "error_code": outcome.error_code}
+
+
+@celery_app.task(name="app.background.tasks.cleanup_knowledge_document_task")
+def cleanup_knowledge_document_task(document_id: str):
+    """Retry the external cleanup of a ``deleting`` document (idempotent)."""
+    return {"document_id": document_id, "status": asyncio.run(_cleanup_knowledge_document_async(document_id))}
+
+
+@celery_app.task(name="app.background.tasks.knowledge_maintenance_task")
+def knowledge_maintenance_task():
+    """Stale jobs, due cleanups, stale indexes, expired version files, closure purges."""
+    return asyncio.run(_knowledge_maintenance_async())
 
 
 async def _poll_all_gmail_async() -> dict:

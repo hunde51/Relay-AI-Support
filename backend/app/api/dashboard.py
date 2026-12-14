@@ -127,7 +127,7 @@ async def get_developer_overview(
     docs_rows = (
         await db.execute(
             select(KnowledgeDocumentORM.status, func.count().label("cnt"))
-            .where(KnowledgeDocumentORM.organization_id == org_id)
+            .where(KnowledgeDocumentORM.organization_id == org_id, KnowledgeDocumentORM.status != "deleted")
             .group_by(KnowledgeDocumentORM.status)
         )
     ).all()

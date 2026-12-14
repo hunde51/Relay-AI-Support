@@ -235,3 +235,83 @@ def test_concurrent_rotation_of_one_key_issues_one_replacement():
         assert await _count(factory, ApiKeyORM, ApiKeyORM.rotated_from_key_id == key["id"]) == 1
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Knowledge ingestion jobs (doc 13) ────────────────────────────────────────
+
+def _queued_dispatch(monkeypatch):
+    """Pretend a Celery broker accepted each job, so jobs stay queued."""
+    sent = []
+    monkeypatch.setattr("app.services.knowledge_service.dispatch",
+                        lambda job_id, countdown=None: sent.append(job_id) or True)
+    return sent
+
+
+async def _upload(client, owner, content: bytes, name="doc.txt"):
+    r = await client.post("/knowledge/documents/upload", files={"file": (name, content, "text/plain")},
+                          headers=_bearer(owner))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_concurrent_ingest_requests_create_one_job(monkeypatch):
+    from app.models.knowledge import KnowledgeIngestionJobORM
+
+    sent = _queued_dispatch(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "KB Jobs", "owner@kb-jobs.example.com")).json()
+        doc = await _upload(client, owner, b"Concurrent ingestion on PostgreSQL.")
+        results = await asyncio.gather(*[
+            client.post(f"/knowledge/documents/{doc['id']}/ingest", headers=_bearer(owner))
+            for _ in range(CONCURRENCY)
+        ])
+        assert all(r.status_code == 200 for r in results), [r.text for r in results]
+        assert len({r.json()["job_id"] for r in results}) == 1
+        assert await _count(factory, KnowledgeIngestionJobORM,
+                            KnowledgeIngestionJobORM.document_id == doc["id"]) == 1
+        assert len(sent) == 1  # one Celery message
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_replacements_accept_one_version(monkeypatch):
+    from app.models.knowledge import KnowledgeDocumentVersionORM
+
+    _queued_dispatch(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "KB Versions", "owner@kb-versions.example.com")).json()
+        doc = await _upload(client, owner, b"Version one on PostgreSQL.")
+        results = await asyncio.gather(*[
+            client.post(f"/knowledge/documents/{doc['id']}/versions",
+                        files={"file": (f"v{i}.txt", f"Replacement number {i}".encode(), "text/plain")},
+                        headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(202) == 1 and codes.count(409) == CONCURRENCY - 1, codes
+        assert await _count(factory, KnowledgeDocumentVersionORM,
+                            KnowledgeDocumentVersionORM.document_id == doc["id"]) == 2
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_workers_run_a_job_once(monkeypatch):
+    from app.services import knowledge_service as ks
+
+    _queued_dispatch(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "KB Workers", "owner@kb-workers.example.com")).json()
+        doc = await _upload(client, owner, b"Two workers, one job.")
+        job_id = (await client.post(f"/knowledge/documents/{doc['id']}/ingest", headers=_bearer(owner))).json()["job_id"]
+
+        async def worker():
+            async with factory() as db:
+                return await ks.run_ingestion_job(db, job_id)
+
+        outcomes = await asyncio.gather(*[worker() for _ in range(4)])
+        assert sorted(o.status for o in outcomes) == ["completed", "skipped", "skipped", "skipped"]
+
+    asyncio.run(_with_temp_database(body))

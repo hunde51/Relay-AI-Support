@@ -1,8 +1,15 @@
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.ai_engine.vector_store import get_embeddings, VECTOR_SIZE
 from app.services.rag_service import _content_hash, search_knowledge
+
+
+def _live(document_id="D1", index_id="ING-1"):
+    """Pretend one live index exists (search only queries live index builds)."""
+    info = {"document_id": document_id, "version_id": "KDV-1", "version_number": 1, "title": "T",
+            "source_id": "SRC-1", "source_name": "S"}
+    return patch("app.services.rag_service.live_indexes", AsyncMock(return_value={index_id: info}))
 
 
 class TestEmbeddingModel:
@@ -32,11 +39,12 @@ async def test_search_knowledge_filters_by_org():
     mock_store = MagicMock()
     mock_store.similarity_search_with_score.return_value = []
 
-    with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+    with patch("app.services.rag_service.get_vector_store", return_value=mock_store), _live():
         results = await search_knowledge(
             query="test query",
             top_k=4,
             organization_id="org-123",
+            db=MagicMock(),
         )
 
     assert results == []
@@ -54,16 +62,20 @@ async def test_search_knowledge_applies_score_threshold():
 
     mock_store = MagicMock()
     mock_store.similarity_search_with_score.return_value = [
-        (Document(page_content="low relevance", metadata={"chunk_id": "c1", "source": "s1", "organization_id": "org-1"}), 0.3),
-        (Document(page_content="high relevance", metadata={"chunk_id": "c2", "source": "s2", "organization_id": "org-1"}), 0.85),
-        (Document(page_content="medium relevance", metadata={"chunk_id": "c3", "source": "s3", "organization_id": "org-1"}), 0.6),
+        (Document(page_content="low relevance", metadata={"chunk_id": "c1", "source": "s1", "organization_id": "org-1",
+                                                           "document_id": "D1", "index_id": "ING-1"}), 0.3),
+        (Document(page_content="high relevance", metadata={"chunk_id": "c2", "source": "s2", "organization_id": "org-1",
+                                                            "document_id": "D1", "index_id": "ING-1"}), 0.85),
+        (Document(page_content="medium relevance", metadata={"chunk_id": "c3", "source": "s3", "organization_id": "org-1",
+                                                              "document_id": "D1", "index_id": "ING-1"}), 0.6),
     ]
 
-    with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+    with patch("app.services.rag_service.get_vector_store", return_value=mock_store), _live():
         results = await search_knowledge(
             query="test",
             organization_id="org-1",
             score_threshold=0.5,
+            db=MagicMock(),
         )
 
     assert len(results) == 2
@@ -92,8 +104,8 @@ async def test_search_knowledge_scoped_filter_always_applied():
     mock_store = MagicMock()
     mock_store.similarity_search_with_score.return_value = []
 
-    with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
-        await search_knowledge(query="test", organization_id="ORG-A")
+    with patch("app.services.rag_service.get_vector_store", return_value=mock_store), _live():
+        await search_knowledge(query="test", organization_id="ORG-A", db=MagicMock())
 
     call_args = mock_store.similarity_search_with_score.call_args
     assert call_args is not None
@@ -148,13 +160,10 @@ class TestChecksumSkip:
 
     def test_reingest_same_file_checksum_skip(self, client, monkeypatch):
         headers = _signup_headers(client, "checksum2@example.com")
-        # Mock the actual ingestion so we don"t need Qdrant
-        async def mock_ingest(*args, **kwargs):
-            return {"ingested": 1, "skipped": 0, "document_id": args[3] if len(args) > 3 else kwargs.get("document_id", "doc-1")}
-        monkeypatch.setattr("app.services.rag_service.ingest_document_file", mock_ingest)
+        # Ingestion runs the real pipeline against the in-memory index (conftest).
 
         # Create a source to reuse
-        src = client.post("/knowledge/sources", params={"name": "ChecksumTest", "source_type": "manual_upload"}, headers=headers)
+        src = client.post("/knowledge/sources", params={"name": "ChecksumTest", "source_type": "file_upload"}, headers=headers)
         assert src.status_code == 201
         source_id = src.json()["id"]
 
