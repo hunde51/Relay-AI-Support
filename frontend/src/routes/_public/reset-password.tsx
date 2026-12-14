@@ -67,7 +67,7 @@ function ResetPasswordPage() {
     e.preventDefault();
     setServerError(null);
 
-    const pErr = password.length < 8 ? "Password must be at least 8 characters." : undefined;
+    const pErr = password.length < 12 ? "Password must be at least 12 characters." : undefined;
     const cErr = confirmPassword !== password ? "Passwords do not match." : undefined;
     setPasswordError(pErr);
     setConfirmError(cErr);
@@ -130,9 +130,9 @@ function ResetPasswordPage() {
             label="New password"
             value={password}
             onChange={setPassword}
-            placeholder="At least 8 characters"
+            placeholder="At least 12 characters"
             autoComplete="new-password"
-            hint="Use at least 8 characters."
+            hint="Use at least 12 characters."
             error={passwordError}
           />
 

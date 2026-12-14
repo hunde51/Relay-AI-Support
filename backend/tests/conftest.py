@@ -180,3 +180,14 @@ def make_org(session_factory: async_sessionmaker):
         return org_id
 
     return _create
+
+
+# ── Login throttle isolation ─────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _reset_login_rate_limiter():
+    """Each test starts with no failed-login counters or lockouts."""
+    from app.core.login_rate_limit import get_login_rate_limiter
+    get_login_rate_limiter().clear_local_state()
+    yield
+    get_login_rate_limiter().clear_local_state()

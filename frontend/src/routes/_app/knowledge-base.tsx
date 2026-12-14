@@ -3,6 +3,7 @@ import { BookOpen, Search, Upload, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { authFetch } from "@/lib/api/client";
 import {
   useKBDocuments,
   useKBSources,
@@ -85,7 +86,7 @@ function KB() {
     if (token) headers["Authorization"] = `Bearer ${token}`;
 
     try {
-      const res = await fetch(`${BASE}/knowledge/documents/upload`, {
+      const res = await authFetch(`${BASE}/knowledge/documents/upload`, {
         method: "POST",
         headers,
         body: form,

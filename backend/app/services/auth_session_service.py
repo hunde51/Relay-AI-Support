@@ -192,8 +192,10 @@ async def rotate_refresh_token(db: AsyncSession, raw: str) -> tuple[UserORM, Iss
     )
     if consumed.rowcount != 1:
         # Lost the race: someone else presented the same token at the same time.
+        # rollback() expires loaded instances, so capture the id first.
+        owner_id = record.user_id
         await db.rollback()
-        await revoke_all_sessions(db, record.user_id)
+        await revoke_all_sessions(db, owner_id)
         await db.commit()
         raise SessionError(401, "refresh_token_reused", "Your session has ended. Please sign in again.")
 

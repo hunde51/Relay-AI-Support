@@ -49,12 +49,15 @@ def upgrade() -> None:
             "Migration aborted: duplicate user emails exist across organizations.\n"
             "Global email uniqueness cannot be applied without resolving them.\n"
             f"{lines}\n"
-            "Resolution options (manual, by an operator):\n"
-            "  1. Deactivate the duplicate accounts that should no longer authenticate\n"
-            "     (UPDATE users SET is_active = false WHERE id IN (...)), or\n"
-            "  2. Rename the obsolete duplicate's email to a placeholder value, or\n"
-            "  3. Remove the accounts entirely if they hold no data.\n"
-            "No records were modified by this migration."
+            "The check is case/whitespace-insensitive and includes INACTIVE accounts,\n"
+            "so deactivating a duplicate alone does not resolve it.\n"
+            "Resolution options (manual, by an operator), per duplicate group:\n"
+            "  1. Keep one account; give each obsolete duplicate a unique placeholder\n"
+            "     email and deactivate it, e.g.\n"
+            "     UPDATE users SET email = 'retired+' || id || '@invalid.local',\n"
+            "                      is_active = false WHERE id IN (...); or\n"
+            "  2. Delete obsolete duplicates that own no data (an operator decision).\n"
+            "Then re-run the migration. No records were modified by this migration."
         )
 
     # ── 2. Normalize existing emails in place (trim + lowercase) ───────────

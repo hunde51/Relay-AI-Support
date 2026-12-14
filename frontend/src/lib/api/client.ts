@@ -41,11 +41,126 @@ export function getApiErrorMessage(err: unknown, fallback = "Something went wron
   return fallback;
 }
 
+// ── Portal session (short-lived access token + rotating refresh token) ──────
+
+const TOKEN_KEY = "VITE_CURRENT_USER_TOKEN";
+export const REFRESH_TOKEN_KEY = "VITE_CURRENT_USER_REFRESH_TOKEN";
+/** Fired on window when the refresh token is rejected and the session is over. */
+export const SESSION_ENDED_EVENT = "relayai:session-ended";
+const SESSION_STORAGE_KEYS = [
+  TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  "VITE_CURRENT_USER_ID",
+  "VITE_CURRENT_USER_ORG",
+  "VITE_CURRENT_USER_ROLE",
+];
+
+function storedAccessToken(): string | undefined {
+  if (typeof window === "undefined") return import.meta.env.VITE_CURRENT_USER_TOKEN;
+  return localStorage.getItem(TOKEN_KEY) ?? import.meta.env.VITE_CURRENT_USER_TOKEN;
+}
+
+export function clearStoredSession(): void {
+  if (typeof window === "undefined") return;
+  for (const key of SESSION_STORAGE_KEYS) localStorage.removeItem(key);
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+/**
+ * Exchange the stored refresh token for a new pair. Single-flight inside the
+ * tab, and serialised across tabs with the Web Locks API so two tabs never
+ * present the same refresh token (the server treats that as token theft).
+ */
+export function refreshAccessToken(failedToken: string | null): Promise<string | null> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (refreshInFlight) return refreshInFlight;
+  const run = () => performRefresh(failedToken);
+  const locks = "locks" in navigator ? navigator.locks : undefined;
+  // locks.request resolves with the callback's resolved value at runtime.
+  const pending: Promise<string | null> = locks
+    ? (locks.request("relayai-auth-refresh", run) as unknown as Promise<string | null>)
+    : run();
+  const flight = pending.finally(() => {
+    refreshInFlight = null;
+  });
+  refreshInFlight = flight;
+  return flight;
+}
+
+async function performRefresh(failedToken: string | null): Promise<string | null> {
+  // Another tab may have refreshed while this one waited for the lock.
+  const current = localStorage.getItem(TOKEN_KEY);
+  if (current && current !== failedToken) return current;
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return null;
+
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  } catch {
+    return null; // offline: keep the session, the caller sees the original 401
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      clearStoredSession();
+      window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
+    }
+    return null;
+  }
+  const body = (await response.json()) as LoginResponse;
+  localStorage.setItem(TOKEN_KEY, body.access_token);
+  if (body.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, body.refresh_token);
+  return body.access_token;
+}
+
+function isAuthEndpoint(input: RequestInfo | URL): boolean {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  return url.includes("/auth/");
+}
+
+/** fetch() with the portal bearer token, refreshing once on 401. */
+export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const send = (token: string | undefined | null) => {
+    const headers = new Headers(init?.headers as HeadersInit);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return fetch(input, { ...(init ?? {}), headers });
+  };
+  const token = storedAccessToken();
+  const response = await send(token);
+  if (response.status !== 401 || !token || typeof window === "undefined" || isAuthEndpoint(input)) {
+    return response;
+  }
+  const fresh = await refreshAccessToken(token);
+  return fresh ? send(fresh) : response;
+}
+
+/** Best-effort server-side logout; reads the stored tokens synchronously. */
+async function revokeStoredSession(allSessions = false): Promise<void> {
+  if (typeof window === "undefined") return;
+  const token = localStorage.getItem(TOKEN_KEY);
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!token && !refreshToken) return;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  try {
+    await fetch(`${BASE}/auth/logout`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ refresh_token: refreshToken ?? undefined, all_sessions: allSessions }),
+      keepalive: true,
+    });
+  } catch {
+    // Local sign-out proceeds regardless; the refresh session expires on its own.
+  }
+}
+
 async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers as HeadersInit);
-  const token = typeof window !== "undefined" ? (localStorage.getItem("VITE_CURRENT_USER_TOKEN") ?? import.meta.env.VITE_CURRENT_USER_TOKEN) : import.meta.env.VITE_CURRENT_USER_TOKEN;
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(input, { ...(init ?? {}), headers });
+  const response = await authFetch(input, init);
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, body);
   return body as T;
@@ -277,6 +392,8 @@ export type InviteAcceptResponse = {
   user_id: string;
   organization_id: string;
   role: string;
+  refresh_token?: string;
+  expires_in?: number;
 };
 
 export type ApiRequestLog = {
@@ -324,6 +441,8 @@ export type SignupResponse = {
   access_token: string;
   token_type: string;
   role?: string;
+  refresh_token?: string;
+  expires_in?: number;
 };
 
 export type LoginRequest = {
@@ -337,6 +456,8 @@ export type LoginResponse = {
   user_id: string;
   organization_id: string;
   role: string;
+  refresh_token?: string;
+  expires_in?: number;
 };
 
 export const api = {
@@ -369,6 +490,7 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
+    logout: (allSessions = false): Promise<void> => revokeStoredSession(allSessions),
   },
 
   tickets: {

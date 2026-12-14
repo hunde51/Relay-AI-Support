@@ -41,6 +41,7 @@ function LoginPage() {
       const res = await api.auth.login({ email: email.trim(), password });
       auth.login({
         token: res.access_token,
+        refreshToken: res.refresh_token,
         userId: res.user_id,
         organizationId: res.organization_id,
         role: res.role,

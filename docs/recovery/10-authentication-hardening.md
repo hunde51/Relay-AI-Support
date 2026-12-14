@@ -61,6 +61,65 @@ and per-stage progress. Status lines are updated only after the stage's tests pa
 |---|---|
 | A — Identity & validation | ✅ done — `core/identity.py` validators + `core/errors.py` envelope; signup/login/forgot/reset/invitations normalized; invitations to an email registered in any org → 409; migration `a6b7…` corrected (duplicate check before normalization, `refresh_sessions.updated_at`). 20 existing tests updated **only** to use ≥12-char fixture passwords. Suite: 307 passed, 9 skipped. |
 | B — Authentication business rules | ✅ done — login: generic `401 invalid_credentials` (unknown email runs a dummy bcrypt verify; > 72-byte input rejected, never truncated); org loaded **after** credentials verify → missing org 401, suspended `403 organization_suspended`, no tokens. Signup: email + slug pre-checks, `IntegrityError` → rollback → `409 email_already_registered` / `409 organization_exists` (classified by constraint name, first message line only; never echoed). Other failures → generic `500 signup_failed`, logged. Tests: `test_auth_business_rules.py` (12, race window injected via `before_flush`) + opt-in `test_auth_postgres_concurrency.py` (8 truly concurrent signups on a throwaway PG database: exactly one 201, all 14 losers went through the IntegrityError path). Suite: 319 passed, 11 skipped (the 2 PG tests skip unless `RELAYAI_TEST_PG_URL` is set). |
-| C — Session security | pending |
-| D — Login protection | pending |
-| E — Full regression & migration verification | pending |
+| C — Session security | ✅ done — `services/auth_session_service.py` is the single issuer: access JWT (`typ=access`, `ver`, `sid`, TTL `ACCESS_TOKEN_TTL_MINUTES`) + opaque refresh token (SHA-256 stored). `AuthMiddleware` only accepts `typ=access`; `require_portal_user` rejects missing/stale `ver` (`401 session_revoked`) using the row it already loads — no new per-request query. `_make_jwt` (8 h, unversioned) removed; login / signup (same transaction) / invite-accept return additive `refresh_token` + `expires_in`; `/auth/token` (dev) carries `ver`, no refresh. New `POST /auth/refresh`, `POST /auth/logout` (204). Password reset revokes all sessions + bumps version. **Bug caught by the PG concurrency test and fixed:** the lost-race branch read an attribute after `rollback()` (instances expire) → 500; now captured before rollback. Tests: `test_auth_sessions.py` (21) + PG concurrent-refresh test (exactly one rotation; duplicates revoke everything). Suite: 340 passed, 12 skipped. **Deploy note:** pre-existing 8 h tokens stop working → users sign in once. |
+| D — Login protection | ✅ done — `core/login_rate_limit.py`: key SHA-256(email ␀ IP) (no raw email in Redis); one Lua script per failure (INCR → EXPIRE on first → at limit SET lock EX + DEL counter); lock checked **before** any password work → `429 too_many_login_attempts` + `Retry-After`; unknown emails and > 72-byte passwords count; counter cleared once credentials verify. Redis errors → same policy in-process + 30 s back-off (no fail-open, no fail-closed, no per-call timeout); memory locks stay honoured after Redis recovers; all keys carry TTLs. IP = `request.client.host` (uvicorn only trusts `X-Forwarded-For` from 127.0.0.1 by default → not spoofable; test proves it). Tests: `test_auth_rate_limit.py` — 14 always-on + 4 opt-in live-Redis (`RELAYAI_TEST_REDIS_URL`: cross-worker sharing, exactly-once lock under 5 concurrent failures, TTL expiry, endpoint via real Redis). Suite: 354 passed, 16 skipped. |
+| E — Full regression & migration verification | ✅ done — full suite with live PostgreSQL + Redis opt-ins: **361 passed, 9 skipped** (skips = pre-existing Docker-infra tests). Migration verified on a throwaway PostgreSQL DB (see §5). Frontend: refresh-on-401 (single-flight + Web Locks), refresh token stored, server-side logout, 12-char password hints; `tsc` = the 4 pre-existing errors only; eslint: no new non-formatting findings (one prettier indentation hit on an added line in `accept-invite.tsx`, matching that block's existing unformatted indentation). Migration diagnostic corrected (its option 1 "deactivate" would not have unblocked it — inactive rows are covered by the index). |
+
+## 4. API changes (all additive except where noted)
+
+| Endpoint | Change |
+|---|---|
+| `POST /auth/login` | Adds `refresh_token`, `expires_in`. Errors: `401 invalid_credentials`, `403 organization_suspended`, `429 too_many_login_attempts` (+ `Retry-After`). |
+| `POST /organizations` | Adds `refresh_token`, `expires_in`. Errors: `409 email_already_registered`, `409 organization_exists`, `422 invalid_email` / `invalid_password`; other failures `500 signup_failed` (was a plain string). |
+| `POST /invitations` | `409 email_already_registered` if the email exists in **any** organization; `422 invalid_email`. |
+| `POST /invitations/accept` | Adds `refresh_token`, `expires_in`; password policy 12 chars / 72 bytes (was 6); `409 email_already_registered`. |
+| `POST /auth/reset-password` | Policy 12 chars / 72 bytes (was 8); revokes all sessions and outstanding access tokens. |
+| `POST /auth/refresh` | **New.** `{refresh_token}` → new pair. `401 invalid_refresh_token` / `refresh_token_expired` / `refresh_token_reused`, `403 organization_suspended`. |
+| `POST /auth/logout` | **New.** Bearer and/or `{refresh_token, all_sessions}` → `204`; `401` only when no credential at all. |
+| `POST /auth/token` (dev only) | Token now carries `ver`/`typ`; `expires_in` added; no refresh token. |
+| All portal routes | **Behaviour change:** access tokens live 15 min (was 8 h); tokens without `typ=access` + current `ver` → 401 `session_revoked`. Pre-existing tokens stop working at deploy. |
+
+Error bodies: `{"detail": {"code", "message", "field_errors", "request_id"}}`.
+
+## 5. Migration `a6b7c8d9e0f1` verification (throwaway PostgreSQL database, dropped afterwards)
+
+1. `upgrade e5f6a7b8c9d0`; seeded one messy email (`'  Mixed@Case.COM '`) and one cross-org case-variant duplicate (one row inactive).
+2. `upgrade head` **aborted** with the diagnostic; `alembic_version`, schema and every email unchanged.
+3. Applied the documented resolution `UPDATE`; `upgrade head` succeeded; emails normalized; `token_version = 0`; all indexes present; a cross-org duplicate insert is rejected by `ix_users_email_unique`.
+4. `alembic check`: no drift for `users` / `refresh_sessions` (one pre-existing, unrelated drift: `ix_api_request_logs_request_id`).
+5. `downgrade -1` removed `token_version` + `refresh_sessions`, kept all users; `upgrade head` again succeeded.
+
+The dev database (`341393ab628f`) was only read, never migrated.
+
+## 6. Configuration
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ACCESS_TOKEN_TTL_MINUTES` | 15 | Validated 1–30. |
+| `REFRESH_TOKEN_TTL_DAYS` | 7 | Sliding: each rotation issues a fresh 7-day session. |
+| `LOGIN_MAX_FAILED_ATTEMPTS` | 5 | ≥ 1. |
+| `LOGIN_FAILURE_WINDOW_SECONDS` | 900 | ≥ 1. |
+| `LOGIN_LOCKOUT_SECONDS` | 900 | ≥ 1. |
+| `REDIS_URL` | unset | Existing variable. Unset/unreachable → per-process throttle (limit is per worker). |
+
+Opt-in test variables: `RELAYAI_TEST_PG_URL` (a server URL whose role may `CREATE DATABASE`; a temporary database is created and dropped) and `RELAYAI_TEST_REDIS_URL` (use a spare DB index, e.g. `/15`; keys use a random prefix and are deleted).
+
+## 7. Deployment
+
+1. Back up the database.
+2. Check for duplicates first (read-only): `SELECT lower(trim(email)), count(*) FROM users GROUP BY 1 HAVING count(*) > 1;` — resolve any rows per the migration's diagnostic.
+3. `alembic upgrade head` (the backend image already does this at start-up).
+4. Set `REDIS_URL` for every backend worker so the throttle is shared.
+5. Deploy backend and frontend together (the frontend needs `/auth/refresh`). Every signed-in portal user must sign in once (old 8-hour tokens are rejected).
+6. If a reverse proxy is ever placed in front of the backend, configure uvicorn `--forwarded-allow-ips` for it only, otherwise every client shares the proxy's IP in the throttle key.
+
+## 8. Known limitations (not addressed in this step)
+
+- WebSockets check the JWT signature at connect time but not `ver`/`typ`; a revoked access token can open a socket until it expires (≤ 15 min). The frontend WebSocket hooks currently send no token at all (pre-existing).
+- Tokens are stored in `localStorage` (XSS-readable); moving to httpOnly cookies is a larger change.
+- No MFA; platform-admin login is not throttled by this limiter.
+- Expired/revoked `refresh_sessions` rows are not purged (needs a periodic cleanup job).
+- Without Redis the throttle is per worker process (2 workers → up to 2× attempts).
+- Logout of one device bumps `token_version`, so other devices transparently refresh once.
+- Concurrent refresh from two tabs is serialised with the Web Locks API; browsers without it may occasionally trigger reuse detection and sign the user out.
+- `RateLimitMiddleware`'s Redis path remains dead (`aioredis` not installed) — pre-existing.

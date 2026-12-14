@@ -44,8 +44,8 @@ function SignupPage() {
       next.email = "Enter a valid work email address.";
     }
     if (!companyName.trim()) next.companyName = "Enter your company name.";
-    if (password.length < 8) {
-      next.password = "Password must be at least 8 characters.";
+    if (password.length < 12) {
+      next.password = "Password must be at least 12 characters.";
     }
     return next;
   };
@@ -67,6 +67,7 @@ function SignupPage() {
       });
       auth.login({
         token: res.access_token,
+        refreshToken: res.refresh_token,
         userId: res.user_id,
         organizationId: res.organization_id,
         role: res.role ?? "admin",
@@ -164,9 +165,9 @@ function SignupPage() {
           label="Password"
           value={password}
           onChange={setPassword}
-          placeholder="At least 8 characters"
+          placeholder="At least 12 characters"
           autoComplete="new-password"
-          hint="Use at least 8 characters."
+          hint="Use at least 12 characters."
           error={errors.password}
         />
 

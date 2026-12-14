@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import api_error
+from app.core.login_rate_limit import get_login_rate_limiter
 from app.core.identity import (
     IdentityValidationError,
     normalize_email,
@@ -33,6 +34,7 @@ _dummy_hash: str | None = None
 
 INVALID_CREDENTIALS_MESSAGE = "Invalid email or password"
 SUSPENDED_MESSAGE = "This account has been suspended. Contact support for assistance."
+TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed sign-in attempts. Please try again later."
 
 
 def _hash_password(password: str) -> str:
@@ -201,18 +203,36 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
         return api_error(request, 401, "invalid_credentials", INVALID_CREDENTIALS_MESSAGE)
 
     email = normalize_email(req.email)
+    if not email:
+        raise _invalid()
+
+    limiter = get_login_rate_limiter()
+    client_ip = request.client.host if request.client else None
+    retry_after = await limiter.locked_for(email, client_ip)
+    if retry_after:
+        # Checked before any password work: a locked pair learns nothing more.
+        raise api_error(request, 429, "too_many_login_attempts", TOO_MANY_ATTEMPTS_MESSAGE,
+                        headers={"Retry-After": str(retry_after)})
+
+    async def _failed():
+        await limiter.register_failure(email, client_ip)
+        return _invalid()
+
     # bcrypt would silently truncate anything past 72 bytes; such a password can
     # never have been set under the current policy, so reject it generically.
-    if not email or not req.password or password_exceeds_bcrypt_limit(req.password):
-        raise _invalid()
+    if not req.password or password_exceeds_bcrypt_limit(req.password):
+        raise await _failed()
 
     result = await db.execute(select(UserORM).where(UserORM.email == email, UserORM.is_active == True))  # noqa: E712
     user = result.scalar_one_or_none()
     if not user or not user.password_hash:
         _burn_password_check(req.password)
-        raise _invalid()
+        raise await _failed()
     if not _verify_password(req.password, user.password_hash):
-        raise _invalid()
+        raise await _failed()
+
+    # Credentials proven: clear the failure counter for this (account, IP).
+    await limiter.reset(email, client_ip)
 
     # Organization status is checked only after the credentials are proven, so
     # suspension state is never disclosed to someone who doesn't know the password.

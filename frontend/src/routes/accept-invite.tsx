@@ -28,12 +28,13 @@ function AcceptInvitePage() {
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
   const handleAccept = () => {
-    if (!name.trim() || password.length < 6) return;
+    if (!name.trim() || password.length < 12) return;
     setAcceptError(null);
     acceptInvite.mutate({ token, name: name.trim(), password }, {
       onSuccess: (data) => {
         login({
           token: data.access_token,
+          refreshToken: data.refresh_token,
           userId: data.user_id,
           organizationId: data.organization_id,
           role: data.role,
@@ -128,7 +129,7 @@ function AcceptInvitePage() {
           <div>
             <label className="text-sm font-medium block mb-1">Password</label>
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
+              placeholder="At least 12 characters"
               className="w-full rounded border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
               onKeyDown={(e) => { if (e.key === "Enter") handleAccept(); }}
             />
@@ -139,7 +140,7 @@ function AcceptInvitePage() {
           )}
 
           <button onClick={handleAccept}
-            disabled={acceptInvite.isPending || !name.trim() || password.length < 6}
+            disabled={acceptInvite.isPending || !name.trim() || password.length < 12}
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50 transition-transform active:scale-[0.98]"
           >
             {acceptInvite.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
