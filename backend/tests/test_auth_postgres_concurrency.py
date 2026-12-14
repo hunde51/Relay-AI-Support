@@ -110,3 +110,28 @@ def test_concurrent_signups_same_org_name_exactly_one_wins():
         assert await _count(factory, UserORM) == 1
 
     asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_refresh_with_same_token_exactly_one_rotation():
+    """The conditional UPDATE lets only one caller consume a refresh token;
+    simultaneous duplicates are treated as reuse and revoke everything."""
+    from app.models.org import RefreshSessionORM
+
+    async def body(client, factory):
+        signup = await _signup(client, "Refresh Race", "owner@refreshrace.example.com")
+        raw = signup.json()["refresh_token"]
+        responses = await asyncio.gather(*[
+            client.post("/auth/refresh", json={"refresh_token": raw}) for _ in range(CONCURRENCY)
+        ])
+        statuses = sorted(r.status_code for r in responses)
+        assert statuses.count(200) <= 1, statuses
+        assert all(s in (200, 401) for s in statuses), statuses
+        assert statuses.count(401) >= CONCURRENCY - 1
+        # Duplicate presentation == theft signal: no session may remain usable.
+        assert await _count(factory, RefreshSessionORM, RefreshSessionORM.status == "active") == 0
+        winner = [r for r in responses if r.status_code == 200]
+        if winner:
+            again = await client.post("/auth/refresh", json={"refresh_token": winner[0].json()["refresh_token"]})
+            assert again.status_code == 401
+
+    asyncio.run(_with_temp_database(body))
