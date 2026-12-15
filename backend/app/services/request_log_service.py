@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.api_request_log import ApiRequestLogORM
 from app.models.base import utc_now
-from app.services.usage_service import increment_api_requests
+from app.services.usage_service import record_api_request_usage
 
 
 async def record_api_request(
@@ -25,7 +25,10 @@ async def record_api_request(
     error_code: str | None = None,
     environment: str | None = None,
 ) -> ApiRequestLogORM:
-    """Persist safe request metadata and increment monthly org API request counter."""
+    """Persist safe request metadata; billable requests count toward ``api_requests`` in the same commit.
+
+    Billable (doc 16): production key, status not 5xx and not 429 (``usage_policy``).
+    """
     entry = ApiRequestLogORM(
         organization_id=organization_id,
         api_key_id=api_key_id,
@@ -36,9 +39,10 @@ async def record_api_request(
         latency_ms=max(0, latency_ms),
         error_code=error_code,
         environment=environment,
+        created_at=utc_now(),
     )
+    await record_api_request_usage(db, entry)
     db.add(entry)
-    await increment_api_requests(db, organization_id)
     await db.commit()
     await db.refresh(entry)
     return entry

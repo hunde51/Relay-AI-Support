@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { CheckCircle2, Circle, Key, BookOpen, Zap, ArrowRight } from "lucide-react";
-import { useApiKeys, useKBDocuments, useRequestHistory } from "@/lib/queries";
+import { useApiKeys, useKBDocuments, useRequestHistory, useUsageSummary } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 interface ChecklistItem {
@@ -16,11 +16,15 @@ interface ChecklistItem {
 export function OnboardingChecklist() {
   const { data: apiKeys = [] } = useApiKeys();
   const { data: kbDocs = [] } = useKBDocuments();
-  const { data: requestPage } = useRequestHistory({ page_size: 1 });
+  const { data: usage } = useUsageSummary();
+  // Request logs are admin-only (doc 16); other roles use this month's request counts.
+  const { data: requestPage } = useRequestHistory({ page_size: 1 }, usage?.costs_visible === true);
 
   const hasKey = apiKeys.some((k) => k.is_active);
   const hasDoc = (kbDocs as unknown[]).length > 0;
-  const hasRequest = (requestPage?.total ?? 0) > 0;
+  const hasRequest =
+    (requestPage?.total ?? 0) > 0 ||
+    (usage?.api_requests ?? 0) + (usage?.test_environment?.api_requests ?? 0) > 0;
 
   const items: ChecklistItem[] = [
     {

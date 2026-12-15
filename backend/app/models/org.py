@@ -86,6 +86,8 @@ class OrganizationSettingsORM(TimestampMixin, Base):
     human_approval_threshold: Mapped[str] = mapped_column(String, default="0.85", nullable=False)
     monthly_ticket_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     api_rate_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Doc 16: billable /v1 requests per calendar month (None = plan default; plans default to unlimited).
+    monthly_api_request_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_knowledge_docs: Mapped[int | None] = mapped_column(Integer, nullable=True)
     settings: Mapped[dict | None] = mapped_column(JSON)
 

@@ -19,15 +19,17 @@ export const Route = createFileRoute("/_app/dashboard")({
 function Dashboard() {
   const { data: apiKeys = [], isLoading: keysLoading } = useApiKeys();
   const { data: kbDocs = [], isLoading: docsLoading } = useKBDocuments();
-  const { data: summary } = useRequestSummary(30);
   const { data: usage, isLoading: usageLoading } = useUsageSummary();
+  // Request logs are admin-only (doc 16).
+  const { data: summary } = useRequestSummary(30, usage?.costs_visible === true);
   const { data: limits } = useUsageLimits();
 
   const activeKeys = apiKeys.filter((k) => k.is_active).length;
   const revokedKeys = apiKeys.filter((k) => k.revoked_at).length;
   const failedDocs = (kbDocs as Array<{ status: string }>).filter((d) => d.status === "failed").length;
   const ingestedDocs = (kbDocs as Array<{ status: string }>).filter((d) => d.status === "ingested").length;
-  const apiRequestLimit = limits?.limits?.api_requests_per_month;
+  // Monthly API quota (doc 16); null = unlimited. Not the per-minute rate limit.
+  const apiRequestLimit = limits?.limits?.monthly_api_request_limit ?? null;
 
   return (
     <div className="px-3 md:px-8 py-4 md:py-8 space-y-4 md:space-y-6 max-w-[1400px] mx-auto overflow-x-hidden">

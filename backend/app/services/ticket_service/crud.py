@@ -97,7 +97,7 @@ async def create_ticket_idempotent(
     delivery rows commit together.
     """
     from app.services.billing_service import reserve_ticket_quota
-    from app.services.usage_service import add_tickets_created
+    from app.services.usage_service import record_ticket_created
 
     if source not in tp.SOURCES:
         raise ValueError(f"unknown ticket source {source!r}")
@@ -111,11 +111,12 @@ async def create_ticket_idempotent(
     req_hash = request_hash(data, hash_extra) if key else None
 
     counted = environment == "production"
+    period = None
     for locked in ((False, True) if counted else (False,)):
         if locked:
             # Row lock on this period's usage record: serialises concurrent creates,
             # so the limit check and the increment below are atomic.
-            await reserve_ticket_quota(db, organization_id)
+            period = await reserve_ticket_quota(db, organization_id, environment)
         if key:
             # Checked before the quota (a replay is never refused for the limit)
             # and again under the lock (a concurrent twin may have just committed).
@@ -147,8 +148,9 @@ async def create_ticket_idempotent(
     if previous_ticket_id:
         meta["previous_ticket_id"] = previous_ticket_id
     repo.add_event(db, ticket, actor, "ticket_created", None, ticket.status, meta)
-    if counted:
-        await add_tickets_created(db, organization_id)
+    # Doc 16: ledger row ``ticket_created:<id>`` (+1 for production) in the ticket's transaction;
+    # test tickets are recorded as non-billable.
+    await record_ticket_created(db, organization_id, ticket.id, environment, period=period)
 
     fx = Effects(organization_id)
     await fx.webhook(db, ticket, "ticket.created")

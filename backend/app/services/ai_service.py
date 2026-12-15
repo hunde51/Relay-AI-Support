@@ -14,6 +14,10 @@ from app.schemas.ticket import MessageCreate
 from app.services import ticket_service
 from app.core.ticket_policy import Actor
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def _utc_now():
     return datetime.now(UTC).replace(tzinfo=None)
@@ -93,31 +97,56 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
     await db.commit()
 
     from app.core.metrics import ai_runs_total, ai_runs_active
-    from app.services.usage_service import increment_ai_runs as _increment_ai_runs
+    from app.services.usage_service import record_ai_run as _record_ai_run
     ai_runs_active.inc()
 
     initial_state = _build_initial_state(ticket, ai_run)
     initial_state["db"] = db
 
+    usage_org_id = ai_run.organization_id or ticket.organization_id
+    usage_environment = getattr(ticket, "environment", None) or "production"
     try:
         await agent_graph.ainvoke(initial_state)
         # persist_ai_run node already committed; refresh to get final state
         await db.refresh(ai_run)
         ai_runs_total.labels(status="success").inc()
-        org_id = ai_run.organization_id or ticket.organization_id
-        if org_id:
-            await _increment_ai_runs(
+        # Doc 16: one ledger row per run (``ai_run:<id>``), committed here; a repeat is not counted.
+        if usage_org_id:
+            await _record_ai_run(
                 db,
-                organization_id=org_id,
+                organization_id=usage_org_id,
+                ai_run_id=ai_run.id,
+                model=ai_run.model_name,
                 prompt_tokens=ai_run.prompt_tokens or 0,
                 completion_tokens=ai_run.completion_tokens or 0,
-                model=ai_run.model_name or "gemini-1.5-flash",
-                resource_id=ai_run.id,
+                environment=usage_environment,
+                succeeded=ai_run.status == "completed",
+                attempt=ai_run.started_at.isoformat() if ai_run.started_at else None,
             )
+            await db.commit()
     except Exception as e:
+        if not db.is_active:
+            await db.rollback()
+            await db.refresh(ai_run)
         ai_run.status = "failed"
         ai_run.error = str(e)
         ai_run.completed_at = _utc_now()
+        if usage_org_id:
+            try:
+                # Tokens spent by a failed run are recorded, never billed.
+                await _record_ai_run(
+                    db,
+                    organization_id=usage_org_id,
+                    ai_run_id=ai_run.id,
+                    model=ai_run.model_name,
+                    prompt_tokens=max(0, ai_run.prompt_tokens or 0),
+                    completion_tokens=max(0, ai_run.completion_tokens or 0),
+                    environment=usage_environment,
+                    succeeded=False,
+                    attempt=ai_run.started_at.isoformat() if ai_run.started_at else None,
+                )
+            except Exception:
+                logger.exception("usage: could not record failed AI run %s", ai_run.id)
         await db.commit()
         await db.refresh(ai_run)
         ai_runs_total.labels(status="failed").inc()

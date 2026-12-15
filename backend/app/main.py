@@ -199,14 +199,18 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.core.ticket_policy import TicketRuleError  # noqa: E402
 
-_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers")
+_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/usage")
 
 
 @app.exception_handler(TicketRuleError)
 async def _ticket_rule_error(request: Request, exc: TicketRuleError):
     detail = exc.detail()
     detail.setdefault("request_id", getattr(request.state, "request_id", None))
-    return JSONResponse(status_code=exc.status_code, content=jsonable_encoder({"detail": detail}))
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=jsonable_encoder({"detail": detail}),
+        headers=getattr(exc, "headers", None),
+    )
 
 
 @app.exception_handler(RequestValidationError)

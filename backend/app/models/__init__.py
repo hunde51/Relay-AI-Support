@@ -46,7 +46,7 @@ from app.models.invitation import InvitationORM  # noqa: F401
 from app.models.audit import AuditLogORM, NotificationORM  # noqa: F401
 from app.models.webhook import WebhookEndpointORM, WebhookDeliveryORM  # noqa: F401
 from app.models.email import EmailIntegrationORM, EmailMessageORM  # noqa: F401
-from app.models.usage import UsageRecordORM, UsageEventORM  # noqa: F401
+from app.models.usage import ModelPriceORM, UsageRecordORM, UsageEventORM  # noqa: F401
 from app.models.password_reset import PasswordResetTokenORM  # noqa: F401
 from app.models.api_request_log import ApiRequestLogORM  # noqa: F401
 from app.models.platform_admin import PlatformAdminORM, PlatformAuditLogORM  # noqa: F401

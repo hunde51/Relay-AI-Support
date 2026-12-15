@@ -19,8 +19,14 @@ from app.services.billing_service import (
 from app.services.usage_service import (
     get_current_period,
     get_or_create_record,
-    increment_tickets_created,
+    record_ticket_created,
 )
+
+
+async def increment_tickets_created(db, org_id, period=None):
+    """Doc 16: tickets count through their ledger row (one per ticket id)."""
+    import uuid
+    await record_ticket_created(db, org_id, f"TKT-{uuid.uuid4().hex[:8]}", "production", period=period)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

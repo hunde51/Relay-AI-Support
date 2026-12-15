@@ -241,8 +241,12 @@ function Settings() {
                 <span className="font-mono">{usageSummary.ai_runs_executed}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">API requests</span>
-                <span className="font-mono">{usageSummary.api_requests}</span>
+                <span className="text-muted-foreground">Billable API requests (month)</span>
+                <span className="font-mono">
+                  {usageSummary.api_requests}
+                  {planData?.usage_vs_limits?.limits?.monthly_api_request_limit != null &&
+                    ` / ${planData.usage_vs_limits.limits.monthly_api_request_limit}`}
+                </span>
               </div>
               {planData?.usage_vs_limits?.limits?.api_rate_limit != null && (
                 <div className="space-y-1">
@@ -256,9 +260,24 @@ function Settings() {
                 <span className="text-muted-foreground">LLM tokens used</span>
                 <span className="font-mono">{usageSummary.llm_total_tokens.toLocaleString()}</span>
               </div>
+              {usageSummary.llm_cost_usd != null && (
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">AI cost (USD)</span>
+                  <span className="font-mono">${usageSummary.llm_cost_usd.toFixed(4)}</span>
+                </div>
+              )}
+              {usageSummary.unpriced_runs > 0 && (
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Unpriced AI runs</span>
+                  <span className="font-mono">{usageSummary.unpriced_runs}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">AI cost (USD)</span>
-                <span className="font-mono">${usageSummary.llm_cost_usd.toFixed(4)}</span>
+                <span className="text-muted-foreground">Test environment (not billed)</span>
+                <span className="font-mono text-muted-foreground">
+                  {usageSummary.test_environment.tickets_created} tickets ·{" "}
+                  {usageSummary.test_environment.api_requests} requests
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Knowledge chunks</span>
@@ -275,7 +294,10 @@ function Settings() {
                 {usageHistory.map((h) => (
                   <div key={h.period} className="flex items-center justify-between py-1 text-xs">
                     <span className="font-mono text-muted-foreground">{h.period}</span>
-                    <span className="text-muted-foreground">{h.tickets_created} tickets · ${h.llm_cost_usd.toFixed(2)} AI cost</span>
+                    <span className="text-muted-foreground">
+                      {h.tickets_created} tickets
+                      {h.llm_cost_usd != null && ` · $${h.llm_cost_usd.toFixed(2)} AI cost`}
+                    </span>
                   </div>
                 ))}
               </div>

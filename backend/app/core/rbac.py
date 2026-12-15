@@ -37,6 +37,7 @@ class Permission(str, Enum):
     ORG_SETTINGS_MANAGE = "org:settings"         # workspace, AI, notification settings
     ORG_CLOSURE = "org:closure"                  # request / cancel organization closure
     BILLING_MANAGE = "billing:manage"            # plan limits / overrides
+    USAGE_COSTS_READ = "usage:costs"             # cost fields, AI cost breakdown, request logs (doc 16)
     AI_ACTIONS_APPROVE = "ai:approve"            # approve/reject/execute customer-affecting AI actions
     WIDGET_KEYS_REVOKE = "widget_keys:revoke"
     CUSTOMERS_ADMIN = "customers:admin"          # merge / erase customers (doc 15)

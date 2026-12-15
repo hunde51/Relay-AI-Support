@@ -45,6 +45,7 @@ from app.models import (  # noqa: F401
     EmailMessageORM,
     UsageRecordORM,
     UsageEventORM,
+    ModelPriceORM,
     PasswordResetTokenORM,
     ApiRequestLogORM,
     PlatformAdminORM,

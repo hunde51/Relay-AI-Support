@@ -4,6 +4,7 @@ import { Activity, TrendingUp, Clock, AlertTriangle } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useUsageSummary, useUsageHistory, useUsageLimits, useRequestHistory, useRequestSummary } from "@/lib/queries";
+import { currentPeriod, isValidPeriod, type UsageLimitItem } from "@/lib/api/client";
 import { UsageSummary } from "@/dashboards/developer/components/usage/UsageSummary";
 import { RequestActivityTable } from "@/dashboards/developer/components/usage/RequestActivityTable";
 import { KpiCard } from "@/dashboards/developer/components/dashboard/KpiCard";
@@ -25,18 +26,27 @@ function UsagePage() {
   const [statusGroup, setStatusGroup] = useState<string | undefined>(undefined);
   const [environment, setEnvironment] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
+  const [periodInput, setPeriodInput] = useState(currentPeriod());
+  const periodValid = isValidPeriod(periodInput);
+  const period = periodValid ? periodInput : currentPeriod();
 
-  const { data: requestPage, isLoading: reqLoading } = useRequestHistory({
-    page,
-    page_size: 25,
-    status_group: statusGroup,
-    environment,
-  });
-  const { data: summary } = useRequestSummary(30);
+  const { data: periodUsage } = useUsageSummary(period);
+  // Request logs are admin-only (doc 16); costs_visible mirrors that permission.
+  const isAdmin = periodUsage?.costs_visible === true;
+  const { data: requestPage, isLoading: reqLoading } = useRequestHistory(
+    {
+      page,
+      page_size: 25,
+      status_group: statusGroup,
+      environment,
+    },
+    isAdmin,
+  );
+  const { data: summary } = useRequestSummary(30, isAdmin);
   const { data: usageHistory = [] } = useUsageHistory(6);
-  const { data: limits } = useUsageLimits();
+  const { data: limits } = useUsageLimits(period);
 
-  const historyItems = usageHistory.map((r: { period: string; api_requests: number }) => ({
+  const historyItems = usageHistory.map((r) => ({
     period: r.period.slice(0, 7),
     requests: r.api_requests,
   }));
@@ -49,11 +59,70 @@ function UsagePage() {
           Usage &amp; Activity
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          API request history, usage metrics, and plan limits.
+          API request history, usage metrics, and plan limits. Periods are UTC calendar months.
         </p>
       </header>
 
       <UsageSummary />
+
+      <section className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold">
+            Period {period}
+            {periodUsage?.closed && (
+              <span className="ml-2 text-xs font-normal text-muted-foreground">(closed)</span>
+            )}
+          </h2>
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            Billing period
+            <input
+              type="month"
+              className="h-8 rounded border border-border bg-background px-2 text-xs text-foreground"
+              value={periodInput}
+              max={currentPeriod()}
+              onChange={(e) => setPeriodInput(e.target.value)}
+              aria-invalid={!periodValid}
+            />
+          </label>
+        </div>
+        {!periodValid && (
+          <p className="text-xs text-destructive">
+            Choose a month in the format YYYY-MM that is not in the future.
+          </p>
+        )}
+        {periodUsage && (
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
+            <span className="text-muted-foreground">Tickets</span>
+            <span className="font-mono">{periodUsage.tickets_created.toLocaleString()}</span>
+            <span className="text-muted-foreground">AI runs</span>
+            <span className="font-mono">{periodUsage.ai_runs_executed.toLocaleString()}</span>
+            <span className="text-muted-foreground">Billable API requests</span>
+            <span className="font-mono">{periodUsage.api_requests.toLocaleString()}</span>
+            <span className="text-muted-foreground">LLM tokens</span>
+            <span className="font-mono">{periodUsage.llm_total_tokens.toLocaleString()}</span>
+            {periodUsage.costs_visible && (
+              <>
+                <span className="text-muted-foreground">AI cost</span>
+                <span className="font-mono">${(periodUsage.llm_cost_usd ?? 0).toFixed(4)}</span>
+              </>
+            )}
+            <span className="text-muted-foreground">Unpriced AI runs</span>
+            <span className="font-mono">{periodUsage.unpriced_runs.toLocaleString()}</span>
+          </div>
+        )}
+        {periodUsage && (
+          <div className="rounded-lg border border-dashed border-border p-3 text-xs">
+            <div className="mb-1 font-medium">
+              Test environment <span className="text-muted-foreground">— not billed</span>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
+              <span>{periodUsage.test_environment.tickets_created.toLocaleString()} tickets</span>
+              <span>{periodUsage.test_environment.ai_runs_executed.toLocaleString()} AI runs</span>
+              <span>{periodUsage.test_environment.api_requests.toLocaleString()} API requests</span>
+            </div>
+          </div>
+        )}
+      </section>
 
       {summary && (
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -133,94 +202,136 @@ function UsagePage() {
         <div className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-3">
           <h2 className="text-sm font-semibold">Plan limits — {limits.plan}</h2>
           <div className="space-y-2">
-            {Object.entries(limits.limits).map(([key, limit]) => {
-              if (limit == null) return null;
-              const used = limits.usage[key] ?? 0;
-              const pct = Math.min(100, Math.round((used / (limit as number)) * 100));
-              return (
-                <div key={key} className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{key.replace(/_/g, " ")}</span>
-                    <span>{used.toLocaleString()} / {(limit as number).toLocaleString()}</span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${pct > 85 ? "bg-destructive" : "bg-primary"}`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+            {limits.items.map((item) => (
+              <LimitRow key={item.metric} item={item} />
+            ))}
           </div>
         </div>
       )}
 
-      <Tabs defaultValue="requests">
-        <TabsList>
-          <TabsTrigger value="requests">Request history</TabsTrigger>
-        </TabsList>
-        <TabsContent value="requests" className="space-y-4 mt-4">
-          <div className="flex flex-wrap gap-2">
-            <Select
-              value={statusGroup ?? "all"}
-              onValueChange={(v) => { setStatusGroup(v === "all" ? undefined : v); setPage(1); }}
-            >
-              <SelectTrigger className="h-8 w-32 text-xs">
-                <SelectValue placeholder="Status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                <SelectItem value="2xx">2xx Success</SelectItem>
-                <SelectItem value="4xx">4xx Client errors</SelectItem>
-                <SelectItem value="5xx">5xx Server errors</SelectItem>
-              </SelectContent>
-            </Select>
+      {isAdmin && (
+        <Tabs defaultValue="requests">
+          <TabsList>
+            <TabsTrigger value="requests">Request history</TabsTrigger>
+          </TabsList>
+          <TabsContent value="requests" className="space-y-4 mt-4">
+            <div className="flex flex-wrap gap-2">
+              <Select
+                value={statusGroup ?? "all"}
+                onValueChange={(v) => { setStatusGroup(v === "all" ? undefined : v); setPage(1); }}
+              >
+                <SelectTrigger className="h-8 w-32 text-xs">
+                  <SelectValue placeholder="Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  <SelectItem value="2xx">2xx Success</SelectItem>
+                  <SelectItem value="4xx">4xx Client errors</SelectItem>
+                  <SelectItem value="5xx">5xx Server errors</SelectItem>
+                </SelectContent>
+              </Select>
 
-            <Select
-              value={environment ?? "all"}
-              onValueChange={(v) => { setEnvironment(v === "all" ? undefined : v); setPage(1); }}
-            >
-              <SelectTrigger className="h-8 w-36 text-xs">
-                <SelectValue placeholder="Environment" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All environments</SelectItem>
-                <SelectItem value="production">Production</SelectItem>
-                <SelectItem value="test">Test</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <RequestActivityTable
-            items={requestPage?.items ?? []}
-            loading={reqLoading}
-            total={requestPage?.total}
-          />
-
-          {requestPage && requestPage.pages > 1 && (
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Page {page} of {requestPage.pages}</span>
-              <div className="flex gap-2">
-                <button
-                  className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                >
-                  Previous
-                </button>
-                <button
-                  className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
-                  disabled={page >= requestPage.pages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Next
-                </button>
-              </div>
+              <Select
+                value={environment ?? "all"}
+                onValueChange={(v) => { setEnvironment(v === "all" ? undefined : v); setPage(1); }}
+              >
+                <SelectTrigger className="h-8 w-36 text-xs">
+                  <SelectValue placeholder="Environment" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All environments</SelectItem>
+                  <SelectItem value="production">Production</SelectItem>
+                  <SelectItem value="test">Test</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          )}
-        </TabsContent>
-      </Tabs>
+
+            <RequestActivityTable
+              items={requestPage?.items ?? []}
+              loading={reqLoading}
+              total={requestPage?.total}
+            />
+
+            {requestPage && requestPage.pages > 1 && (
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Page {page} of {requestPage.pages}</span>
+                <div className="flex gap-2">
+                  <button
+                    className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => p - 1)}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    className="rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
+                    disabled={page >= requestPage.pages}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  );
+}
+
+const LIMIT_LABELS: Record<UsageLimitItem["metric"], string> = {
+  tickets: "Tickets this month",
+  api_requests: "API requests this month (quota)",
+  api_rate_limit: "API rate limit",
+  knowledge_docs: "Knowledge documents",
+  ai_runs: "AI runs this month",
+};
+
+const UNIT_LABELS: Record<UsageLimitItem["unit"], string> = {
+  tickets_per_month: "per month",
+  requests_per_month: "per month",
+  requests_per_minute: "requests per minute",
+  documents: "documents",
+  runs_per_month: "per month",
+};
+
+function LimitRow({ item }: { item: UsageLimitItem }) {
+  const label = LIMIT_LABELS[item.metric];
+  if (item.metric === "api_rate_limit") {
+    return (
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span>
+          {item.limit != null ? `${item.limit.toLocaleString()} ${UNIT_LABELS[item.unit]}` : "none"}
+        </span>
+      </div>
+    );
+  }
+  const used = item.used ?? 0;
+  if (item.limit == null) {
+    return (
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span>{used.toLocaleString()} · unlimited</span>
+      </div>
+    );
+  }
+  const pct = item.limit > 0 ? Math.min(100, Math.round((used / item.limit) * 100)) : 100;
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span>
+          {used.toLocaleString()} / {item.limit.toLocaleString()} {UNIT_LABELS[item.unit]}
+        </span>
+      </div>
+      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all ${pct > 85 ? "bg-destructive" : "bg-primary"}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
     </div>
   );
 }

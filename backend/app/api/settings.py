@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional
@@ -36,6 +36,8 @@ class PlanLimitPatch(BaseModel):
     monthly_ticket_limit: Optional[int] = None
     api_rate_limit: Optional[int] = None
     max_knowledge_docs: Optional[int] = None
+    # Doc 16: billable /v1 requests per calendar month; null resets to the plan default (unlimited).
+    monthly_api_request_limit: Optional[int] = Field(None, ge=1, le=1_000_000_000)
 
 
 class NotificationPatch(BaseModel):
@@ -111,6 +113,8 @@ async def patch_plan_settings(
         val = getattr(data, field, None)
         if val is not None:
             setattr(settings_obj, field, val)
+    if "monthly_api_request_limit" in data.model_fields_set:
+        settings_obj.monthly_api_request_limit = data.monthly_api_request_limit
 
     await db.commit()
 

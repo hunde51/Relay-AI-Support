@@ -36,7 +36,11 @@ celery_app.conf.update(
         },
         "archive-old-usage-every-day": {
             "task": "app.background.tasks.archive_old_usage_records",
-            "schedule": 86400.0,  # once per day
+            "schedule": 86400.0,  # once per day; reports only, deletes nothing (doc 16)
+        },
+        "reconcile-usage-every-day": {
+            "task": "app.background.tasks.reconcile_usage_task",
+            "schedule": 86400.0,  # current and previous period (doc 16)
         },
     },
 )

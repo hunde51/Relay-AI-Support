@@ -17,6 +17,7 @@ from app.db.models import (
 from app.services.billing_service import get_usage_vs_limits
 from app.services.request_log_service import get_api_request_summary
 from app.services.usage_service import get_usage_summary
+from app.api.usage import can_see_costs
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -84,7 +85,7 @@ async def get_summary(
     ).scalar_one()
     auto_resolution_rate = round(auto_resolved / completed_runs, 4) if completed_runs else 0.0
 
-    usage = await get_usage_summary(db, org_id)
+    usage = await get_usage_summary(db, org_id, include_costs=can_see_costs(current_user))
 
     return {
         "total_tickets": total,
@@ -146,7 +147,7 @@ async def get_developer_overview(
         or 0
     )
 
-    usage = await get_usage_summary(db, org_id)
+    usage = await get_usage_summary(db, org_id, include_costs=can_see_costs(current_user))
     usage_limits = await get_usage_vs_limits(db, org_id)
     request_summary = await get_api_request_summary(db, org_id, days=30)
 

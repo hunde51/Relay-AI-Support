@@ -470,24 +470,30 @@ export const useUsageLimits = (period?: string) =>
     staleTime: 60_000,
   });
 
-export const useRequestHistory = (params?: {
-  page?: number;
-  page_size?: number;
-  status_group?: string;
-  api_key_id?: string;
-  environment?: string;
-}) =>
+export const useRequestHistory = (
+  params?: {
+    page?: number;
+    page_size?: number;
+    status_group?: string;
+    api_key_id?: string;
+    environment?: string;
+  },
+  enabled = true,
+) =>
   useQuery({
     queryKey: ["usage", "requests", params ?? {}] as const,
     queryFn: () => api.usage.requests(params),
     staleTime: 30_000,
+    // Doc 16: request logs are admin-only (403 for other roles).
+    enabled,
   });
 
-export const useRequestSummary = (days = 30) =>
+export const useRequestSummary = (days = 30, enabled = true) =>
   useQuery({
     queryKey: ["usage", "requests", "summary", days] as const,
     queryFn: () => api.usage.requestsSummary(days),
     staleTime: 60_000,
+    enabled,
   });
 
 export const usePatchNotifications = () => {

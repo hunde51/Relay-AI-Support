@@ -536,8 +536,99 @@ export type ApiRequestLog = {
   latency_ms: number;
   error_code: string | null;
   environment: string | null;
+  /** Doc 16: production key, status not 5xx and not 429. */
+  billable?: boolean;
   created_at: string;
 };
+
+// ── Usage (doc 16) ──────────────────────────────────────────────────────────
+// Counts are production (billable) totals for a UTC calendar month. Cost fields are
+// null for roles without the cost permission (costs_visible = false).
+
+export type UsageTestTotals = {
+  tickets_created: number;
+  ai_runs_executed: number;
+  llm_prompt_tokens: number;
+  llm_completion_tokens: number;
+  api_requests: number;
+  billed: false;
+};
+
+export type UsageSummaryData = {
+  period: string;
+  tickets_created: number;
+  ai_runs_executed: number;
+  llm_prompt_tokens: number;
+  llm_completion_tokens: number;
+  llm_total_tokens: number;
+  llm_cost_usd: number | null;
+  api_requests: number;
+  knowledge_chunks: number;
+  active_users: number;
+  currency: string;
+  costs_visible: boolean;
+  unpriced_runs: number;
+  closed: boolean;
+  test_environment: UsageTestTotals;
+};
+
+export type UsageHistoryRow = {
+  period: string;
+  tickets_created: number;
+  ai_runs_executed: number;
+  llm_prompt_tokens: number;
+  llm_completion_tokens: number;
+  llm_total_tokens: number;
+  llm_cost_usd: number | null;
+  api_requests: number;
+  closed: boolean;
+};
+
+export type AiCostRow = {
+  period: string;
+  model: string;
+  runs: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+  unpriced_runs: number;
+  currency: string;
+};
+
+export type UsageLimitItem = {
+  metric: "tickets" | "api_requests" | "api_rate_limit" | "knowledge_docs" | "ai_runs";
+  used: number | null;
+  limit: number | null;
+  remaining: number | null;
+  unit: "tickets_per_month" | "requests_per_month" | "requests_per_minute" | "documents" | "runs_per_month";
+};
+
+export type UsageLimits = {
+  period: string;
+  plan: string;
+  usage: Record<string, number>;
+  limits: {
+    monthly_ticket_limit: number | null;
+    /** Requests per MINUTE (rate limit), not a monthly quota. */
+    api_rate_limit: number | null;
+    max_knowledge_docs: number | null;
+    /** Billable /v1 requests per calendar month; null = unlimited. */
+    monthly_api_request_limit: number | null;
+  };
+  remaining: Record<string, number | null>;
+  items: UsageLimitItem[];
+};
+
+/** Billing periods are UTC calendar months, YYYY-MM, not in the future. */
+export const PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function currentPeriod(now: Date = new Date()): string {
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+export function isValidPeriod(period: string, now: Date = new Date()): boolean {
+  return PERIOD_PATTERN.test(period) && period <= currentPeriod(now);
+}
 
 export type ApiRequestLogPage = {
   items: ApiRequestLog[];
@@ -785,7 +876,7 @@ export const api = {
       }),
     plan: (): Promise<{ plan: string; limits: Record<string, number | null>; usage_vs_limits: { usage: Record<string, number>; limits: Record<string, number>; remaining: Record<string, number> } }> =>
       request(`${BASE}/settings/plan`),
-    patchPlan: (data: { plan?: string; monthly_ticket_limit?: number | null; api_rate_limit?: number | null; max_knowledge_docs?: number | null }): Promise<{ plan: string; limits: Record<string, number | null> }> =>
+    patchPlan: (data: { plan?: string; monthly_ticket_limit?: number | null; api_rate_limit?: number | null; max_knowledge_docs?: number | null; monthly_api_request_limit?: number | null }): Promise<{ plan: string; limits: Record<string, number | null> }> =>
       request(`${BASE}/settings/plan`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -927,15 +1018,15 @@ export const api = {
   },
 
   usage: {
-    summary: (period?: string): Promise<{ period: string; tickets_created: number; ai_runs_executed: number; llm_prompt_tokens: number; llm_completion_tokens: number; llm_total_tokens: number; llm_cost_usd: number; api_requests: number; knowledge_chunks: number; active_users: number }> => {
+    summary: (period?: string): Promise<UsageSummaryData> => {
       const q = period ? `?period=${encodeURIComponent(period)}` : "";
       return request(`${BASE}/usage/summary${q}`);
     },
-    history: (months = 12): Promise<{ period: string; tickets_created: number; ai_runs_executed: number; llm_prompt_tokens: number; llm_completion_tokens: number; llm_total_tokens: number; llm_cost_usd: number; api_requests: number }[]> =>
+    history: (months = 12): Promise<UsageHistoryRow[]> =>
       request(`${BASE}/usage/history?months=${months}`),
-    aiCosts: (months = 6): Promise<{ period: string; model: string; runs: number; prompt_tokens: number; completion_tokens: number; cost_usd: number }[]> =>
+    aiCosts: (months = 6): Promise<AiCostRow[]> =>
       request(`${BASE}/usage/ai-costs?months=${months}`),
-    limits: (period?: string): Promise<{ period: string; plan: string; usage: Record<string, number>; limits: Record<string, number>; remaining: Record<string, number> }> => {
+    limits: (period?: string): Promise<UsageLimits> => {
       const q = period ? `?period=${encodeURIComponent(period)}` : "";
       return request(`${BASE}/usage/limits${q}`);
     },

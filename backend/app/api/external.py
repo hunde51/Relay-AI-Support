@@ -42,6 +42,8 @@ from app.services import customer_service, rag_service, ticket_service
 from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
+from app.services import usage_service
+from app.core.usage_policy import UsageRuleError
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,8 @@ async def _log_outcome(
     started = getattr(request.state, "v1_started_at", time.monotonic())
     latency_ms = int((time.monotonic() - started) * 1000)
     req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())[:8]
+    # Doc 16: one log row per request; the middleware logs only requests not marked here.
+    request.state.v1_logged = True
     await record_api_request(
         db,
         organization_id=principal["organization_id"],
@@ -107,6 +111,7 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
         "role": "api_key",
     }
     request.state.current_user = principal
+    request.state.v1_principal = principal
 
     org_limit = await get_org_rate_limit(db, key.organization_id)
     decision = await get_api_key_rate_limiter().check(
@@ -127,6 +132,12 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
                 "X-RateLimit-Scope": decision.limited_by or "organization",
             },
         )
+    # Doc 16: optional monthly quota of billable requests (production keys only) → 429 with Retry-After.
+    try:
+        await usage_service.check_monthly_api_quota(db, key.organization_id, key.environment)
+    except UsageRuleError as exc:
+        await _log_outcome(db, request, principal, status_code=429, error_code=exc.code)
+        raise
     return principal
 
 

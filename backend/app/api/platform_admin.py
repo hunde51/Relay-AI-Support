@@ -633,3 +633,78 @@ async def recover_company_admin(
         before_state=before, after_state={"role": "admin", "is_active": True},
     )
     return _fmt_user(user)
+
+
+# ── Usage: prices and reconciliation (doc 16) ────────────────────────────────
+
+from datetime import datetime as _datetime  # noqa: E402
+
+from app.core.usage_policy import UsageRuleError  # noqa: E402
+from app.services import usage_service  # noqa: E402
+
+
+class ModelPriceCreate(BaseModel):
+    model: str = Field(..., min_length=1, max_length=100)
+    input_per_1m: str = Field(..., max_length=20, description="USD per 1M input tokens, up to 6 decimals")
+    output_per_1m: str = Field(..., max_length=20, description="USD per 1M output tokens, up to 6 decimals")
+    effective_from: _datetime | None = None
+    source: str | None = Field(None, max_length=500)
+
+
+@router.get("/model-prices")
+async def list_model_prices(
+    model: str | None = Query(None, max_length=100),
+    db: AsyncSession = Depends(get_db),
+    _admin: dict = Depends(require_platform_admin),
+):
+    return {"items": [usage_service.price_dict(p) for p in await usage_service.list_prices(db, model)]}
+
+
+@router.post("/model-prices", status_code=201)
+async def add_model_price(
+    body: ModelPriceCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    """Add a price row. Existing rows are never edited; the newest effective_from applies."""
+    try:
+        price = await usage_service.add_price(
+            db, model=body.model, input_per_1m=body.input_per_1m, output_per_1m=body.output_per_1m,
+            effective_from=body.effective_from, source=body.source, created_by=admin["admin_id"],
+        )
+    except UsageRuleError:
+        await db.rollback()
+        raise
+    out = usage_service.price_dict(price)
+    await svc.record_platform_audit(
+        db, actor_admin_id=admin["admin_id"], action="model_price.added", target_type="model_price",
+        target_id=price.id, after_state=out, request_id=getattr(request.state, "request_id", None),
+    )
+    return out
+
+
+@router.post("/companies/{company_id}/usage/reconcile")
+async def reconcile_company_usage(
+    company_id: str,
+    request: Request,
+    period: str | None = Query(None, max_length=7),
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    """Recompute one period's totals from the ledgers; differences become adjustment events."""
+    org = await db.get(OrganizationORM, company_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Company not found")
+    result = await usage_service.reconcile_usage(
+        db, company_id, period or usage_service.get_current_period(),
+        reason="platform admin reconciliation", actor=admin["admin_id"],
+    )
+    await svc.record_platform_audit(
+        db, actor_admin_id=admin["admin_id"], action="usage.reconciled", target_type="usage_record",
+        target_id=f"{company_id}:{result['period']}", company_id=company_id,
+        after_state={"differences": result["differences"], "adjustment_id": result["adjustment_id"],
+                     "priced_events": result["priced_events"]},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    return result

@@ -6,14 +6,24 @@ export function UsageSummary() {
   const { data: usage, isLoading } = useUsageSummary();
   const { data: limits } = useUsageLimits();
 
-  const apiRequestLimit = limits?.limits?.api_requests_per_month;
+  // Doc 16: billable /v1 requests this month vs the monthly quota (null = unlimited).
+  // The per-minute rate limit is a different limit and is never compared with this total.
+  const apiRequestLimit = limits?.limits?.monthly_api_request_limit ?? null;
   const apiRequestsUsed = usage?.api_requests ?? 0;
 
   function quota() {
-    if (!apiRequestLimit) return "";
+    if (!apiRequestLimit) return "no monthly quota";
     const pct = Math.round((apiRequestsUsed / apiRequestLimit) * 100);
     return `${pct}% of ${apiRequestLimit.toLocaleString()}`;
   }
+
+  function aiCost() {
+    if (!usage) return "—";
+    if (usage.llm_cost_usd == null) return "Admins only";
+    return `$${usage.llm_cost_usd.toFixed(4)}`;
+  }
+
+  const unpriced = usage?.unpriced_runs ?? 0;
 
   return (
     <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -38,8 +48,8 @@ export function UsageSummary() {
       <KpiCard
         index={2}
         label="AI cost (month)"
-        value={usage ? `$${usage.llm_cost_usd.toFixed(4)}` : "—"}
-        delta=""
+        value={aiCost()}
+        delta={unpriced > 0 ? `${unpriced} unpriced run${unpriced === 1 ? "" : "s"}` : ""}
         trend="up"
         loading={isLoading}
         icon={<Cpu className="h-4 w-4" />}

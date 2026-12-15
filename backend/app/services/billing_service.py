@@ -12,30 +12,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.org import OrganizationORM, OrganizationSettingsORM
 from app.models.knowledge import KnowledgeDocumentORM
+from app.core import usage_policy as up
 from app.services.usage_service import (
     get_current_period,
-    get_or_create_record,
+    read_record,
 )
 
 # ── Plan-level default limits ─────────────────────────────────────────────────
 # These apply when organization_settings has no explicit override.
-PLAN_LIMITS: dict[str, dict[str, int]] = {
+# api_rate_limit is requests per MINUTE (enforced by the Redis limiter);
+# monthly_api_request_limit is billable /v1 requests per calendar month (None = unlimited, doc 16).
+PLAN_LIMITS: dict[str, dict[str, int | None]] = {
     "starter": {
         "monthly_ticket_limit": 500,
         "api_rate_limit": 100,
         "max_knowledge_docs": 50,
+        "monthly_api_request_limit": None,
     },
     "pro": {
         "monthly_ticket_limit": 5_000,
         "api_rate_limit": 500,
         "max_knowledge_docs": 500,
+        "monthly_api_request_limit": None,
     },
     "enterprise": {
         "monthly_ticket_limit": 50_000,
         "api_rate_limit": 2_000,
         "max_knowledge_docs": 5_000,
+        "monthly_api_request_limit": None,
     },
 }
+LIMIT_KEYS = ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs", "monthly_api_request_limit")
 
 VALID_PLANS = frozenset(PLAN_LIMITS.keys())
 
@@ -59,7 +66,8 @@ async def get_org_plan(db: AsyncSession, organization_id: str) -> str:
 async def get_org_limits(db: AsyncSession, organization_id: str) -> dict[str, int | None]:
     """Return effective limits for an org (plan defaults overridden by settings).
     
-    Returns a dict with keys: monthly_ticket_limit, api_rate_limit, max_knowledge_docs.
+    Returns a dict with keys: monthly_ticket_limit, api_rate_limit (per minute), max_knowledge_docs,
+    monthly_api_request_limit.
     None means unlimited.
     """
     plan = await get_org_plan(db, organization_id)
@@ -74,7 +82,7 @@ async def get_org_limits(db: AsyncSession, organization_id: str) -> dict[str, in
     if not settings:
         return defaults
 
-    for key in ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs"):
+    for key in LIMIT_KEYS:
         val = getattr(settings, key, None)
         if val is not None:
             defaults[key] = val
@@ -92,19 +100,21 @@ async def get_org_rate_limit(db: AsyncSession, organization_id: str) -> int:
 
 
 async def check_ticket_limit(db: AsyncSession, organization_id: str) -> None:
-    """Raise 402 if the org has exceeded its monthly ticket limit.
+    """Raise 402 if the org has reached its monthly ticket limit (read-only, advisory).
 
-    Must be called *before* creating a ticket.
+    Enforcement happens in ``reserve_ticket_quota`` under a row lock; this unlocked check is only
+    for callers that want to fail early. It never creates a usage row.
     """
     period = get_current_period()
-    record = await get_or_create_record(db, organization_id, period)
+    record = await read_record(db, organization_id, period)
+    used = record.tickets_created if record else 0
     limits = await get_org_limits(db, organization_id)
 
     limit = limits.get("monthly_ticket_limit")
     if limit is None:
         return  # unlimited
 
-    if record.tickets_created >= limit:
+    if used >= limit:
         raise HTTPException(
             status_code=402,
             detail={
@@ -113,24 +123,27 @@ async def check_ticket_limit(db: AsyncSession, organization_id: str) -> None:
                     f"Your organization has reached its monthly ticket limit "
                     f"({limit}). Upgrade your plan to create more tickets."
                 ),
-                "current": record.tickets_created,
+                "current": used,
                 "limit": limit,
                 "plan": await get_org_plan(db, organization_id),
             },
         )
 
 
-async def reserve_ticket_quota(db: AsyncSession, organization_id: str) -> str:
-    """Lock this period's usage row and check ``monthly_ticket_limit`` (doc 14).
+async def reserve_ticket_quota(db: AsyncSession, organization_id: str, environment: str = up.PRODUCTION) -> str:
+    """Lock this period's usage row and check ``monthly_ticket_limit`` (docs 14, 16).
 
-    Call inside the ticket-creating transaction, then ``add_tickets_created``
-    before commit: the row lock makes check + increment atomic, so concurrent
-    creates cannot exceed the limit. Returns the period.
+    Production: ensures the period row exists (INSERT … ON CONFLICT DO NOTHING), locks it
+    (SELECT … FOR UPDATE), checks the limit (402 ticket_limit_exceeded). The caller then inserts the
+    ticket and calls ``usage_service.record_ticket_created`` in the same transaction, so concurrent
+    creates cannot exceed the limit. Test environment: no lock, no limit. Returns the period.
     """
     from app.core.ticket_policy import TicketRuleError
     from app.services.usage_service import lock_record
 
     period = get_current_period()
+    if environment != up.PRODUCTION:
+        return period
     record = await lock_record(db, organization_id, period)
     limits = await get_org_limits(db, organization_id)
     limit = limits.get("monthly_ticket_limit")
@@ -190,16 +203,19 @@ async def check_knowledge_doc_limit(db: AsyncSession, organization_id: str) -> N
 async def get_usage_vs_limits(
     db: AsyncSession, organization_id: str, period: str | None = None
 ) -> dict:
-    """Return current usage, limits, and remaining capacity for every tracked metric.
+    """Usage, limits and remaining capacity for every tracked metric (read-only).
 
-    This is the canonical response for /usage/limits and dashboard display.
+    The per-minute rate limit and the monthly API quota are separate items with their units;
+    monthly usage is never compared with the per-minute limit (doc 16).
     """
-    period = period or get_current_period()
+    period = up.validate_period(period)
     limits = await get_org_limits(db, organization_id)
     plan = await get_org_plan(db, organization_id)
-    record = await get_or_create_record(db, organization_id, period)
+    record = await read_record(db, organization_id, period)
+    tickets = record.tickets_created if record else 0
+    ai_runs = record.ai_runs_executed if record else 0
+    api_requests = record.api_requests if record else 0
 
-    # Current knowledge doc count
     result = await db.execute(
         select(func.count()).select_from(KnowledgeDocumentORM).where(
             KnowledgeDocumentORM.organization_id == organization_id,
@@ -209,41 +225,45 @@ async def get_usage_vs_limits(
     )
     knowledge_docs: int = result.scalar_one()
 
-    usage = {
-        "tickets_created": record.tickets_created,
-        "ai_runs_executed": record.ai_runs_executed,
-        "api_requests": record.api_requests,
-        "knowledge_docs": knowledge_docs,
-    }
+    def _remaining(limit: int | None, used: int) -> int | None:
+        return None if limit is None else max(0, limit - used)
 
-    remaining: dict[str, int | None] = {}
-    for key, limit_key in [
-        ("tickets", "monthly_ticket_limit"),
-        ("ai_runs", None),
-        ("api_requests", "api_rate_limit"),
-        ("knowledge_docs", "max_knowledge_docs"),
-    ]:
-        lim = limits.get(limit_key) if limit_key else None
-        if lim is not None:
-            remaining[key] = max(0, lim - usage.get(key.replace("_", "_"), 0))
-        else:
-            remaining[key] = None
-
+    ticket_limit = limits.get("monthly_ticket_limit")
+    api_quota = limits.get("monthly_api_request_limit")
+    doc_limit = limits.get("max_knowledge_docs")
+    rate_limit = limits.get("api_rate_limit")
     return {
         "period": period,
         "plan": plan,
-        "usage": usage,
+        "usage": {
+            "tickets_created": tickets,
+            "ai_runs_executed": ai_runs,
+            "api_requests": api_requests,
+            "knowledge_docs": knowledge_docs,
+        },
         "limits": {
-            "monthly_ticket_limit": limits.get("monthly_ticket_limit"),
-            "api_rate_limit": limits.get("api_rate_limit"),
-            "max_knowledge_docs": limits.get("max_knowledge_docs"),
+            "monthly_ticket_limit": ticket_limit,
+            "api_rate_limit": rate_limit,
+            "max_knowledge_docs": doc_limit,
+            "monthly_api_request_limit": api_quota,
         },
         "remaining": {
-            "tickets": max(0, (limits.get("monthly_ticket_limit") or 0) - record.tickets_created)
-            if limits.get("monthly_ticket_limit") is not None
-            else None,
-            "knowledge_docs": max(0, (limits.get("max_knowledge_docs") or 0) - knowledge_docs)
-            if limits.get("max_knowledge_docs") is not None
-            else None,
+            "tickets": _remaining(ticket_limit, tickets),
+            "knowledge_docs": _remaining(doc_limit, knowledge_docs),
+            "api_requests": _remaining(api_quota, api_requests),
         },
+        # Doc 16: one entry per limit, with its unit. ``used`` is null for the rate limit
+        # (a per-minute window, not a monthly total).
+        "items": [
+            {"metric": "tickets", "used": tickets, "limit": ticket_limit,
+             "remaining": _remaining(ticket_limit, tickets), "unit": up.UNITS["tickets"]},
+            {"metric": "api_requests", "used": api_requests, "limit": api_quota,
+             "remaining": _remaining(api_quota, api_requests), "unit": up.UNITS["api_requests"]},
+            {"metric": "api_rate_limit", "used": None, "limit": rate_limit, "remaining": None,
+             "unit": up.UNITS["api_rate_limit"]},
+            {"metric": "knowledge_docs", "used": knowledge_docs, "limit": doc_limit,
+             "remaining": _remaining(doc_limit, knowledge_docs), "unit": up.UNITS["knowledge_docs"]},
+            {"metric": "ai_runs", "used": ai_runs, "limit": None, "remaining": None,
+             "unit": up.UNITS["ai_runs"]},
+        ],
     }

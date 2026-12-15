@@ -402,6 +402,10 @@ def test_concurrent_creates_at_limit_minus_one_exactly_one_succeeds():
             usage = (await db.execute(select(UsageRecordORM).where(
                 UsageRecordORM.organization_id == org_id))).scalar_one()
         assert usage.tickets_created == 3
+        # Doc 16: one billable ledger row per counted ticket, none for the refused ones.
+        from app.models.usage import UsageEventORM
+        assert await _count(factory, UsageEventORM, UsageEventORM.organization_id == org_id,
+                            UsageEventORM.event_type == "ticket_created", UsageEventORM.billable.is_(True)) == 3
 
     asyncio.run(_with_temp_database(body))
 
@@ -532,5 +536,92 @@ def test_concurrent_merges_of_one_source_one_wins():
             src = await db.get(CustomerORM, source)
         winner = a if r1.status_code == 200 else b
         assert src.status == "merged" and src.merged_into_id == winner
+
+    asyncio.run(_with_temp_database(body))
+
+
+# ── Usage records (doc 16) ───────────────────────────────────────────────────
+
+
+def test_parallel_first_of_month_writes_create_one_row_with_exact_totals():
+    """N sessions write the first usage of a period at once: one row, no error, exact counters."""
+    from app.models.usage import UsageEventORM, UsageRecordORM
+    from app.services import usage_service
+
+    async def body(client, factory):
+        org_id = (await _signup(client, "Usage Race", "owner@usage-race.example.com")).json()["organization_id"]
+        async with factory() as db:
+            await usage_service.ensure_seed_prices(db)
+            await db.commit()
+
+        async def one(i):
+            async with factory() as db:
+                await usage_service.record_ticket_created(db, org_id, f"TKT-RACE-{i}", "production")
+                await usage_service.record_ai_run(db, organization_id=org_id, ai_run_id=f"AIR-RACE-{i}",
+                                                  model="gemini-1.5-flash", prompt_tokens=1000 + i,
+                                                  completion_tokens=500)
+                await db.commit()
+
+        await asyncio.gather(*[one(i) for i in range(CONCURRENCY)])
+        assert await _count(factory, UsageRecordORM, UsageRecordORM.organization_id == org_id) == 1
+        async with factory() as db:
+            rec = (await db.execute(select(UsageRecordORM).where(UsageRecordORM.organization_id == org_id))).scalar_one()
+        assert rec.tickets_created == CONCURRENCY
+        assert rec.ai_runs_executed == CONCURRENCY
+        assert rec.llm_prompt_tokens == sum(1000 + i for i in range(CONCURRENCY))
+        assert rec.llm_completion_tokens == 500 * CONCURRENCY
+        assert str(rec.llm_cost_usd) == str(sum(usage_service.estimate_cost(1000 + i, 500, "gemini-1.5-flash")
+                                                for i in range(CONCURRENCY)))
+        assert await _count(factory, UsageEventORM, UsageEventORM.organization_id == org_id) == 2 * CONCURRENCY
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_parallel_increments_on_existing_row_are_exact():
+    from app.models.usage import UsageRecordORM
+    from app.services import usage_service
+
+    async def body(client, factory):
+        org_id = (await _signup(client, "Usage Inc", "owner@usage-inc.example.com")).json()["organization_id"]
+        async with factory() as db:
+            await usage_service.record_ticket_created(db, org_id, "TKT-FIRST", "production")
+            await db.commit()
+
+        async def many(i):
+            for j in range(5):
+                async with factory() as db:
+                    await usage_service.record_ticket_created(db, org_id, f"TKT-{i}-{j}", "production")
+                    await db.commit()
+
+        await asyncio.gather(*[many(i) for i in range(CONCURRENCY)])
+        async with factory() as db:
+            rec = (await db.execute(select(UsageRecordORM).where(UsageRecordORM.organization_id == org_id))).scalar_one()
+        assert rec.tickets_created == 1 + 5 * CONCURRENCY
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_duplicate_ledger_events_in_parallel_count_once():
+    """The same AI run / ticket recorded by N workers at once (retries) counts exactly once."""
+    from app.models.usage import UsageEventORM, UsageRecordORM
+    from app.services import usage_service
+
+    async def body(client, factory):
+        org_id = (await _signup(client, "Usage Dup", "owner@usage-dup.example.com")).json()["organization_id"]
+
+        async def one(_):
+            async with factory() as db:
+                out = await usage_service.record_ai_run(db, organization_id=org_id, ai_run_id="AIR-SAME",
+                                                        model="unknown-model", prompt_tokens=10, completion_tokens=5)
+                counted = await usage_service.record_ticket_created(db, org_id, "TKT-SAME", "production")
+                await db.commit()
+                return out["counted"], counted
+
+        results = await asyncio.gather(*[one(i) for i in range(CONCURRENCY)])
+        assert sum(a for a, _ in results) == 1 and sum(t for _, t in results) == 1
+        async with factory() as db:
+            rec = (await db.execute(select(UsageRecordORM).where(UsageRecordORM.organization_id == org_id))).scalar_one()
+        assert (rec.ai_runs_executed, rec.llm_prompt_tokens, rec.tickets_created) == (1, 10, 1)
+        assert await _count(factory, UsageEventORM, UsageEventORM.organization_id == org_id) == 2
 
     asyncio.run(_with_temp_database(body))

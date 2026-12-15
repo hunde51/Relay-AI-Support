@@ -149,7 +149,9 @@ def test_role_permissions_for_developer_and_viewer(client, session_factory):
 
     # Viewer can read portal data but cannot mutate keys, knowledge, or settings
     assert client.get("/api-keys", headers=view_h).status_code == 200
-    assert client.get("/usage/requests", headers=view_h).status_code == 200
+    # Doc 16: usage counts are for every role; request logs and costs are admin-only.
+    assert client.get("/usage/summary", headers=view_h).status_code == 200
+    assert client.get("/usage/requests", headers=view_h).status_code == 403
     assert client.post("/api-keys", json={"name": "Nope", "scopes": ["tickets:read", "tickets:write"]}, headers=view_h).status_code == 403
     assert client.post("/knowledge/sources", json={"name": "Nope"}, headers=view_h).status_code == 403
 

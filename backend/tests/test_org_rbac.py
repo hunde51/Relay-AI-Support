@@ -216,13 +216,16 @@ def test_garbage_token_gets_401(client):
 @pytest.mark.parametrize("role,expected", [
     ("admin", {"invite": 201, "members": 200, "settings": 200, "plan_ok": True, "api_key": 201,
                "ticket_write": 201, "ticket_read": 200,
-               "customer_read": 200, "customer_write": 201, "customer_admin": 204}),
+               "customer_read": 200, "customer_write": 201, "customer_admin": 204,
+               "usage_counts": 200, "usage_costs": 200, "costs_visible": True}),
     ("developer", {"invite": 403, "members": 403, "settings": 403, "plan_ok": False, "api_key": 201,
                    "ticket_write": 201, "ticket_read": 200,
-                   "customer_read": 200, "customer_write": 201, "customer_admin": 403}),
+                   "customer_read": 200, "customer_write": 201, "customer_admin": 403,
+                   "usage_counts": 200, "usage_costs": 403, "costs_visible": False}),
     ("viewer", {"invite": 403, "members": 403, "settings": 403, "plan_ok": False, "api_key": 403,
                 "ticket_write": 403, "ticket_read": 200,
-                "customer_read": 200, "customer_write": 403, "customer_admin": 403}),
+                "customer_read": 200, "customer_write": 403, "customer_admin": 403,
+                "usage_counts": 200, "usage_costs": 403, "costs_visible": False}),
 ])
 def test_permission_matrix(client, org, outbox, role, expected):
     h = H(org[role]["access_token"])
@@ -240,6 +243,12 @@ def test_permission_matrix(client, org, outbox, role, expected):
     assert client.get("/customers", headers=h).status_code == expected["customer_read"]
     assert client.post("/customers", json={"email": f"w-{role}@cust.example.com"}, headers=h).status_code == expected["customer_write"]
     assert client.delete(f"/customers/{cust['id']}", headers=h).status_code == expected["customer_admin"]
+    # Usage (doc 16): counts = everyone; costs, AI cost breakdown and request logs = admin.
+    summary = client.get("/usage/summary", headers=h)
+    assert summary.status_code == expected["usage_counts"]
+    assert summary.json()["costs_visible"] is expected["costs_visible"]
+    for path in ("/usage/ai-costs", "/usage/requests", "/usage/requests/summary"):
+        assert client.get(path, headers=h).status_code == expected["usage_costs"], path
 
 
 def test_forbidden_uses_error_envelope(client, org):

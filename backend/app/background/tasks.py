@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.background.celery_app import celery_app
 from app.db.database import SessionLocal
-from app.db.models import AIRunORM, EmailIntegrationORM, UsageRecordORM, UsageEventORM
+from app.db.models import AIRunORM, EmailIntegrationORM
 from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
 from app.core import knowledge_policy as kp
@@ -203,27 +203,49 @@ def poll_outlook_task(self):
     name="app.background.tasks.archive_old_usage_records",
 )
 def archive_old_usage_records():
-    """Delete usage records and events older than 24 months to control DB size."""
+    """Report usage history older than 24 months. Deletes nothing (doc 16).
+
+    Usage records and events are billing history; real archiving (export, then removal) is
+    future work. The beat entry is kept so the counts show up in the worker log.
+    """
     import asyncio
-    from datetime import timedelta
-    from sqlalchemy import delete
+    from app.services import usage_service
 
     async def _run():
         async with SessionLocal() as db:
-            cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=730)
-            cutoff_period = f"{cutoff.year}-{cutoff.month:02d}"
-
-            result = await db.execute(
-                delete(UsageRecordORM).where(UsageRecordORM.period < cutoff_period)
-            )
-            deleted_records = result.rowcount
-
-            result2 = await db.execute(
-                delete(UsageEventORM).where(UsageEventORM.created_at < cutoff)
-            )
-            deleted_events = result2.rowcount
-
-            await db.commit()
-            return {"archived_records": deleted_records, "archived_events": deleted_events}
+            report = await usage_service.retention_report(db)
+            logger.info("usage retention: %s", report)
+            return {"archived_records": 0, "archived_events": 0, **report}
 
     return asyncio.run(_run())
+
+
+async def _reconcile_usage_async() -> dict:
+    from app.core import usage_policy as up
+    from app.services import usage_service
+
+    current = up.current_period()
+    periods = [up.shift_period(current, -1), current]
+    results = {"periods": periods, "organizations": 0, "corrected": []}
+    async with SessionLocal() as db:
+        org_ids = await usage_service.organizations_with_usage(db, periods)
+    for org_id in org_ids:
+        for period in periods:
+            async with SessionLocal() as db:
+                try:
+                    out = await usage_service.reconcile_usage(db, org_id, period)
+                except Exception:
+                    logger.exception("usage reconciliation failed org=%s period=%s", org_id, period)
+                    continue
+            if out["differences"]:
+                results["corrected"].append(
+                    {"organization_id": org_id, "period": period, "differences": out["differences"]}
+                )
+        results["organizations"] += 1
+    return results
+
+
+@celery_app.task(name="app.background.tasks.reconcile_usage_task")
+def reconcile_usage_task():
+    """Daily: recompute current and previous period totals from the ledgers (doc 16)."""
+    return asyncio.run(_reconcile_usage_async())

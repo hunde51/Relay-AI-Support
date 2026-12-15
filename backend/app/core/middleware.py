@@ -96,45 +96,67 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
 
 
 class UsageTrackingMiddleware(BaseHTTPMiddleware):
-    """Count API requests per organization for usage accounting.
+    """Safety net for the /v1 request ledger (doc 16).
 
-    Must be registered *after* AuthMiddleware so that
-    ``request.state.current_user`` is populated before we inspect it.
-    Excludes health checks, docs, metrics, and OpenAPI schema paths.
+    Every /v1 request authenticated with a valid key gets exactly one ``api_request_logs`` row.
+    Route handlers log their own outcome (``external._log_outcome`` sets ``v1_logged``); this
+    middleware logs the rest — body-validation 422s, and unhandled exceptions (logged as 500,
+    never billable) — then lets the response or exception continue.
+
+    Portal (JWT) requests are NOT API usage and are not counted (they used to be, fire-and-forget).
+    Requests with a missing or invalid key have no organization and are left to HTTP metrics.
     """
 
     async def dispatch(self, request: Request, call_next: Callable):
-        if request.url.path in EXCLUDED_PATHS or request.method == "OPTIONS":
+        if not request.url.path.startswith("/v1/"):
             return await call_next(request)
-
-        user = getattr(request.state, "current_user", None)
-        if not user or user.get("auth_method") == "api_key":
-            return await call_next(request)
-        org_id = user.get("organization_id")
-        if not org_id:
-            return await call_next(request)
-
-        response = await call_next(request)
-
-        if response.status_code < 500:
-            try:
-                import asyncio
-                from app.db.database import SessionLocal
-                from app.services.usage_service import increment_api_requests
-
-                async def _track():
-                    try:
-                        async with SessionLocal() as db:
-                            await increment_api_requests(db, str(org_id))
-                            await db.commit()
-                    except Exception:
-                        logger.debug("Skipped middleware API usage tracking for org=%s", org_id)
-
-                asyncio.create_task(_track())
-            except Exception:
-                logger.warning("Failed to track API usage for org=%s path=%s", org_id, request.url.path)
-
+        try:
+            response = await call_next(request)
+        except Exception:
+            await self._log_unlogged(request, 500, "internal_error")
+            raise
+        if response.status_code >= 500:
+            code = "internal_error"
+        elif response.status_code == 422:
+            code = "validation_error"
+        else:
+            code = None
+        await self._log_unlogged(request, response.status_code, code)
         return response
+
+    @staticmethod
+    async def _log_unlogged(request: Request, status_code: int, error_code: str | None) -> None:
+        state = request.state
+        principal = getattr(state, "v1_principal", None)
+        if not principal or getattr(state, "v1_logged", False):
+            return
+        state.v1_logged = True
+        try:
+            from app.db.database import get_db
+            from app.services.request_log_service import record_api_request
+
+            provider = request.app.dependency_overrides.get(get_db, get_db)
+            gen = provider()
+            db = await gen.__anext__()
+            try:
+                route = request.scope.get("route")
+                started = getattr(state, "v1_started_at", time.monotonic())
+                await record_api_request(
+                    db,
+                    organization_id=principal["organization_id"],
+                    api_key_id=principal.get("key_id"),
+                    request_id=getattr(state, "request_id", None) or str(uuid.uuid4())[:8],
+                    method=request.method,
+                    path=getattr(route, "path", None) or request.url.path,
+                    status_code=status_code,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_code=error_code,
+                    environment=principal.get("environment"),
+                )
+            finally:
+                await gen.aclose()
+        except Exception:
+            logger.exception("Failed to log /v1 request outcome path=%s", request.url.path)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

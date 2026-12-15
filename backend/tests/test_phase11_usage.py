@@ -1,14 +1,18 @@
-"""Phase 11 — Usage Tracking tests."""
+"""Phase 11 — Usage Tracking tests (updated for the doc 16 ledger: every counter is written
+together with its ledger row, so the tests use the ledger writers instead of bare increments)."""
 import asyncio
+import uuid
+from decimal import Decimal
 
 from app.db.seed import DEFAULT_ORG_ID
+from app.services.request_log_service import record_api_request
 from app.services.usage_service import (
+    ensure_seed_prices,
     estimate_cost,
     get_current_period,
     get_or_create_record,
-    increment_api_requests,
-    increment_tickets_created,
-    increment_ai_runs,
+    record_ai_run,
+    record_ticket_created,
     get_usage_summary,
     get_usage_history,
     get_usage_limits,
@@ -17,33 +21,52 @@ from app.services.usage_service import (
 )
 
 
+async def increment_tickets_created(db, org_id, period=None):
+    await record_ticket_created(db, org_id, f"TKT-{uuid.uuid4().hex[:8]}", "production", period=period)
+    return await get_or_create_record(db, org_id, period)
+
+
+async def increment_api_requests(db, org_id, period=None, count=1):
+    for _ in range(count):
+        await record_api_request(
+            db, organization_id=org_id, api_key_id=None, request_id=uuid.uuid4().hex[:16],
+            method="GET", path="/v1/tickets/{ticket_id}", status_code=200, latency_ms=1,
+            environment="production",
+        )
+    return await get_or_create_record(db, org_id, period)
+
+
+async def increment_ai_runs(db, org_id, prompt_tokens=0, completion_tokens=0, model="gemini-1.5-flash",
+                            period=None, resource_id=None):
+    await ensure_seed_prices(db)
+    await record_ai_run(db, organization_id=org_id, ai_run_id=resource_id or f"AIR-{uuid.uuid4().hex[:8]}",
+                        model=model, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+    return await get_or_create_record(db, org_id, period)
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 1. Unit — cost estimation
 # ══════════════════════════════════════════════════════════════════════════════
 
 
 def test_estimate_cost_zero():
-    assert estimate_cost(0, 0, "gemini-1.5-flash") == 0.0
+    assert estimate_cost(0, 0, "gemini-1.5-flash") == Decimal("0")
 
 
 def test_estimate_cost_typical():
-    # 1000 prompt + 500 completion tokens @ flash pricing
+    # 1000 prompt + 500 completion tokens @ flash pricing (exact decimal arithmetic)
     cost = estimate_cost(1000, 500, "gemini-1.5-flash")
-    expected = (1000 / 1_000_000) * 0.075 + (500 / 1_000_000) * 0.300
-    assert cost == round(expected, 6)
+    assert cost == Decimal("0.000225")
 
 
-def test_estimate_cost_unknown_model_falls_back():
-    cost = estimate_cost(1000, 500, "unknown-model")
-    # Should use default pricing (gemini-1.5-flash)
-    expected = (1000 / 1_000_000) * 0.075 + (500 / 1_000_000) * 0.300
-    assert cost == round(expected, 6)
+def test_estimate_cost_unknown_model_is_unpriced():
+    # Doc 16: an unknown model never silently gets the default price.
+    assert estimate_cost(1000, 500, "unknown-model") is None
 
 
 def test_estimate_cost_pro_model():
     cost = estimate_cost(1000, 500, "gemini-1.5-pro")
-    expected = (1000 / 1_000_000) * 1.25 + (500 / 1_000_000) * 5.00
-    assert cost == round(expected, 6)
+    assert cost == Decimal("0.003750")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -58,8 +81,8 @@ def test_pricing_table_has_expected_models():
     for model, prices in MODEL_PRICING.items():
         assert "input_per_1m" in prices
         assert "output_per_1m" in prices
-        assert prices["input_per_1m"] >= 0
-        assert prices["output_per_1m"] >= 0
+        assert Decimal(prices["input_per_1m"]) >= 0
+        assert Decimal(prices["output_per_1m"]) >= 0
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -126,8 +149,7 @@ def test_increment_ai_runs_and_token_counts(session_factory):
             assert r1.ai_runs_executed == 1
             assert r1.llm_prompt_tokens == 500
             assert r1.llm_completion_tokens == 200
-            expected_cost = (500 / 1_000_000) * 0.075 + (200 / 1_000_000) * 0.300
-            assert r1.llm_cost_usd == round(expected_cost, 6)
+            assert r1.llm_cost_usd == Decimal("0.000098")
 
             r2 = await increment_ai_runs(
                 db, DEFAULT_ORG_ID,
