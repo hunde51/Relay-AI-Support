@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type CustomerListParams,
+  type InvitationListParams,
+  type MemberListParams,
   type WebhookDeliveryFilters,
   type WebhookEndpointInput,
 } from "./api/client";
@@ -449,21 +451,41 @@ export const useRevokeWidgetKey = () => {
   });
 };
 
-// ── Invitations ──────────────────────────────────────────────────────────────
-export const useInvitations = () =>
-  useQuery({ queryKey: keys.invitations, queryFn: api.invitations.list, staleTime: 30_000 });
+// ── Team: members, invitations, organization (doc 18) ─────────────────────────
+function invalidateTeam(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: keys.invitations });
+  qc.invalidateQueries({ queryKey: ["members"] });
+  qc.invalidateQueries({ queryKey: ["settings", "plan"] });
+  qc.invalidateQueries({ queryKey: ["organization", "current"] });
+}
 
-export const useTeamMembers = () =>
-  useQuery({ queryKey: keys.members, queryFn: api.invitations.members, staleTime: 30_000 });
+export const useInvitations = (params: InvitationListParams = {}) =>
+  useQuery({
+    queryKey: [...keys.invitations, params] as const,
+    queryFn: () => api.invitations.list(params),
+    staleTime: 30_000,
+  });
+
+export const useTeamMembers = (params: MemberListParams = {}) =>
+  useQuery({
+    queryKey: ["members", params] as const,
+    queryFn: () => api.members.list(params),
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+
+export const useCurrentOrganization = () =>
+  useQuery({
+    queryKey: ["organization", "current"] as const,
+    queryFn: api.organization.current,
+    staleTime: 60_000,
+  });
 
 export const useCreateInvitation = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: { email: string; role: string }) => api.invitations.create(data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.invitations });
-      qc.invalidateQueries({ queryKey: keys.members });
-    },
+    onSuccess: () => invalidateTeam(qc),
   });
 };
 
@@ -471,7 +493,60 @@ export const useRevokeInvitation = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.invitations.revoke(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.invitations }),
+    onSettled: () => invalidateTeam(qc),
+  });
+};
+
+export const useResendInvitation = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.invitations.resend(id),
+    onSettled: () => invalidateTeam(qc),
+  });
+};
+
+export const useInvitationLink = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.invitations.link(id),
+    onSettled: () => invalidateTeam(qc),
+  });
+};
+
+export type MemberAction =
+  | { kind: "role"; id: string; role: string }
+  | { kind: "deactivate"; id: string }
+  | { kind: "reactivate"; id: string; requirePasswordReset: boolean }
+  | { kind: "remove"; id: string };
+
+export const useMemberAction = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: MemberAction) => {
+      if (action.kind === "role") return api.members.changeRole(action.id, action.role);
+      if (action.kind === "deactivate") return api.members.deactivate(action.id);
+      if (action.kind === "reactivate")
+        return api.members.reactivate(action.id, action.requirePasswordReset);
+      return api.members.remove(action.id);
+    },
+    onSettled: () => invalidateTeam(qc),
+  });
+};
+
+export const useTransferOwnership = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.organization.transferOwnership,
+    onSuccess: () => invalidateTeam(qc),
+  });
+};
+
+export const useOrganizationClosure = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { confirmation: string; reason?: string } | null) =>
+      data ? api.organization.requestClosure(data) : api.organization.cancelClosure(),
+    onSettled: () => invalidateTeam(qc),
   });
 };
 

@@ -117,6 +117,7 @@ async def require_portal_user(
         "user_id": user.id,
         "organization_id": user.organization_id,
         "role": user.role,
+        "is_owner": bool(org.owner_user_id) and org.owner_user_id == user.id,
         "email": user.email,
         "name": user.name,
         "session_id": token_user.get("session_id"),
@@ -124,6 +125,7 @@ async def require_portal_user(
 
 
 FORBIDDEN_MESSAGE = "You do not have permission to perform this action."
+OWNER_REQUIRED_MESSAGE = "Only the organization owner can do this."
 
 
 def require_permission(permission: Permission):
@@ -134,8 +136,11 @@ def require_permission(permission: Permission):
     the very next request. 401 when unauthenticated, 403 when not permitted.
     """
     async def _dep(request: Request, current_user: dict = Depends(require_portal_user)) -> dict:
-        if not has_permission(current_user.get("role"), permission):
+        role = current_user.get("role")
+        if not has_permission(role, permission, is_owner=True):  # the role itself can't do it
             raise api_error(request, 403, "forbidden", FORBIDDEN_MESSAGE)
+        if not has_permission(role, permission, is_owner=bool(current_user.get("is_owner"))):
+            raise api_error(request, 403, "owner_required", OWNER_REQUIRED_MESSAGE)
         return current_user
     _dep.permission = permission  # introspection for tests / docs
     return _dep
@@ -404,6 +409,8 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
                 password_hash=password_hash,
             )
             db.add(user)
+            await db.flush()
+            org.owner_user_id = user.id  # the signing-up admin owns the organization (doc 18)
             db.add(OrganizationSettingsORM(organization_id=org.id))
             db.add(NotificationSettingsORM(organization_id=org.id))
             await db.flush()

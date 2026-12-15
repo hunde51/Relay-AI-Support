@@ -15,6 +15,11 @@ that creates, changes or deletes data must name a ``Permission`` through
 ``require_permission`` (``app/api/auth.py``) or ``has_permission`` in
 services. Never compare role strings elsewhere.
 
+Company owner (doc 18): exactly one active admin per organization is its owner
+(``organizations.owner_user_id``). Owner is not a role: the owner's role is ``admin``. The
+permissions in ``OWNER_ONLY_PERMISSIONS`` additionally require being the owner (closure,
+company caps, ownership transfer, granting / taking away admin rights).
+
 Platform administration is NOT a company role: it uses its own accounts
 (``platform_admins``), secret and JWT audience (``app/api/platform_admin.py``)
 and can never be obtained through a company role or invitation.
@@ -35,8 +40,10 @@ class Permission(str, Enum):
     MEMBERS_MANAGE = "members:manage"            # list/change role/deactivate/reactivate/remove
     INVITATIONS_MANAGE = "invitations:manage"    # create/list/resend/revoke
     ORG_SETTINGS_MANAGE = "org:settings"         # workspace, AI, notification settings
-    ORG_CLOSURE = "org:closure"                  # request / cancel organization closure
-    BILLING_MANAGE = "billing:manage"            # plan limits / overrides
+    ORG_CLOSURE = "org:closure"                  # request / cancel organization closure (owner)
+    BILLING_MANAGE = "billing:manage"            # company caps below the entitlement (owner)
+    ORG_OWNERSHIP_TRANSFER = "org:ownership"     # transfer ownership (owner)
+    ADMINS_MANAGE = "admins:manage"              # invite/promote/reactivate admins; demote/deactivate/remove another admin (owner)
     USAGE_COSTS_READ = "usage:costs"             # cost fields, AI cost breakdown, request logs (doc 16)
     AI_ACTIONS_APPROVE = "ai:approve"            # approve/reject/execute customer-affecting AI actions
     WIDGET_KEYS_REVOKE = "widget_keys:revoke"
@@ -69,8 +76,17 @@ ROLE_PERMISSIONS: dict[CompanyRole, frozenset[Permission]] = {
     CompanyRole.VIEWER: frozenset(),  # read-only via require_portal_user
 }
 
+# Admin-role permissions that also require being the organization's owner (doc 18).
+OWNER_ONLY_PERMISSIONS: frozenset[Permission] = frozenset({
+    Permission.ORG_CLOSURE,
+    Permission.BILLING_MANAGE,
+    Permission.ORG_OWNERSHIP_TRANSFER,
+    Permission.ADMINS_MANAGE,
+})
+
 PORTAL_ROLES: tuple[str, ...] = tuple(r.value for r in CompanyRole)
-# Admins may invite or assign any of the three roles.
+# Admins may invite or assign any of the three roles; inviting or assigning ``admin`` also
+# needs ADMINS_MANAGE (owner only).
 INVITABLE_ROLES: tuple[str, ...] = PORTAL_ROLES
 
 
@@ -81,10 +97,15 @@ def parse_role(value: str | None) -> CompanyRole | None:
         return None
 
 
-def has_permission(role: str | CompanyRole | None, permission: Permission) -> bool:
-    """Unknown or legacy role strings get no permissions at all (fail closed)."""
+def has_permission(role: str | CompanyRole | None, permission: Permission, *, is_owner: bool = False) -> bool:
+    """Unknown or legacy role strings get no permissions at all (fail closed).
+
+    Owner-only permissions also need ``is_owner`` (the caller is ``organizations.owner_user_id``).
+    """
     parsed = role if isinstance(role, CompanyRole) else parse_role(role)
-    return parsed is not None and permission in ROLE_PERMISSIONS[parsed]
+    if parsed is None or permission not in ROLE_PERMISSIONS[parsed]:
+        return False
+    return is_owner if permission in OWNER_ONLY_PERMISSIONS else True
 
 
 def roles_with(permission: Permission) -> tuple[str, ...]:

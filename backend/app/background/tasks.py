@@ -68,6 +68,16 @@ async def _knowledge_maintenance_async() -> dict:
             result["closed_organization_webhooks"] = await webhook_service.purge_closed_organizations(db)
     except Exception:
         logger.warning("Closed-organization webhook purge failed", exc_info=True)
+    # Same beat (doc 18): delete invitations of closed organizations; anonymise the email of
+    # non-pending invitations older than 90 days.
+    try:
+        from app.services import invitation_service
+
+        async with SessionLocal() as db:
+            result["closed_organization_invitations"] = await invitation_service.purge_closed_organizations(db)
+            result["invitations_anonymised"] = await invitation_service.anonymise_old_invitations(db)
+    except Exception:
+        logger.warning("Invitation retention failed", exc_info=True)
     return result
 
 

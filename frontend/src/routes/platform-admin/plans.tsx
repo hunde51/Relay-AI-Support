@@ -2,7 +2,15 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Settings2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { adminApi } from "@/lib/api/adminClient";
+import { adminApi, type PlanLimitKey } from "@/lib/api/adminClient";
+
+const PLAN_ROWS: [PlanLimitKey, string][] = [
+  ["max_members", "Seats (members + pending invitations)"],
+  ["monthly_ticket_limit", "Monthly ticket limit"],
+  ["monthly_api_request_limit", "Monthly API requests"],
+  ["api_rate_limit", "API rate limit (req/min)"],
+  ["max_knowledge_docs", "Max knowledge docs"],
+];
 
 export const Route = createFileRoute("/platform-admin/plans")({
   head: () => ({ meta: [{ title: "Plans — RelayAI Admin" }] }),
@@ -36,27 +44,19 @@ function PlansPage() {
             <div key={plan.id} className="rounded-xl border border-border bg-card p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold capitalize">{plan.id}</h2>
-                <span className="text-xs text-muted-foreground rounded bg-muted px-2 py-0.5 capitalize">{plan.id}</span>
+                <span className="text-xs text-muted-foreground rounded bg-muted px-2 py-0.5">
+                  {plan.legacy ? "legacy — not assignable" : "assignable"}
+                </span>
               </div>
               <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Monthly ticket limit</span>
-                  <span className="font-medium text-foreground">
-                    {plan.entitlements.monthly_ticket_limit?.toLocaleString() ?? "Unlimited"}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>API rate limit (req/min)</span>
-                  <span className="font-medium text-foreground">
-                    {plan.entitlements.api_rate_limit?.toLocaleString() ?? "Unlimited"}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Max knowledge docs</span>
-                  <span className="font-medium text-foreground">
-                    {plan.entitlements.max_knowledge_docs?.toLocaleString() ?? "Unlimited"}
-                  </span>
-                </div>
+                {PLAN_ROWS.map(([key, label]) => (
+                  <div key={key} className="flex justify-between text-muted-foreground">
+                    <span>{label}</span>
+                    <span className="font-medium text-foreground">
+                      {plan.entitlements[key]?.toLocaleString() ?? "Unlimited"}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           ))}
@@ -66,7 +66,7 @@ function PlansPage() {
       <div className="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground space-y-1">
         <p className="font-medium text-foreground">Assigning plans</p>
         <p>Open a company's detail page and use the "Change plan" button. Plan changes are recorded in the platform audit trail with a required reason.</p>
-        <p>Default entitlement values are applied automatically when a plan is assigned. Custom overrides can be set during assignment.</p>
+        <p>This is the single plan catalog (doc 18). A company's entitlement is its plan's defaults plus any platform override set on the company page; the company owner can only set lower caps. Legacy plans (growth, business) keep their limits for companies already on them but can't be assigned.</p>
       </div>
     </div>
   );

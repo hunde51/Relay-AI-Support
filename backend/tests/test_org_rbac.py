@@ -366,8 +366,12 @@ def test_expired_invitation_rejected_then_reissued(client, org, outbox, session_
     assert accept(client, new).status_code == 200
 
 
-def test_resend_rotates_token_and_reissues_expired(client, org, outbox, session_factory):
+def test_resend_rotates_token_and_reissues_expired(client, org, outbox, session_factory, monkeypatch):
     from app.db.models import InvitationORM
+    # Doc 18: the new link replaces the old one only when the email was really sent, and
+    # resends are throttled; this test is about rotation, so mail "works" and no throttle.
+    monkeypatch.setattr("app.api.invitations.is_email_configured", lambda: True)
+    monkeypatch.setattr("app.core.team_policy.RESEND_MIN_INTERVAL", timedelta(0))
     h = H(org["admin"]["access_token"])
     inv, first = invite(client, org["admin"]["access_token"], outbox, "again@acme.example.com")
     r = client.post(f"/invitations/{inv['id']}/resend", headers=h)
@@ -400,21 +404,24 @@ def test_revoked_invitation_rejected_and_new_one_allowed(client, org, outbox):
 
 def test_invitation_list_pagination_and_status_filter(client, org, outbox):
     h = H(org["admin"]["access_token"])
-    ids = [invite(client, org["admin"]["access_token"], outbox, f"p{i}@acme.example.com")[0]["id"] for i in range(3)]
+    # Starter has 5 seats (doc 18): 3 members + 2 pending; revoking frees the seat for p2.
+    ids = [invite(client, org["admin"]["access_token"], outbox, f"p{i}@acme.example.com")[0]["id"] for i in range(2)]
     client.delete(f"/invitations/{ids[0]}", headers=h)
-    r = client.get("/invitations?limit=2&offset=0", headers=h)
+    invite(client, org["admin"]["access_token"], outbox, "p2@acme.example.com")
+    r = client.get("/invitations?page_size=2&page=1", headers=h)
     assert r.status_code == 200
-    assert len(r.json()) == 2
+    body = r.json()  # doc 18: {items, total, page, page_size, pages}
+    assert len(body["items"]) == 2 and body["total"] == 3 and body["pages"] == 2
     assert r.headers["X-Total-Count"] == "3"
     pending = client.get("/invitations?status=pending", headers=h)
-    assert pending.headers["X-Total-Count"] == "2"
-    assert {i["status"] for i in pending.json()} == {"pending"}
+    assert pending.json()["total"] == 2
+    assert {i["status"] for i in pending.json()["items"]} == {"pending"}
 
 
 def test_invitations_are_tenant_isolated(client, org, outbox):
     inv, _ = invite(client, org["admin"]["access_token"], outbox, "iso@acme.example.com")
     other = H(signup(client, "Initech", "boss@initech.example.com")["access_token"])
-    assert all(i["id"] != inv["id"] for i in client.get("/invitations", headers=other).json())
+    assert all(i["id"] != inv["id"] for i in client.get("/invitations", headers=other).json()["items"])
     assert client.delete(f"/invitations/{inv['id']}", headers=other).status_code == 404
     assert client.post(f"/invitations/{inv['id']}/resend", headers=other).status_code == 404
 
@@ -449,10 +456,10 @@ def test_invitation_audit_rows_contain_no_secrets(client, org, outbox, session_f
 
 def test_member_list_and_get(client, org):
     h = H(org["admin"]["access_token"])
-    r = client.get("/members?limit=2", headers=h)
+    r = client.get("/members?page_size=2", headers=h)
     assert r.status_code == 200
     assert r.headers["X-Total-Count"] == "3"
-    assert len(r.json()) == 2
+    assert r.json()["total"] == 3 and len(r.json()["items"]) == 2
     one = client.get(f"/members/{org['developer']['user_id']}", headers=h).json()
     assert one["role"] == "developer" and one["status"] == "active"
     assert "password_hash" not in one
@@ -471,8 +478,9 @@ def test_role_change_and_audit(client, org, session_factory):
 def test_last_admin_is_protected(client, org):
     admin = org["admin"]
     h = H(admin["access_token"])
+    # Doc 18: the signing-up admin is the owner, which can't step down (transfer first).
     r = client.patch(f"/members/{admin['user_id']}/role", json={"role": "developer"}, headers=h)
-    assert r.status_code == 409 and code(r) == "last_admin_self_demotion"
+    assert r.status_code == 409 and code(r) == "owner_protected"
     r = client.delete(f"/members/{admin['user_id']}", headers=h)
     assert r.status_code == 409
     r = client.post(f"/members/{admin['user_id']}/deactivate", headers=h)
@@ -480,14 +488,18 @@ def test_last_admin_is_protected(client, org):
 
 
 def test_second_admin_can_demote_first_but_one_admin_remains(client, org):
+    # Doc 18: only the owner promotes; the owner can't be demoted by anyone; a non-owner
+    # admin can't demote the owner but may step down themselves.
     h = H(org["admin"]["access_token"])
     dev = org["developer"]
     assert client.patch(f"/members/{dev['user_id']}/role", json={"role": "admin"}, headers=h).status_code == 200
-    # now two admins: the original can step down
-    r = client.patch(f"/members/{org['admin']['user_id']}/role", json={"role": "viewer"}, headers=h)
-    assert r.status_code == 200
-    # the remaining admin cannot demote themselves
+    r = client.patch(f"/members/{org['admin']['user_id']}/role", json={"role": "viewer"},
+                     headers=H(dev["access_token"]))
+    assert r.status_code == 409 and code(r) == "owner_protected"
     r = client.patch(f"/members/{dev['user_id']}/role", json={"role": "viewer"}, headers=H(dev["access_token"]))
+    assert r.status_code == 200
+    # the owner remains the one active admin and still can't step down
+    r = client.patch(f"/members/{org['admin']['user_id']}/role", json={"role": "viewer"}, headers=h)
     assert r.status_code == 409
 
 
@@ -561,7 +573,7 @@ def test_members_of_other_org_are_not_addressable(client, org):
     assert client.patch(f"/members/{target}/role", json={"role": "viewer"}, headers=other).status_code == 404
     assert client.post(f"/members/{target}/deactivate", headers=other).status_code == 404
     assert client.delete(f"/members/{target}", headers=other).status_code == 404
-    listed = {m["id"] for m in client.get("/members", headers=other).json()}
+    listed = {m["id"] for m in client.get("/members", headers=other).json()["items"]}
     assert target not in listed and len(listed) == 1
 
 

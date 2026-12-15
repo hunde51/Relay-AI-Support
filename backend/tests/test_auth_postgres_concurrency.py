@@ -687,3 +687,126 @@ def test_concurrent_endpoint_creates_cannot_exceed_limit():
                             WebhookEndpointORM.organization_id == owner["organization_id"]) == wp.MAX_ENDPOINTS
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Team management (doc 18) ─────────────────────────────────────────────────
+
+def _capture_invites(monkeypatch) -> list:
+    sent: list = []
+    monkeypatch.setattr("app.api.invitations.send_invitation_email", lambda **kw: sent.append(kw) or True)
+    monkeypatch.setattr("app.api.invitations.is_email_configured", lambda: True)
+    return sent
+
+
+def test_concurrent_revoke_and_accept_one_outcome(monkeypatch):
+    """Revoke is a conditional UPDATE: it never overwrites an acceptance that won."""
+    from app.models.invitation import InvitationORM
+    from app.models.org import UserORM
+
+    sent = _capture_invites(monkeypatch)
+
+    async def body(client, factory):
+        for round_ in range(CONCURRENCY):
+            owner = (await _signup(client, f"Revoke Race {round_}", f"o{round_}@revoke-race.example.com")).json()
+            email = f"m{round_}@revoke-race.example.com"
+            inv = (await client.post("/invitations", json={"email": email}, headers=_bearer(owner))).json()
+            token = sent[-1]["plain_token"]
+            rev, acc = await asyncio.gather(
+                client.delete(f"/invitations/{inv['id']}", headers=_bearer(owner)),
+                client.post("/invitations/accept", json={"token": token, "name": "M", "password": STRONG}),
+            )
+            async with factory() as db:
+                row = (await db.execute(select(InvitationORM).where(InvitationORM.id == inv["id"]))).scalar_one()
+            users = await _count(factory, UserORM, UserORM.email == email)
+            if rev.status_code == 204:
+                assert acc.status_code == 400 and row.status == "revoked" and users == 0, (rev.text, acc.text)
+            else:
+                assert rev.status_code == 409 and rev.json()["detail"]["code"] == "invitation_already_accepted"
+                assert acc.status_code == 200 and row.status == "accepted" and users == 1
+                assert rev.json()["detail"]["accepted_user_id"] == row.accepted_user_id
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_invites_cannot_exceed_seat_limit(monkeypatch):
+    from app.models.invitation import InvitationORM
+
+    _capture_invites(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Seat Race", "owner@seat-race.example.com")).json()
+        results = await asyncio.gather(*[
+            client.post("/invitations", json={"email": f"s{i}@seat-race.example.com"}, headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [201] * 4 + [409] * (CONCURRENCY - 4), codes  # starter: 5 seats, owner holds 1
+        assert all(r.json()["detail"]["code"] == "seat_limit_reached" for r in results if r.status_code == 409)
+        assert await _count(factory, InvitationORM, InvitationORM.status == "pending") == 4
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_accepts_at_seat_limit(monkeypatch):
+    """Reservations made under a higher limit: once the owner lowers it, parallel accepts
+    fill exactly the remaining member seats."""
+    from app.models.org import UserORM
+
+    sent = _capture_invites(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Accept Race", "owner@accept-race.example.com")).json()
+        tokens = []
+        for i in range(4):
+            r = await client.post("/invitations", json={"email": f"a{i}@accept-race.example.com"},
+                                  headers=_bearer(owner))
+            assert r.status_code == 201, r.text
+            tokens.append(sent[-1]["plain_token"])
+        r = await client.patch("/settings/plan", json={"max_members": 2}, headers=_bearer(owner))
+        assert r.status_code == 200, r.text
+        results = await asyncio.gather(*[
+            client.post("/invitations/accept", json={"token": t, "name": "A", "password": STRONG}) for t in tokens
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [200, 409, 409, 409], codes
+        members = await _count(factory, UserORM, UserORM.organization_id == owner["organization_id"],
+                               UserORM.is_active.is_(True))
+        assert members == 2
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_transfer_and_demotion_keep_owner_an_admin(monkeypatch):
+    """Owner transfers to B while another admin's demotion of B is in flight (and the owner
+    demotes B in parallel): the organization lock serialises them, so the owner is always an
+    active admin."""
+    from app.models.org import OrganizationORM, UserORM
+
+    sent = _capture_invites(monkeypatch)
+
+    async def body(client, factory):
+        for round_ in range(4):
+            owner = (await _signup(client, f"Transfer Race {round_}", f"o{round_}@transfer-race.example.com")).json()
+            r = await client.post("/invitations", json={"email": f"b{round_}@transfer-race.example.com",
+                                                        "role": "admin"}, headers=_bearer(owner))
+            assert r.status_code == 201, r.text
+            b = (await client.post("/invitations/accept", json={
+                "token": sent[-1]["plain_token"], "name": "B", "password": STRONG})).json()
+            transfer, demote = await asyncio.gather(
+                client.post("/organizations/current/transfer-ownership",
+                            json={"new_owner_user_id": b["user_id"], "password": STRONG}, headers=_bearer(owner)),
+                client.patch(f"/members/{b['user_id']}/role", json={"role": "viewer"}, headers=_bearer(owner)),
+            )
+            async with factory() as db:
+                org = (await db.execute(select(OrganizationORM).where(
+                    OrganizationORM.id == owner["organization_id"]))).scalar_one()
+                owner_row = (await db.execute(select(UserORM).where(UserORM.id == org.owner_user_id))).scalar_one()
+            assert owner_row.role == "admin" and owner_row.is_active, (transfer.text, demote.text)
+            if transfer.status_code == 200:
+                assert org.owner_user_id == b["user_id"]
+                assert demote.status_code in (403, 409), demote.text  # lost owner rights / owner_protected
+            else:
+                assert demote.status_code == 200 and transfer.status_code == 422, transfer.text
+                assert org.owner_user_id == owner["user_id"]
+
+    asyncio.run(_with_temp_database(body))

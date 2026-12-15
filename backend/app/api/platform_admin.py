@@ -297,6 +297,15 @@ async def get_company(
             "api_rate_limit": org_settings.api_rate_limit if org_settings else None,
             "max_knowledge_docs": org_settings.max_knowledge_docs if org_settings else None,
         } if org_settings else None,
+        # Doc 18: plan defaults, platform overrides, entitlements, company caps, effective limits.
+        "limits": await billing_service.get_limit_breakdown(db, company_id),
+        "seats": await billing_service.seat_usage(db, company_id),
+        "admins": [
+            _fmt_user(u) for u in (await db.execute(
+                select(UserORM).where(UserORM.organization_id == company_id, UserORM.role == "admin",
+                                      UserORM.removed_at.is_(None)).order_by(UserORM.created_at)
+            )).scalars().all()
+        ],
         "api_keys": {"total": key_count, "active": active_key_count},
         "knowledge_documents": doc_count,
         "usage_this_month": {
@@ -342,24 +351,48 @@ async def restore_company(
     return _fmt_company(org)
 
 
-# ── Plan management ───────────────────────────────────────────────────────────
+# ── Plan management (doc 18: one catalog, billing_service.PLAN_LIMITS) ────────
 
-VALID_PLANS = ["starter", "growth", "business", "enterprise"]
+from app.services import billing_service  # noqa: E402
+from app.services import organization_service as org_service  # noqa: E402
 
-PLAN_DEFAULTS: dict[str, dict] = {
-    "starter":    {"monthly_ticket_limit": 500,  "api_rate_limit": 60,  "max_knowledge_docs": 10},
-    "growth":     {"monthly_ticket_limit": 5000, "api_rate_limit": 200, "max_knowledge_docs": 50},
-    "business":   {"monthly_ticket_limit": 25000,"api_rate_limit": 500, "max_knowledge_docs": 200},
-    "enterprise": {"monthly_ticket_limit": None, "api_rate_limit": 1000,"max_knowledge_docs": None},
-}
+
+def _rule_error(code: str, message: str, status_code: int = 422, **extra) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
 
 
 class PlanAssignRequest(BaseModel):
     plan: str
     reason: str = Field(..., min_length=5, max_length=500)
+    # Optional platform overrides applied with the new plan; every limit not given goes back
+    # to the new plan's default.
     monthly_ticket_limit: int | None = None
     api_rate_limit: int | None = None
     max_knowledge_docs: int | None = None
+    monthly_api_request_limit: int | None = None
+    max_members: int | None = None
+
+
+class LimitsRequest(BaseModel):
+    # {limit_key: int | null}; null = back to the plan default. Keys: billing_service.LIMIT_KEYS.
+    limits: dict[str, int | None]
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class OwnerRequest(BaseModel):
+    user_id: str
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+async def _get_org_or_404(db: AsyncSession, company_id: str) -> OrganizationORM:
+    org = (await db.execute(select(OrganizationORM).where(OrganizationORM.id == company_id))).scalar_one_or_none()
+    if not org:
+        raise HTTPException(status_code=404, detail="Company not found")
+    return org
+
+
+def _platform_limit_error(exc) -> HTTPException:
+    return _rule_error(exc.code, exc.message, exc.status_code, **exc.extra)
 
 
 @router.post("/companies/{company_id}/plan")
@@ -369,30 +402,22 @@ async def assign_plan(
     db: AsyncSession = Depends(get_db),
     admin: dict = Depends(require_platform_admin),
 ):
-    if body.plan not in VALID_PLANS:
-        raise HTTPException(status_code=422, detail=f"Invalid plan. Valid plans: {VALID_PLANS}")
-
-    res = await db.execute(select(OrganizationORM).where(OrganizationORM.id == company_id))
-    org = res.scalar_one_or_none()
-    if not org:
-        raise HTTPException(status_code=404, detail="Company not found")
-
-    settings_res = await db.execute(
-        select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == company_id)
-    )
-    org_settings = settings_res.scalar_one_or_none()
-
-    before = {"plan": org.plan}
+    """Move a company to an assignable plan. Overrides are reset to the new plan's defaults
+    unless given in the body. Legacy plans (growth, business) can't be assigned."""
+    if body.plan in billing_service.LEGACY_PLANS:
+        raise _rule_error("plan_not_assignable", "This plan is a legacy plan and can't be assigned any more.")
+    if body.plan not in billing_service.ASSIGNABLE_PLANS:
+        raise _rule_error("invalid_plan", f"Unknown plan. Assignable plans: {list(billing_service.ASSIGNABLE_PLANS)}")
+    org = await _get_org_or_404(db, company_id)
+    overrides = {k: getattr(body, k) for k in billing_service.LIMIT_KEYS}
+    from app.core.team_policy import TeamRuleError
+    try:
+        before_limits, after_limits = await billing_service.set_platform_overrides(db, company_id, overrides)
+    except TeamRuleError as exc:
+        raise _platform_limit_error(exc)
     old_plan = org.plan
     org.plan = body.plan
-
-    defaults = PLAN_DEFAULTS.get(body.plan, {})
-    if org_settings:
-        org_settings.monthly_ticket_limit = body.monthly_ticket_limit if body.monthly_ticket_limit is not None else defaults.get("monthly_ticket_limit")
-        org_settings.api_rate_limit = body.api_rate_limit if body.api_rate_limit is not None else defaults.get("api_rate_limit")
-        org_settings.max_knowledge_docs = body.max_knowledge_docs if body.max_knowledge_docs is not None else defaults.get("max_knowledge_docs")
     await db.flush()
-
     await svc.record_platform_audit(
         db,
         actor_admin_id=admin["admin_id"],
@@ -401,19 +426,72 @@ async def assign_plan(
         target_id=company_id,
         company_id=company_id,
         reason=body.reason,
-        before_state=before,
-        after_state={"plan": body.plan},
+        before_state={"plan": old_plan, "overrides": before_limits},
+        after_state={"plan": body.plan, "overrides": after_limits},
     )
     await db.commit()
-    return {"company_id": company_id, "plan": body.plan, "previous_plan": old_plan}
+    return {"company_id": company_id, "plan": body.plan, "previous_plan": old_plan,
+            "limits": await billing_service.get_limit_breakdown(db, company_id)}
+
+
+@router.post("/companies/{company_id}/limits")
+async def set_company_limits(
+    company_id: str,
+    body: LimitsRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    """Platform overrides of the plan defaults (the company's entitlement), audited with a
+    reason. Only the keys sent change; null goes back to the plan default. Lowering a limit
+    below current usage blocks new usage but removes nothing."""
+    await _get_org_or_404(db, company_id)
+    from app.core.team_policy import TeamRuleError
+    try:
+        before, after = await billing_service.set_platform_overrides(db, company_id, body.limits)
+    except TeamRuleError as exc:
+        raise _platform_limit_error(exc)
+    await svc.record_platform_audit(
+        db, actor_admin_id=admin["admin_id"], action="company.limits_changed",
+        target_type="organization", target_id=company_id, company_id=company_id,
+        reason=body.reason, before_state={"overrides": before}, after_state={"overrides": after},
+    )
+    return {"company_id": company_id, "limits": await billing_service.get_limit_breakdown(db, company_id),
+            "seats": await billing_service.seat_usage(db, company_id)}
+
+
+@router.post("/companies/{company_id}/owner")
+async def reassign_company_owner(
+    company_id: str,
+    body: OwnerRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: dict = Depends(require_platform_admin),
+):
+    """Rescue only: make an active admin of the company its owner (audited with a reason).
+    For a company without an active admin, use recover-admin first."""
+    from app.core.team_policy import TeamRuleError
+    try:
+        org, previous, new_owner = await org_service.reassign_owner_by_platform(
+            db, organization_id=company_id, new_owner_user_id=body.user_id,
+        )
+    except TeamRuleError as exc:
+        raise _platform_limit_error(exc)
+    await svc.record_platform_audit(
+        db, actor_admin_id=admin["admin_id"], action="company.owner_reassigned",
+        target_type="organization", target_id=company_id, company_id=company_id, reason=body.reason,
+        before_state={"owner_user_id": previous}, after_state={"owner_user_id": new_owner.id},
+    )
+    from app.services.email_sender import send_ownership_changed_email
+    try:
+        send_ownership_changed_email(new_owner.email, org.name, new_owner.name, is_new_owner=True)
+    except Exception:
+        pass
+    return _fmt_company(org)
 
 
 @router.get("/plans")
 async def list_plans(_admin: dict = Depends(require_platform_admin)):
-    return [
-        {"id": plan, "entitlements": defaults}
-        for plan, defaults in PLAN_DEFAULTS.items()
-    ]
+    """The single plan catalog: assignable plans first, then legacy ones (not assignable)."""
+    return billing_service.plan_catalog()
 
 
 # ── API key revocation ────────────────────────────────────────────────────────
@@ -551,6 +629,7 @@ def _fmt_company(org: OrganizationORM) -> dict:
         "plan": org.plan,
         "region": org.region,
         "status": org.status,
+        "owner_user_id": org.owner_user_id,
         "suspended_reason": org.suspended_reason,
         "suspended_at": org.suspended_at.isoformat() if org.suspended_at else None,
         "closure_requested_at": org.closure_requested_at.isoformat() if org.closure_requested_at else None,

@@ -24,8 +24,17 @@ class OrganizationORM(TimestampMixin, Base):
     closure_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     closure_requested_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     closure_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Company owner (doc 18): always an active admin of this organization. Nullable only for
+    # legacy organizations without an active admin; the platform reassigns it (rescue).
+    # use_alter: users.organization_id → organizations and this column form a cycle.
+    owner_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT", use_alter=True, name="fk_organizations_owner_user_id"),
+        nullable=True,
+    )
 
-    users: Mapped[list["UserORM"]] = relationship(back_populates="organization")
+    users: Mapped[list["UserORM"]] = relationship(
+        back_populates="organization", foreign_keys="UserORM.organization_id"
+    )
     customers: Mapped[list["CustomerORM"]] = relationship(back_populates="organization")
     tickets: Mapped[list["TicketORM"]] = relationship(back_populates="organization")
 
@@ -46,7 +55,7 @@ class UserORM(TimestampMixin, Base):
     # JWT security version — incremented to invalidate outstanding tokens
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
 
-    organization: Mapped["OrganizationORM"] = relationship(back_populates="users")
+    organization: Mapped["OrganizationORM"] = relationship(back_populates="users", foreign_keys=[organization_id])
 
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_users_organization_email"),
@@ -89,6 +98,11 @@ class OrganizationSettingsORM(TimestampMixin, Base):
     # Doc 16: billable /v1 requests per calendar month (None = plan default; plans default to unlimited).
     monthly_api_request_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_knowledge_docs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Doc 18: the five limit columns above plus max_members are PLATFORM overrides of the plan
+    # defaults (written only by platform-admin endpoints). Company caps below the entitlement
+    # live in ``self_limits`` ({limit_key: int}), written only by the company owner.
+    max_members: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    self_limits: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     settings: Mapped[dict | None] = mapped_column(JSON)
 
 

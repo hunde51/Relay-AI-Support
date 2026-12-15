@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional
@@ -12,7 +12,9 @@ from app.core.identity import IdentityValidationError
 from app.core.rbac import Permission
 from app.services.organization_service import normalize_org_name
 from app.services import widget_key_service
-from app.services.billing_service import get_org_plan, get_org_limits, validate_plan, get_usage_vs_limits
+from app.services.billing_service import (
+    get_limit_breakdown, get_usage_vs_limits, seat_usage, set_self_limits,
+)
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -30,14 +32,16 @@ class AIPatch(BaseModel):
 
 
 class PlanLimitPatch(BaseModel):
-    # Plan name is intentionally NOT here — only the platform admin can change
-    # a company's plan (via POST /platform-admin/api/companies/{id}/plan).
-    # Customers can only read their plan via GET /settings/plan.
+    """Company caps (doc 18): owner only, never above the entitlement; null removes a cap.
+
+    The plan and the entitlements are platform decisions (POST /platform-admin/api/companies/
+    {id}/plan and /limits); a ``plan`` field here is ignored.
+    """
     monthly_ticket_limit: Optional[int] = None
     api_rate_limit: Optional[int] = None
     max_knowledge_docs: Optional[int] = None
-    # Doc 16: billable /v1 requests per calendar month; null resets to the plan default (unlimited).
-    monthly_api_request_limit: Optional[int] = Field(None, ge=1, le=1_000_000_000)
+    monthly_api_request_limit: Optional[int] = None
+    max_members: Optional[int] = None
 
 
 class NotificationPatch(BaseModel):
@@ -77,20 +81,28 @@ async def patch_workspace(
     return {"id": org.id, "name": org.name, "plan": org.plan, "region": org.region}
 
 
+def _plan_payload(breakdown: dict, seats: dict) -> dict:
+    return {
+        "plan": breakdown["plan"],
+        "plan_assignable": breakdown["plan_assignable"],
+        "limits": breakdown["effective"],          # effective = min(entitlement, company cap)
+        "entitlements": breakdown["entitlements"],  # plan defaults + platform overrides
+        "self_limits": breakdown["self_limits"],    # company caps (owner)
+        "seats": seats,
+    }
+
+
 @router.get("/plan")
 async def get_plan_settings(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_portal_user),
 ):
-    """Return the org's current plan, limits, and usage vs limits."""
+    """The org's plan, entitlements, company caps, effective limits, seats and usage."""
     org_id = current_user["organization_id"]
-    limits = await get_org_limits(db, org_id)
-    usage_limits = await get_usage_vs_limits(db, org_id)
-    return {
-        "plan": await get_org_plan(db, org_id),
-        "limits": limits,
-        "usage_vs_limits": usage_limits,
-    }
+    breakdown = await get_limit_breakdown(db, org_id)
+    payload = _plan_payload(breakdown, await seat_usage(db, org_id))
+    payload["usage_vs_limits"] = await get_usage_vs_limits(db, org_id)
+    return payload
 
 
 @router.patch("/plan")
@@ -99,30 +111,12 @@ async def patch_plan_settings(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.BILLING_MANAGE)),
 ):
-    """Update org-level quota overrides. Admin only.
-
-    NOTE: The plan name itself can only be changed by a platform admin via
-    POST /platform-admin/api/companies/{id}/plan.
-    Attempts to change the plan via this endpoint are silently ignored
-    because PlanLimitPatch no longer carries a 'plan' field.
-    """
+    """Set or remove company caps (owner only). Only the fields sent are changed; null removes
+    the cap. 422 limit_above_entitlement when a cap exceeds the entitlement."""
     org_id = current_user["organization_id"]
-
-    settings_obj = await _get_ai_settings(db, org_id)
-    for field in ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs"):
-        val = getattr(data, field, None)
-        if val is not None:
-            setattr(settings_obj, field, val)
-    if "monthly_api_request_limit" in data.model_fields_set:
-        settings_obj.monthly_api_request_limit = data.monthly_api_request_limit
-
-    await db.commit()
-
-    limits = await get_org_limits(db, org_id)
-    return {
-        "plan": await get_org_plan(db, org_id),
-        "limits": limits,
-    }
+    values = {f: getattr(data, f) for f in data.model_fields_set}
+    breakdown = await set_self_limits(db, org_id, current_user["user_id"], values)
+    return _plan_payload(breakdown, await seat_usage(db, org_id))
 
 
 @router.get("/ai")

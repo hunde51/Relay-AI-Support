@@ -263,12 +263,19 @@ def test_assign_plan(client):
     token = _bootstrap_admin(client)
     resp = client.post(
         f"/platform-admin/api/companies/{company['organization_id']}/plan",
-        json={"plan": "growth", "reason": "Customer upgraded to growth tier"},
+        json={"plan": "pro", "reason": "Customer upgraded to pro tier"},
         headers=_admin_headers(token),
     )
     assert resp.status_code == 200
-    assert resp.json()["plan"] == "growth"
+    assert resp.json()["plan"] == "pro"
     assert resp.json()["previous_plan"] == "starter"
+    # Doc 18: growth/business are legacy plans of the old catalog — listed, not assignable.
+    legacy = client.post(
+        f"/platform-admin/api/companies/{company['organization_id']}/plan",
+        json={"plan": "growth", "reason": "Customer upgraded to growth tier"},
+        headers=_admin_headers(token),
+    )
+    assert legacy.status_code == 422 and legacy.json()["detail"]["code"] == "plan_not_assignable"
 
 
 def test_assign_invalid_plan(client):
@@ -352,7 +359,7 @@ def test_audit_records_plan_change(client):
 
     client.post(
         f"/platform-admin/api/companies/{org_id}/plan",
-        json={"plan": "business", "reason": "Upgrade verified by sales team"},
+        json={"plan": "enterprise", "reason": "Upgrade verified by sales team"},
         headers=headers,
     )
     resp = client.get(f"/platform-admin/api/audit?company_id={org_id}", headers=headers)

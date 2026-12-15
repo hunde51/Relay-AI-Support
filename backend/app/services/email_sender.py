@@ -152,3 +152,42 @@ def send_invitation_email(
 </body>
 </html>"""
     return send_email(to, subject, html_body)
+
+
+# ── Team notifications (doc 18) ───────────────────────────────────────────────
+
+def _simple_html(title: str, paragraphs: list[str], link: tuple[str, str] | None = None) -> str:
+    from html import escape
+
+    body = "".join(f"<p>{escape(p)}</p>" for p in paragraphs)
+    if link:
+        body += f'<p><a href="{escape(link[1], quote=True)}">{escape(link[0])}</a></p>'
+    return (
+        "<!DOCTYPE html><html><body style=\"font-family: -apple-system, BlinkMacSystemFont, "
+        "'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;\">"
+        f"<h2>{escape(title)}</h2>{body}</body></html>"
+    )
+
+
+def send_member_reactivated_email(to: str, org_name: str, actor_name: str, reset_link: str | None = None) -> bool:
+    """Tell a member their access was restored; with a reset link when a new password is required."""
+    paragraphs = [f"{actor_name} restored your access to {org_name} on RelayAI."]
+    if reset_link:
+        paragraphs.append("Before you can sign in again you need to choose a new password. "
+                          "This link works once and expires in 24 hours.")
+        return send_email(to, f"Your access to {org_name} was restored",
+                          _simple_html("Your access was restored", paragraphs, ("Choose a new password", reset_link)))
+    paragraphs.append("You can sign in with your existing password.")
+    return send_email(to, f"Your access to {org_name} was restored",
+                      _simple_html("Your access was restored", paragraphs))
+
+
+def send_ownership_changed_email(to: str, org_name: str, new_owner_name: str, *, is_new_owner: bool) -> bool:
+    """Notify the previous and the new owner of an ownership change."""
+    if is_new_owner:
+        paragraphs = [f"You are now the owner of {org_name} on RelayAI.",
+                      "As owner you manage admins, company limits and the closure of the organization."]
+    else:
+        paragraphs = [f"{new_owner_name} is now the owner of {org_name} on RelayAI.",
+                      "You remain an admin of the organization."]
+    return send_email(to, f"Ownership of {org_name} changed", _simple_html("Ownership changed", paragraphs))

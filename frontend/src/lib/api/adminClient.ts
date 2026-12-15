@@ -63,11 +63,44 @@ export type AdminCompany = {
   status: string;
   suspended_reason: string | null;
   suspended_at: string | null;
+  owner_user_id?: string | null;
   created_at: string;
   updated_at: string;
 };
 
+export type PlanLimitKey =
+  | "monthly_ticket_limit"
+  | "api_rate_limit"
+  | "max_knowledge_docs"
+  | "monthly_api_request_limit"
+  | "max_members";
+export type PlanLimitMap = Record<PlanLimitKey, number | null>;
+
+// Doc 18: plan defaults → platform overrides → entitlements; company caps → effective limits.
+export type LimitBreakdown = {
+  plan: string;
+  plan_assignable: boolean;
+  plan_defaults: PlanLimitMap;
+  overrides: PlanLimitMap;
+  entitlements: PlanLimitMap;
+  self_limits: Partial<Record<PlanLimitKey, number>>;
+  effective: PlanLimitMap;
+};
+
+export type AdminCompanyUser = {
+  id: string;
+  organization_id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  created_at: string;
+};
+
 export type AdminCompanyDetail = AdminCompany & {
+  limits: LimitBreakdown;
+  seats: { members: number; pending_invitations: number; used: number; limit: number | null };
+  admins: AdminCompanyUser[];
   settings: { monthly_ticket_limit: number | null; api_rate_limit: number | null; max_knowledge_docs: number | null } | null;
   api_keys: { total: number; active: number };
   knowledge_documents: number;
@@ -128,7 +161,9 @@ export type AdminApiKey = {
 
 export type PlanCatalogItem = {
   id: string;
-  entitlements: { monthly_ticket_limit: number | null; api_rate_limit: number | null; max_knowledge_docs: number | null };
+  assignable: boolean;
+  legacy: boolean;
+  entitlements: PlanLimitMap;
 };
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -175,6 +210,20 @@ export const adminApi = {
     }),
 
   plans: () => adminRequest<PlanCatalogItem[]>("/plans"),
+
+  // Platform overrides of the plan defaults (null = back to the default). Audited with a reason.
+  setLimits: (id: string, limits: Partial<PlanLimitMap>, reason: string) =>
+    adminRequest(`/companies/${id}/limits`, {
+      method: "POST",
+      body: JSON.stringify({ limits, reason }),
+    }),
+
+  // Rescue only: make an active admin the company owner. Audited with a reason.
+  setOwner: (id: string, userId: string, reason: string) =>
+    adminRequest<AdminCompany>(`/companies/${id}/owner`, {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, reason }),
+    }),
 
   companyKeys: (companyId: string) =>
     adminRequest<AdminApiKey[]>(`/companies/${companyId}/api-keys`),

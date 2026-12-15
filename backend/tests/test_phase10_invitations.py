@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.seed import DEFAULT_ORG_ID
+from app.core.team_policy import TeamRuleError
 from app.services import invitation_service
 from app.services.email_sender import send_invitation_email
 
@@ -27,6 +28,10 @@ def _seed_default_users(session_factory):
             ]:
                 if not (await db.execute(select(UserORM).where(UserORM.id == uid))).scalar_one_or_none():
                     db.add(UserORM(id=uid, organization_id=DEFAULT_ORG_ID, name=role, email=email, role=role))
+            await db.flush()
+            # Doc 18: the seeded admin owns the organization (admin invitations are owner-only).
+            org = (await db.execute(select(OrganizationORM).where(OrganizationORM.id == DEFAULT_ORG_ID))).scalar_one()
+            org.owner_user_id = "USR-ADMIN"
             await db.commit()
     asyncio.run(_seed())
 
@@ -137,8 +142,8 @@ async def test_revoke_invitation(session_factory):
         inv, plain = await invitation_service.create_invitation(
             db, DEFAULT_ORG_ID, "revokeme@example.com", "admin", "USR-ADMIN"
         )
-        ok = await invitation_service.revoke_invitation(db, inv.id, DEFAULT_ORG_ID)
-        assert ok is True
+        revoked = await invitation_service.revoke_invitation(db, inv.id, DEFAULT_ORG_ID)
+        assert revoked.status == "revoked" and revoked.revoked_at is not None
         # Verify it's not valid anymore
         result = await invitation_service.validate_invitation_token(db, plain)
         assert result is None
@@ -150,8 +155,10 @@ async def test_revoke_invitation_wrong_org(session_factory):
         inv, _ = await invitation_service.create_invitation(
             db, DEFAULT_ORG_ID, "wrongorg@example.com", "developer", "USR-ADMIN"
         )
-        ok = await invitation_service.revoke_invitation(db, inv.id, "ORG-OTHER000000")
-        assert ok is False
+        # Doc 18: another organization's invitation is "not found" (404), never revoked.
+        with pytest.raises(TeamRuleError) as exc:
+            await invitation_service.revoke_invitation(db, inv.id, "ORG-OTHER000000")
+        assert exc.value.code == "invitation_not_found" and exc.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -162,8 +169,10 @@ async def test_revoke_already_accepted_invitation(session_factory):
         )
         inv.status = "accepted"
         await db.commit()
-        ok = await invitation_service.revoke_invitation(db, inv.id, DEFAULT_ORG_ID)
-        assert ok is False
+        # Doc 18: 409 invitation_already_accepted instead of a silent False.
+        with pytest.raises(TeamRuleError) as exc:
+            await invitation_service.revoke_invitation(db, inv.id, DEFAULT_ORG_ID)
+        assert exc.value.code == "invitation_already_accepted" and exc.value.status_code == 409
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -280,7 +289,7 @@ def test_list_invitations(client: TestClient):
     client.post("/invitations", json={"email": "list2@example.com", "role": "viewer"}, headers=headers)
     resp = client.get("/invitations", headers=headers)
     assert resp.status_code == 200
-    data = resp.json()
+    data = resp.json()["items"]  # doc 18: paginated envelope
     assert len(data) >= 2
     emails = [i["email"] for i in data]
     assert "list1@example.com" in emails
@@ -300,7 +309,7 @@ def test_revoke_invitation_via_api(client: TestClient):
 
     # Verify listed as revoked
     list_resp = client.get("/invitations", headers=headers)
-    invs = [i for i in list_resp.json() if i["id"] == inv_id]
+    invs = [i for i in list_resp.json()["items"] if i["id"] == inv_id]
     assert len(invs) == 1
     assert invs[0]["status"] == "revoked"
 
@@ -333,9 +342,12 @@ def test_validate_invitation_token_via_api(client: TestClient):
 
     # We can't get the plain token from API response — the validate endpoint
     # needs a real token. Let's test with an invalid token.
-    bad_resp = client.get("/invitations/validate/invalidtoken123")
+    bad_resp = client.post("/invitations/validate", json={"token": "invalidtoken123"})
     assert bad_resp.status_code == 200
     assert bad_resp.json()["valid"] is False
+    # The legacy GET form still answers, marked deprecated (doc 18).
+    legacy = client.get("/invitations/validate/invalidtoken123")
+    assert legacy.json()["valid"] is False and legacy.headers.get("Deprecation") == "true"
 
 
 def test_accept_invitation_via_api(client: TestClient, session_factory):
@@ -426,8 +438,11 @@ def test_send_invitation_email():
 @pytest.mark.asyncio
 async def test_cross_org_invitation_isolation(session_factory):
     async with session_factory() as db:
+        from app.db.models import OrganizationORM
         org_a = DEFAULT_ORG_ID
         org_b = "ORG-OTHER000001"
+        db.add(OrganizationORM(id=org_b, name="Other", slug="other-org-b"))  # invitations need a real org
+        await db.commit()
 
         # Create invitations in both orgs for same email
         inv_a, plain_a = await invitation_service.create_invitation(
@@ -442,8 +457,8 @@ async def test_cross_org_invitation_isolation(session_factory):
         assert result is None
 
         # Org A can't revoke Org B's invitation
-        ok = await invitation_service.revoke_invitation(db, inv_b.id, org_a)
-        assert ok is False
+        with pytest.raises(TeamRuleError):
+            await invitation_service.revoke_invitation(db, inv_b.id, org_a)
 
         # Accepting Org A's token creates user in Org A
         password_hash = "hash"

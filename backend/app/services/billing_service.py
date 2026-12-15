@@ -18,40 +18,82 @@ from app.services.usage_service import (
     read_record,
 )
 
-# ── Plan-level default limits ─────────────────────────────────────────────────
-# These apply when organization_settings has no explicit override.
+# ── Plan catalog (doc 18: the ONLY one; platform_admin reads it from here) ────
+# Entitlement = plan default, replaced by a platform override (organization_settings limit
+# columns, written only by platform-admin endpoints). Effective = min(entitlement, company cap)
+# where the company cap is organization_settings.self_limits (owner only, never above the
+# entitlement). None means unlimited.
 # api_rate_limit is requests per MINUTE (enforced by the Redis limiter);
-# monthly_api_request_limit is billable /v1 requests per calendar month (None = unlimited, doc 16).
+# monthly_api_request_limit is billable /v1 requests per calendar month (doc 16);
+# max_members is seats: active members + pending unexpired invitations (doc 18).
 PLAN_LIMITS: dict[str, dict[str, int | None]] = {
     "starter": {
         "monthly_ticket_limit": 500,
         "api_rate_limit": 100,
         "max_knowledge_docs": 50,
         "monthly_api_request_limit": None,
+        "max_members": 5,
     },
     "pro": {
         "monthly_ticket_limit": 5_000,
         "api_rate_limit": 500,
         "max_knowledge_docs": 500,
         "monthly_api_request_limit": None,
+        "max_members": 25,
     },
     "enterprise": {
         "monthly_ticket_limit": 50_000,
         "api_rate_limit": 2_000,
         "max_knowledge_docs": 5_000,
         "monthly_api_request_limit": None,
+        "max_members": None,
+    },
+    # Legacy plans from the former platform catalog: kept for organizations already on them
+    # (same numbers as before), never assignable again.
+    "growth": {
+        "monthly_ticket_limit": 5_000,
+        "api_rate_limit": 200,
+        "max_knowledge_docs": 50,
+        "monthly_api_request_limit": None,
+        "max_members": 10,
+    },
+    "business": {
+        "monthly_ticket_limit": 25_000,
+        "api_rate_limit": 500,
+        "max_knowledge_docs": 200,
+        "monthly_api_request_limit": None,
+        "max_members": 50,
     },
 }
-LIMIT_KEYS = ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs", "monthly_api_request_limit")
+ASSIGNABLE_PLANS: tuple[str, ...] = ("starter", "pro", "enterprise")
+LEGACY_PLANS: tuple[str, ...] = ("growth", "business")
+LIMIT_KEYS = ("monthly_ticket_limit", "api_rate_limit", "max_knowledge_docs", "monthly_api_request_limit",
+              "max_members")
+LIMIT_MAX = 1_000_000_000
 
-VALID_PLANS = frozenset(PLAN_LIMITS.keys())
+# Assignable plans (Stripe and the platform admin can only move organizations onto these).
+VALID_PLANS = frozenset(ASSIGNABLE_PLANS)
+KNOWN_PLANS = frozenset(PLAN_LIMITS.keys())
 
 
 def validate_plan(plan: str) -> str:
-    """Raise ValueError if plan is not a known tier."""
+    """Raise ValueError if plan is not an assignable tier."""
     if plan not in VALID_PLANS:
         raise ValueError(f"Invalid plan '{plan}'. Must be one of {sorted(VALID_PLANS)}")
     return plan
+
+
+def plan_catalog() -> list[dict]:
+    """Every plan with its defaults; legacy plans are listed but not assignable."""
+    return [
+        {"id": plan, "assignable": plan in ASSIGNABLE_PLANS, "legacy": plan in LEGACY_PLANS,
+         "entitlements": dict(PLAN_LIMITS[plan])}
+        for plan in (*ASSIGNABLE_PLANS, *LEGACY_PLANS)
+    ]
+
+
+def plan_defaults(plan: str | None) -> dict[str, int | None]:
+    return dict(PLAN_LIMITS.get(plan or "starter", PLAN_LIMITS["starter"]))
 
 
 async def get_org_plan(db: AsyncSession, organization_id: str) -> str:
@@ -63,31 +105,54 @@ async def get_org_plan(db: AsyncSession, organization_id: str) -> str:
     return plan or "starter"
 
 
-async def get_org_limits(db: AsyncSession, organization_id: str) -> dict[str, int | None]:
-    """Return effective limits for an org (plan defaults overridden by settings).
-    
-    Returns a dict with keys: monthly_ticket_limit, api_rate_limit (per minute), max_knowledge_docs,
-    monthly_api_request_limit.
-    None means unlimited.
-    """
-    plan = await get_org_plan(db, organization_id)
-    defaults = dict(PLAN_LIMITS.get(plan, PLAN_LIMITS["starter"]))
-
+async def _org_settings(db: AsyncSession, organization_id: str) -> OrganizationSettingsORM | None:
     result = await db.execute(
-        select(OrganizationSettingsORM).where(
-            OrganizationSettingsORM.organization_id == organization_id
-        )
+        select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == organization_id)
     )
-    settings = result.scalar_one_or_none()
-    if not settings:
-        return defaults
+    return result.scalar_one_or_none()
 
-    for key in LIMIT_KEYS:
-        val = getattr(settings, key, None)
-        if val is not None:
-            defaults[key] = val
 
-    return defaults
+def clean_self_limits(raw) -> dict[str, int]:
+    """Only known keys with positive integer values (defensive against hand-edited JSON)."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: int(v) for k, v in raw.items()
+            if k in LIMIT_KEYS and isinstance(v, int) and not isinstance(v, bool) and v >= 1}
+
+
+def effective_limit(entitlement: int | None, cap: int | None) -> int | None:
+    if cap is None:
+        return entitlement
+    return cap if entitlement is None else min(entitlement, cap)
+
+
+async def get_limit_breakdown(db: AsyncSession, organization_id: str) -> dict:
+    """Plan defaults, platform overrides, entitlements, company caps and effective limits."""
+    plan = await get_org_plan(db, organization_id)
+    defaults = plan_defaults(plan)
+    settings = await _org_settings(db, organization_id)
+    overrides = {k: getattr(settings, k, None) for k in LIMIT_KEYS} if settings else {k: None for k in LIMIT_KEYS}
+    entitlements = {k: (overrides[k] if overrides[k] is not None else defaults[k]) for k in LIMIT_KEYS}
+    caps = clean_self_limits(settings.self_limits if settings else None)
+    effective = {k: effective_limit(entitlements[k], caps.get(k)) for k in LIMIT_KEYS}
+    return {
+        "plan": plan,
+        "plan_assignable": plan in ASSIGNABLE_PLANS,
+        "plan_defaults": defaults,
+        "overrides": overrides,
+        "entitlements": entitlements,
+        "self_limits": caps,
+        "effective": effective,
+    }
+
+
+async def get_org_limits(db: AsyncSession, organization_id: str) -> dict[str, int | None]:
+    """Effective limits (min of entitlement and company cap); None means unlimited.
+
+    Keys: monthly_ticket_limit, api_rate_limit (per minute), max_knowledge_docs,
+    monthly_api_request_limit, max_members.
+    """
+    return (await get_limit_breakdown(db, organization_id))["effective"]
 
 
 async def get_org_rate_limit(db: AsyncSession, organization_id: str) -> int:
@@ -267,3 +332,123 @@ async def get_usage_vs_limits(
              "unit": up.UNITS["ai_runs"]},
         ],
     }
+
+
+# ── Seats (doc 18) ────────────────────────────────────────────────────────────
+
+
+async def seat_usage(db: AsyncSession, organization_id: str) -> dict[str, int | None]:
+    """Seats used = active members + pending, unexpired invitations; and the effective limit."""
+    from app.models.base import utc_now
+    from app.models.invitation import InvitationORM
+    from app.models.org import UserORM
+
+    members = (await db.execute(
+        select(func.count()).select_from(UserORM).where(
+            UserORM.organization_id == organization_id,
+            UserORM.is_active == True,  # noqa: E712
+            UserORM.removed_at.is_(None),
+        )
+    )).scalar_one()
+    pending = (await db.execute(
+        select(func.count()).select_from(InvitationORM).where(
+            InvitationORM.organization_id == organization_id,
+            InvitationORM.status == "pending",
+            InvitationORM.expires_at > utc_now(),
+        )
+    )).scalar_one()
+    limit = (await get_org_limits(db, organization_id)).get("max_members")
+    return {"members": int(members), "pending_invitations": int(pending),
+            "used": int(members) + int(pending), "limit": limit}
+
+
+async def ensure_seat_available(db: AsyncSession, organization_id: str, *, count_pending: bool = True) -> None:
+    """Raise 409 seat_limit_reached if one more seat would exceed ``max_members``.
+
+    Call it while holding ``lock_organization`` so concurrent invites, accepts and
+    reactivations are serialised. ``count_pending=False`` is for accepting an invitation, which
+    turns its own reserved seat into a member (only members are counted then). ROLLS BACK the
+    caller's transaction (releasing the lock) before raising.
+    """
+    from app.core.team_policy import TeamRuleError
+
+    seats = await seat_usage(db, organization_id)
+    limit = seats["limit"]
+    if limit is None:
+        return
+    taken = seats["used"] if count_pending else seats["members"]
+    if taken + 1 > limit:
+        await db.rollback()
+        raise TeamRuleError("seat_limit_reached", 409, limit=limit, used=seats["used"])
+
+
+# ── Company caps and platform overrides (doc 18) ──────────────────────────────
+
+
+def _validated_limit_values(values: dict) -> dict[str, int | None]:
+    from app.core.team_policy import TeamRuleError
+
+    out: dict[str, int | None] = {}
+    for key, value in values.items():
+        if key not in LIMIT_KEYS:
+            raise TeamRuleError("invalid_limit", 422, f"Unknown limit: {key}.", field=key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                  or value < 1 or value > LIMIT_MAX):
+            raise TeamRuleError("invalid_limit", 422, field=key)
+        out[key] = value
+    return out
+
+
+async def set_self_limits(
+    db: AsyncSession, organization_id: str, actor_user_id: str, values: dict[str, int | None],
+) -> dict:
+    """Owner-set caps below the entitlement; None removes a cap. COMMITS."""
+    from app.core.team_policy import TeamRuleError
+    from app.services.audit_service import record_audit
+    from app.services.organization_service import lock_organization
+
+    values = _validated_limit_values(values)
+    await lock_organization(db, organization_id)
+    breakdown = await get_limit_breakdown(db, organization_id)
+    for key, value in values.items():
+        entitlement = breakdown["entitlements"][key]
+        if value is not None and entitlement is not None and value > entitlement:
+            await db.rollback()
+            raise TeamRuleError("limit_above_entitlement", 422, field=key, entitlement=entitlement)
+    settings = await _org_settings(db, organization_id)
+    if settings is None:
+        settings = OrganizationSettingsORM(organization_id=organization_id)
+        db.add(settings)
+    before = clean_self_limits(settings.self_limits)
+    after = dict(before)
+    for key, value in values.items():
+        if value is None:
+            after.pop(key, None)
+        else:
+            after[key] = value
+    settings.self_limits = after or None
+    record_audit(db, organization_id=organization_id, actor_user_id=actor_user_id,
+                 action="organization.limits_capped", resource_type="organization",
+                 resource_id=organization_id, metadata={"before": before, "after": after})
+    await db.commit()
+    return await get_limit_breakdown(db, organization_id)
+
+
+async def set_platform_overrides(
+    db: AsyncSession, organization_id: str, values: dict[str, int | None],
+) -> tuple[dict, dict]:
+    """Write platform overrides (None = back to the plan default). Does NOT commit.
+
+    Returns (before, after) override maps for the platform audit entry.
+    """
+    values = _validated_limit_values(values)
+    settings = await _org_settings(db, organization_id)
+    if settings is None:
+        settings = OrganizationSettingsORM(organization_id=organization_id)
+        db.add(settings)
+    before = {k: getattr(settings, k, None) for k in LIMIT_KEYS}
+    for key, value in values.items():
+        setattr(settings, key, value)
+    after = {k: getattr(settings, k, None) for k in LIMIT_KEYS}
+    await db.flush()
+    return before, after

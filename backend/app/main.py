@@ -199,7 +199,8 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.core.ticket_policy import TicketRuleError  # noqa: E402
 
-_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/usage", "/webhooks")
+_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/usage", "/webhooks",
+                      "/members", "/invitations", "/organizations/current", "/settings/plan")
 
 
 @app.exception_handler(TicketRuleError)

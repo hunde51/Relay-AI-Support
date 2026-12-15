@@ -50,6 +50,19 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+
+# Paths that carry a secret (doc 18): the deprecated GET /invitations/validate/{token}.
+_SECRET_PATH_PREFIXES = ("/invitations/validate/",)
+
+
+def loggable_path(path: str) -> str:
+    """The request path with any secret segment redacted (tokens must never reach logs)."""
+    for prefix in _SECRET_PATH_PREFIXES:
+        if path.startswith(prefix):
+            return prefix + "[redacted]"
+    return path
+
+
 class StructuredLogMiddleware(BaseHTTPMiddleware):
     """Structured request logging with request ID, duration, and auth context."""
 
@@ -65,7 +78,7 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
             user = getattr(request.state, "current_user", None)
             logger.info(
                 "request_id=%s method=%s path=%s status=%d duration=%.3f org=%s user=%s",
-                request_id, request.method, request.url.path,
+                request_id, request.method, loggable_path(request.url.path),
                 he.status_code, duration,
                 (user or {}).get("organization_id", "-"),
                 (user or {}).get("user_id", "-"),
@@ -76,7 +89,7 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
             user = getattr(request.state, "current_user", None)
             logger.exception(
                 "request_id=%s method=%s path=%s status=500 duration=%.3f org=%s user=%s",
-                request_id, request.method, request.url.path,
+                request_id, request.method, loggable_path(request.url.path),
                 duration,
                 (user or {}).get("organization_id", "-"),
                 (user or {}).get("user_id", "-"),
@@ -87,7 +100,7 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
         user = getattr(request.state, "current_user", None)
         logger.info(
             "request_id=%s method=%s path=%s status=%d duration=%.3f org=%s user=%s",
-            request_id, request.method, request.url.path,
+            request_id, request.method, loggable_path(request.url.path),
             response.status_code, duration,
             (user or {}).get("organization_id", "-"),
             (user or {}).get("user_id", "-"),

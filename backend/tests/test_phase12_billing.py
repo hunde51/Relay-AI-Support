@@ -323,6 +323,10 @@ def _seed_default_billing_users(session_factory):
             ]:
                 if not (await db.execute(select(UserORM).where(UserORM.id == uid))).scalar_one_or_none():
                     db.add(UserORM(id=uid, organization_id=DEFAULT_ORG_ID, name=role, email=email, role=role))
+            await db.flush()
+            # Doc 18: company caps (PATCH /settings/plan) are owner-only.
+            org = (await db.execute(select(OrganizationORM).where(OrganizationORM.id == DEFAULT_ORG_ID))).scalar_one()
+            org.owner_user_id = "USR-ADMIN"
             await db.commit()
     asyncio.run(_seed())
 
@@ -371,15 +375,19 @@ def test_settings_plan_patch_rejects_invalid_plan(client):
 
 
 def test_settings_plan_patch_updates_limits(client):
+    # Doc 18: the company sets caps BELOW its entitlement; it can never raise its own limits.
     headers = _admin_headers(client)
     resp = client.patch("/settings/plan", json={
-        "monthly_ticket_limit": 1000,
-        "api_rate_limit": 200,
+        "monthly_ticket_limit": 300,
+        "api_rate_limit": 50,
     }, headers=headers)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["limits"]["monthly_ticket_limit"] == 1000
-    assert data["limits"]["api_rate_limit"] == 200
+    assert data["limits"]["monthly_ticket_limit"] == 300
+    assert data["limits"]["api_rate_limit"] == 50
+    assert data["entitlements"]["monthly_ticket_limit"] == PLAN_LIMITS["starter"]["monthly_ticket_limit"]
+    above = client.patch("/settings/plan", json={"monthly_ticket_limit": 1000}, headers=headers)
+    assert above.status_code == 422 and above.json()["detail"]["code"] == "limit_above_entitlement"
 
 
 # ══════════════════════════════════════════════════════════════════════════════

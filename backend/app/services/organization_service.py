@@ -111,7 +111,7 @@ class OrganizationError(Exception):
 async def request_closure(
     db: AsyncSession, *, organization_id: str, actor_user_id: str, confirmation: str, reason: str | None,
 ) -> OrganizationORM:
-    """Record a company admin's request to close the organization. COMMITS.
+    """Record the company owner's request to close the organization. COMMITS.
 
     Requires typing the organization's slug as confirmation. Nothing is
     suspended or deleted: final closure / deletion is a platform-admin
@@ -160,3 +160,81 @@ async def cancel_closure(db: AsyncSession, *, organization_id: str, actor_user_i
                  resource_id=organization_id)
     await db.commit()
     return org
+
+
+# ── Owner (doc 18) ───────────────────────────────────────────────────────────
+
+def accepts_new_members(org: OrganizationORM | None) -> bool:
+    """Invitations can be created, resent, linked or accepted only by an active organization
+    without a pending closure request."""
+    return bool(org) and getattr(org, "status", "active") == "active" and org.closure_requested_at is None
+
+
+async def _eligible_owner(db: AsyncSession, organization_id: str, user_id: str | None) -> UserORM | None:
+    """An active, non-removed admin of this organization."""
+    if not user_id:
+        return None
+    return (await db.execute(
+        select(UserORM).where(
+            UserORM.id == user_id,
+            UserORM.organization_id == organization_id,
+            UserORM.role == CompanyRole.ADMIN.value,
+            UserORM.is_active == True,  # noqa: E712
+            UserORM.removed_at.is_(None),
+        )
+    )).scalar_one_or_none()
+
+
+async def transfer_ownership(
+    db: AsyncSession, *, organization_id: str, actor_user_id: str, new_owner_user_id: str,
+) -> tuple[OrganizationORM, UserORM, UserORM]:
+    """Owner → another active admin. The previous owner stays an admin. COMMITS.
+
+    The caller has verified the actor's password. Runs under ``lock_organization``, so it is
+    serialised with demotions/deactivations of the new owner and with a concurrent transfer.
+    Returns (organization, previous_owner, new_owner).
+    """
+    from app.core.team_policy import TeamRuleError
+    from app.services.audit_service import record_audit
+
+    org = await lock_organization(db, organization_id)
+    if not org or org.owner_user_id != actor_user_id:
+        await db.rollback()
+        raise TeamRuleError("owner_required", 403)
+    if new_owner_user_id == actor_user_id:
+        await db.rollback()
+        raise TeamRuleError("invalid_new_owner", 422, field="new_owner_user_id")
+    new_owner = await _eligible_owner(db, organization_id, new_owner_user_id)
+    if new_owner is None:
+        await db.rollback()
+        raise TeamRuleError("invalid_new_owner", 422, field="new_owner_user_id")
+    previous = (await db.execute(select(UserORM).where(UserORM.id == actor_user_id))).scalar_one()
+    org.owner_user_id = new_owner.id
+    record_audit(db, organization_id=organization_id, actor_user_id=actor_user_id,
+                 action="organization.ownership_transferred", resource_type="organization",
+                 resource_id=organization_id, metadata={"from_user_id": actor_user_id, "to_user_id": new_owner.id})
+    await db.commit()
+    return org, previous, new_owner
+
+
+async def reassign_owner_by_platform(
+    db: AsyncSession, *, organization_id: str, new_owner_user_id: str,
+) -> tuple[OrganizationORM, str | None, UserORM]:
+    """Platform rescue: make an active admin the owner. Does NOT commit (the platform audit
+    entry commits). Returns (organization, previous_owner_id, new_owner)."""
+    from app.core.team_policy import TeamRuleError
+
+    org = await lock_organization(db, organization_id)
+    if not org:
+        raise TeamRuleError("organization_not_found", 404, "Company not found")
+    new_owner = await _eligible_owner(db, organization_id, new_owner_user_id)
+    if new_owner is None:
+        await db.rollback()
+        raise TeamRuleError(
+            "invalid_new_owner", 422,
+            "The new owner must be an active admin of this company. Use recover-admin first if needed.",
+        )
+    previous = org.owner_user_id
+    org.owner_user_id = new_owner.id
+    await db.flush()
+    return org, previous, new_owner

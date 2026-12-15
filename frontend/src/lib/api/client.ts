@@ -557,6 +557,9 @@ export type WidgetKey = {
 
 export type WidgetKeyWithSecret = WidgetKey & { key: string };
 
+// Doc 18: email delivery state of an invitation.
+export type InvitationEmailStatus = "pending_send" | "sent" | "failed" | "not_configured";
+
 export type Invitation = {
   id: string;
   email: string;
@@ -564,15 +567,95 @@ export type Invitation = {
   status: string;
   expires_at: string;
   created_at: string;
+  invited_by_user_id?: string | null;
+  email_status: InvitationEmailStatus;
+  email_last_sent_at: string | null;
+  email_send_count: number;
+  email_last_error_code: string | null;
+  revoked_at: string | null;
+  accepted_at: string | null;
+  accepted_user_id: string | null;
 };
+
+export type InvitationLink = { invitation: Invitation; url: string; expires_at: string };
 
 export type TeamMember = {
   id: string;
   name: string;
   email: string;
   role: string;
+  status: "active" | "deactivated" | "removed";
   is_active: boolean;
+  is_owner: boolean;
   created_at: string;
+  last_login_at: string | null;
+};
+
+export type Paged<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+};
+
+export type MemberListParams = {
+  page?: number;
+  page_size?: number;
+  status?: "all" | "active" | "deactivated";
+  role?: string;
+  search?: string;
+  sort?: "created_at_asc" | "name_asc";
+};
+
+export type InvitationListParams = { page?: number; page_size?: number; status?: string[] };
+
+export type MemberChange = TeamMember & {
+  api_keys_created_by_member: string[];
+  require_password_reset?: boolean;
+  notification_email_sent?: boolean;
+};
+
+export type CurrentOrganization = {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  plan: string;
+  region: string;
+  owner_user_id: string | null;
+  is_owner: boolean;
+  closure_requested_at: string | null;
+  created_at: string;
+};
+
+export type LimitKey =
+  | "monthly_ticket_limit"
+  | "api_rate_limit"
+  | "max_knowledge_docs"
+  | "monthly_api_request_limit"
+  | "max_members";
+export type LimitMap = Record<LimitKey, number | null>;
+
+export type SeatUsage = {
+  members: number;
+  pending_invitations: number;
+  used: number;
+  limit: number | null;
+};
+
+export type PlanSettings = {
+  plan: string;
+  plan_assignable: boolean;
+  limits: LimitMap; // effective = min(entitlement, company cap)
+  entitlements: LimitMap; // plan defaults + platform overrides
+  self_limits: Partial<Record<LimitKey, number>>; // company caps (owner)
+  seats: SeatUsage;
+  usage_vs_limits?: {
+    usage: Record<string, number>;
+    limits: Record<string, number | null>;
+    remaining: Record<string, number | null>;
+  };
 };
 
 export type InviteValidateResponse = {
@@ -942,9 +1025,9 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
-    plan: (): Promise<{ plan: string; limits: Record<string, number | null>; usage_vs_limits: { usage: Record<string, number>; limits: Record<string, number>; remaining: Record<string, number> } }> =>
-      request(`${BASE}/settings/plan`),
-    patchPlan: (data: { plan?: string; monthly_ticket_limit?: number | null; api_rate_limit?: number | null; max_knowledge_docs?: number | null; monthly_api_request_limit?: number | null }): Promise<{ plan: string; limits: Record<string, number | null> }> =>
+    plan: (): Promise<PlanSettings> => request(`${BASE}/settings/plan`),
+    // Company caps (owner only); null removes a cap. Never above the entitlement (doc 18).
+    patchPlan: (data: Partial<Record<LimitKey, number | null>>): Promise<PlanSettings> =>
       request(`${BASE}/settings/plan`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1092,24 +1175,93 @@ export const api = {
   },
 
   invitations: {
-    list: (): Promise<Invitation[]> => request<Invitation[]>(`${BASE}/invitations`),
+    list: (params: InvitationListParams = {}): Promise<Paged<Invitation>> => {
+      const q = new URLSearchParams();
+      if (params.page) q.set("page", String(params.page));
+      if (params.page_size) q.set("page_size", String(params.page_size));
+      for (const st of params.status ?? []) q.append("status", st);
+      const qs = q.toString();
+      return request<Paged<Invitation>>(`${BASE}/invitations${qs ? `?${qs}` : ""}`);
+    },
     create: (data: { email: string; role: string }): Promise<Invitation> =>
       request<Invitation>(`${BASE}/invitations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
+    resend: (id: string): Promise<Invitation> =>
+      request<Invitation>(`${BASE}/invitations/${id}/resend`, { method: "POST" }),
+    link: (id: string): Promise<InvitationLink> =>
+      request<InvitationLink>(`${BASE}/invitations/${id}/link`, { method: "POST" }),
     revoke: (id: string): Promise<void> =>
       request<void>(`${BASE}/invitations/${id}`, { method: "DELETE" }),
+    // The token travels in the body, never in the URL (doc 18).
     validate: (token: string): Promise<InviteValidateResponse> =>
-      request<InviteValidateResponse>(`${BASE}/invitations/validate/${encodeURIComponent(token)}`),
+      request<InviteValidateResponse>(`${BASE}/invitations/validate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      }),
     accept: (data: { token: string; name: string; password: string }): Promise<InviteAcceptResponse> =>
       request<InviteAcceptResponse>(`${BASE}/invitations/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
-    members: (): Promise<TeamMember[]> => request<TeamMember[]>(`${BASE}/invitations/members`),
+  },
+
+  members: {
+    list: (params: MemberListParams = {}): Promise<Paged<TeamMember>> => {
+      const q = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== "" && v !== null) q.set(k, String(v));
+      }
+      const qs = q.toString();
+      return request<Paged<TeamMember>>(`${BASE}/members${qs ? `?${qs}` : ""}`);
+    },
+    changeRole: (id: string, role: string): Promise<MemberChange> =>
+      request<MemberChange>(`${BASE}/members/${id}/role`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      }),
+    deactivate: (id: string): Promise<MemberChange> =>
+      request<MemberChange>(`${BASE}/members/${id}/deactivate`, { method: "POST" }),
+    reactivate: (id: string, requirePasswordReset = false): Promise<MemberChange> =>
+      request<MemberChange>(`${BASE}/members/${id}/reactivate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ require_password_reset: requirePasswordReset }),
+      }),
+    remove: (id: string): Promise<MemberChange> =>
+      request<MemberChange>(`${BASE}/members/${id}`, { method: "DELETE" }),
+  },
+
+  organization: {
+    current: (): Promise<CurrentOrganization> =>
+      request<CurrentOrganization>(`${BASE}/organizations/current`),
+    transferOwnership: (data: {
+      new_owner_user_id: string;
+      password: string;
+    }): Promise<CurrentOrganization> =>
+      request<CurrentOrganization>(`${BASE}/organizations/current/transfer-ownership`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    requestClosure: (data: {
+      confirmation: string;
+      reason?: string;
+    }): Promise<CurrentOrganization> =>
+      request<CurrentOrganization>(`${BASE}/organizations/current/closure-request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    cancelClosure: (): Promise<CurrentOrganization> =>
+      request<CurrentOrganization>(`${BASE}/organizations/current/closure-request`, {
+        method: "DELETE",
+      }),
   },
 
   usage: {

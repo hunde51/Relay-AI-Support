@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { adminApi, getAdminErrorMessage } from "@/lib/api/adminClient";
 import { CompanyStatusBadge } from "@/dashboards/admin/components/companies/CompanyStatusBadge";
+import { CompanyLimitsPanel } from "@/dashboards/admin/components/companies/CompanyLimitsPanel";
 
 export const Route = createFileRoute("/platform-admin/companies/$id")({
   head: () => ({ meta: [{ title: "Company Detail — RelayAI Admin" }] }),
@@ -45,6 +46,12 @@ function CompanyDetail() {
     queryKey: ["platform", "audit", id],
     queryFn: () => adminApi.audit({ company_id: id, page_size: 10 } as Parameters<typeof adminApi.audit>[0]),
     staleTime: 30_000,
+  });
+
+  const { data: plans } = useQuery({
+    queryKey: ["platform", "plans"],
+    queryFn: adminApi.plans,
+    staleTime: 300_000,
   });
 
   const [suspendOpen, setSuspendOpen] = useState(false);
@@ -167,6 +174,8 @@ function CompanyDetail() {
           </Button>
         </div>
       </div>
+
+      <CompanyLimitsPanel company={co} />
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -327,7 +336,11 @@ function CompanyDetail() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Change plan — {co.name}</DialogTitle>
-            <DialogDescription>Current plan: <strong>{co.plan}</strong>. This will update entitlement limits.</DialogDescription>
+            <DialogDescription>
+              Current plan: <strong>{co.plan}</strong>
+              {co.limits.plan_assignable ? "" : " (legacy)"}. Platform overrides are reset to the
+              new plan's defaults.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
@@ -335,9 +348,13 @@ function CompanyDetail() {
               <Select value={planChoice} onValueChange={setPlanChoice}>
                 <SelectTrigger><SelectValue placeholder="Select plan" /></SelectTrigger>
                 <SelectContent>
-                  {["starter","growth","business","enterprise"].map(p => (
-                    <SelectItem key={p} value={p} className="capitalize">{p}</SelectItem>
-                  ))}
+                  {(plans ?? [])
+                    .filter((p) => p.assignable)
+                    .map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="capitalize">
+                        {p.id}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>
