@@ -407,12 +407,32 @@ export type ApiKey = {
 
 export type ApiKeyWithSecret = ApiKey & { key: string };
 
+export type WebhookEndpointStatus = "active" | "paused" | "disabled" | "deleted";
+export type WebhookEnvironment = "production" | "test" | "all";
+
 export type WebhookEndpoint = {
   id: string;
   url: string;
   events: string[];
   is_active: boolean;
   created_at: string;
+  status?: WebhookEndpointStatus;
+  environment?: WebhookEnvironment;
+  description?: string | null;
+  consecutive_failures?: number;
+  last_delivery_at?: string | null;
+  last_success_at?: string | null;
+  disabled_at?: string | null;
+  secret_rotated_at?: string | null;
+  previous_secret_expires_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type WebhookEndpointInput = {
+  url: string;
+  events: string[];
+  description?: string | null;
+  environment?: WebhookEnvironment;
 };
 
 export type WebhookEndpointWithSecret = WebhookEndpoint & { secret: string };
@@ -467,6 +487,14 @@ export type CustomerListParams = {
   page_size?: number;
 };
 
+export type WebhookDeliveryStatus =
+  | "pending"
+  | "delivering"
+  | "retrying"
+  | "delivered"
+  | "failed"
+  | "canceled";
+
 export type WebhookDelivery = {
   id: string;
   endpoint_id: string;
@@ -475,6 +503,46 @@ export type WebhookDelivery = {
   attempts: number;
   response_status: number | null;
   created_at: string;
+  event_id?: string;
+  max_attempts?: number;
+  error_code?: string | null;
+  next_attempt_at?: string | null;
+  last_attempt_at?: string | null;
+  completed_at?: string | null;
+};
+
+export type WebhookDeliveryAttempt = {
+  attempt: number;
+  started_at: string | null;
+  duration_ms: number | null;
+  response_status: number | null;
+  error_code: string | null;
+  response_excerpt: string | null;
+};
+
+export type WebhookDeliveryDetail = WebhookDelivery & {
+  payload: Record<string, unknown>;
+  response_body: string | null;
+  endpoint_status: WebhookEndpointStatus;
+  attempt_history: WebhookDeliveryAttempt[];
+};
+
+export type WebhookDeliveryPage = {
+  items: WebhookDelivery[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+};
+
+export type WebhookDeliveryFilters = {
+  page?: number;
+  page_size?: number;
+  endpoint_id?: string;
+  status?: WebhookDeliveryStatus;
+  event_type?: string;
+  created_from?: string;
+  created_to?: string;
 };
 
 export type WidgetKey = {
@@ -962,18 +1030,45 @@ export const api = {
   },
 
   webhooks: {
+    events: (): Promise<{ events: string[]; api_version: string }> =>
+      request<{ events: string[]; api_version: string }>(`${BASE}/webhooks/events`),
     listEndpoints: (): Promise<WebhookEndpoint[]> =>
       request<WebhookEndpoint[]>(`${BASE}/webhooks/endpoints`),
-    createEndpoint: (data: { url: string; events: string[] }): Promise<WebhookEndpointWithSecret> =>
+    createEndpoint: (data: WebhookEndpointInput): Promise<WebhookEndpointWithSecret> =>
       request<WebhookEndpointWithSecret>(`${BASE}/webhooks/endpoints`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       }),
+    updateEndpoint: (id: string, data: Partial<WebhookEndpointInput>): Promise<WebhookEndpoint> =>
+      request<WebhookEndpoint>(`${BASE}/webhooks/endpoints/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    pauseEndpoint: (id: string): Promise<WebhookEndpoint> =>
+      request<WebhookEndpoint>(`${BASE}/webhooks/endpoints/${id}/pause`, { method: "POST" }),
+    resumeEndpoint: (id: string): Promise<WebhookEndpoint> =>
+      request<WebhookEndpoint>(`${BASE}/webhooks/endpoints/${id}/resume`, { method: "POST" }),
+    rotateSecret: (id: string): Promise<WebhookEndpointWithSecret> =>
+      request<WebhookEndpointWithSecret>(`${BASE}/webhooks/endpoints/${id}/rotate-secret`, {
+        method: "POST",
+      }),
     deleteEndpoint: (id: string): Promise<void> =>
       request<void>(`${BASE}/webhooks/endpoints/${id}`, { method: "DELETE" }),
-    listDeliveries: (): Promise<WebhookDelivery[]> =>
-      request<WebhookDelivery[]>(`${BASE}/webhooks/deliveries`),
+    // Doc 17: paginated {items, total, page, page_size, pages} (was a plain array).
+    listDeliveries: (filters: WebhookDeliveryFilters = {}): Promise<WebhookDeliveryPage> => {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(filters)) {
+        if (v !== undefined && v !== "") qs.set(k, String(v));
+      }
+      const query = qs.toString();
+      return request<WebhookDeliveryPage>(`${BASE}/webhooks/deliveries${query ? `?${query}` : ""}`);
+    },
+    getDelivery: (id: string): Promise<WebhookDeliveryDetail> =>
+      request<WebhookDeliveryDetail>(`${BASE}/webhooks/deliveries/${id}`),
+    retryDelivery: (id: string): Promise<WebhookDelivery> =>
+      request<WebhookDelivery>(`${BASE}/webhooks/deliveries/${id}/retry`, { method: "POST" }),
     testEndpoint: (id: string): Promise<{ delivery_id: string; status: string }> =>
       request<{ delivery_id: string; status: string }>(`${BASE}/webhooks/endpoints/${id}/test`, { method: "POST" }),
   },

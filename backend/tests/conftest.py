@@ -230,3 +230,55 @@ def knowledge_index(monkeypatch):
     monkeypatch.setattr(rag_service, "get_vector_store", lambda: store)
     yield SimpleNamespace(client=client, collection=collection, store=store, embeddings=embeddings)
     client.close()
+
+
+@pytest.fixture(autouse=True)
+def webhook_sandbox(monkeypatch):
+    """No real DNS, HTTP or Celery broker for webhooks in any test (doc 17).
+
+    - DNS: ``dns[host]`` = list of addresses (or an exception); unknown hosts resolve to a
+      public documentation-safe address, ``*.invalid`` hosts don't resolve.
+    - HTTP: every webhook request goes to an ``httpx.MockTransport``; ``handler`` (sync or
+      async) decides the response, default 200; ``requests`` records what was sent.
+    - Queue: ``_queue`` records (delivery_id, countdown) and reports the broker as
+      unavailable (a real ``.delay`` without a broker blocks for ~20 s).
+    """
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.core import webhook_policy as wp
+    from app.services import webhook_service as ws
+
+    box = SimpleNamespace(dns={}, default_ips=["93.184.216.34"], handler=None, requests=[], queued=[])
+
+    async def fake_resolve(host: str, port: int) -> list[str]:
+        if host in box.dns:
+            value = box.dns[host]
+            if isinstance(value, Exception):
+                raise value
+            return list(value)
+        if host.endswith(".invalid"):
+            raise OSError("Name or service not known")
+        return list(box.default_ips)
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        box.requests.append(request)
+        if box.handler is None:
+            return httpx.Response(200, text="ok")
+        result = box.handler(request)
+        if not isinstance(result, httpx.Response):
+            result = await result
+        return result
+
+    def fake_queue(delivery_id: str, countdown: int | None = None) -> bool:
+        box.queued.append((delivery_id, countdown))
+        return False
+
+    monkeypatch.setattr(wp, "resolve_host", fake_resolve)
+    monkeypatch.setattr(ws, "_queue", fake_queue)
+    monkeypatch.setattr(
+        ws, "make_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handle), follow_redirects=False),
+    )
+    return box

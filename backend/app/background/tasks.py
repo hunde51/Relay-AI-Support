@@ -60,22 +60,37 @@ async def _knowledge_maintenance_async() -> dict:
             result["closed_organization_customers"] = await customer_service.erase_closed_organizations(db)
     except Exception:
         logger.warning("Closed-organization customer erasure failed", exc_info=True)
+    # Same beat: delete the webhooks (endpoints, deliveries, attempts) of closed organizations (doc 17).
+    try:
+        from app.services import webhook_service
+
+        async with SessionLocal() as db:
+            result["closed_organization_webhooks"] = await webhook_service.purge_closed_organizations(db)
+    except Exception:
+        logger.warning("Closed-organization webhook purge failed", exc_info=True)
     return result
 
 
-@celery_app.task(
-    name="app.background.tasks.deliver_webhook_task",
-    bind=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_jitter=True,
-    max_retries=3,
-)
+@celery_app.task(name="app.background.tasks.deliver_webhook_task", bind=True)
 def deliver_webhook_task(self, delivery_id: str):
+    """One attempt of a webhook delivery (doc 17). No Celery autoretry: the next attempt is
+    stored on the delivery (next_attempt_at) and queued explicitly; maintenance re-queues
+    any due delivery whose message was lost. A second copy of this task fails the claim."""
     async def _run():
         from app.services.webhook_service import deliver_webhook
         async with SessionLocal() as db:
             return await deliver_webhook(db, delivery_id)
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="app.background.tasks.webhook_maintenance_task")
+def webhook_maintenance_task():
+    """Every minute (doc 17): stale claims, inactive organizations, expired rotation secrets,
+    30-day retention, and dispatch of due deliveries."""
+    async def _run():
+        from app.services.webhook_service import run_maintenance
+        async with SessionLocal() as db:
+            return await run_maintenance(db)
     return asyncio.run(_run())
 
 

@@ -36,16 +36,21 @@ class Effects:
     def broadcast(self, data: dict) -> None:
         self.broadcasts.append(data)
 
-    async def webhook(self, db: AsyncSession, ticket: TicketORM, event_type: str, extra: dict | None = None) -> None:
-        from app.services.webhook_service import stage_deliveries
+    async def webhook(
+        self,
+        db: AsyncSession,
+        ticket: TicketORM,
+        event_type: str,
+        extra: dict | None = None,
+        changes: dict | None = None,
+    ) -> None:
+        """Stage payload v1 deliveries (doc 17) in the ticket's transaction.
 
-        payload = {
-            "event": event_type,
-            "ticket_id": ticket.id,
-            # Lets receivers drop test-environment events (doc 12).
-            "environment": ticket.environment or "production",
-            **(extra or {}),
-        }
+        ``extra`` keeps the legacy top-level keys; ``changes`` is ``{field: {from, to}}``.
+        """
+        from app.services.webhook_service import build_ticket_event, stage_deliveries
+
+        payload = build_ticket_event(event_type, ticket, changes=changes, extra=extra)
         self.deliveries.extend(await stage_deliveries(db, ticket.organization_id, event_type, payload))
 
     async def run(self, db: AsyncSession) -> None:
@@ -126,10 +131,16 @@ async def apply_status(
         event_type, change, ws_event = "status_changed", "status_changed", "ticket_updated"
 
     repo.add_event(db, ticket, actor, event_type, old, new_status, meta)
+    changes = {"status": {"from": old, "to": new_status}}
     if new_status == tp.RESOLVED:
-        await fx.webhook(db, ticket, "ticket.resolved", {"status": new_status})
+        await fx.webhook(db, ticket, "ticket.resolved", {"status": new_status}, changes)
     else:
         # Existing subscribers listen to ticket.updated; ``change`` says what happened.
-        await fx.webhook(db, ticket, "ticket.updated", {"status": new_status, "change": change})
+        await fx.webhook(db, ticket, "ticket.updated", {"status": new_status, "change": change}, changes)
+        # Doc 17: the specific events fire next to ticket.updated.
+        if change == "reopened":
+            await fx.webhook(db, ticket, "ticket.reopened", {"status": new_status}, changes)
+        elif change == "closed":
+            await fx.webhook(db, ticket, "ticket.closed", {"status": new_status}, changes)
     fx.broadcast({"event": ws_event, "ticket_id": ticket.id, "status": new_status})
     return True

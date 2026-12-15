@@ -1,18 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { WebhooksSection } from "@/components/developer/WebhooksSection";
 import { useState } from "react";
 import { Key, Webhook, Plus, Trash2, RefreshCw, Copy, Globe, Users, Send, Ban, Activity, DollarSign, Cpu } from "lucide-react";
 import {
   useWorkspaceSettings, useAISettings, useNotificationSettings,
   usePatchWorkspace, usePatchAISettings, usePatchNotifications,
   useApiKeys, useCreateApiKey, useRevokeApiKey, useRotateApiKey,
-  useWebhookEndpoints, useCreateWebhookEndpoint, useDeleteWebhookEndpoint,
-  useWebhookDeliveries, useTestWebhookEndpoint,
   useWidgetKeys, useCreateWidgetKey, useUpdateWidgetKey, useRevokeWidgetKey,
   useInvitations, useCreateInvitation, useRevokeInvitation, useTeamMembers,
   useUsageSummary, useUsageHistory, useUsageLimits,
   usePlanSettings, usePatchPlan,
 } from "@/lib/queries";
-import type { WorkspaceSettings, AISettings, NotificationSettings, ApiKey, WebhookEndpoint, WebhookDelivery, WidgetKey, Invitation, TeamMember } from "@/lib/api/client";
+import type { WorkspaceSettings, AISettings, NotificationSettings, ApiKey, WidgetKey, Invitation, TeamMember } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_app/settings")({
   head: () => ({
@@ -24,15 +23,12 @@ export const Route = createFileRoute("/_app/settings")({
   component: Settings,
 });
 
-const AVAILABLE_EVENTS = ["ticket.created", "ticket.resolved", "ticket.escalated", "ai.action_suggested", "ai.action_executed"];
 
 function Settings() {
   const { data: ws, isLoading: wsLoading } = useWorkspaceSettings();
   const { data: ai, isLoading: aiLoading } = useAISettings();
   const { data: notif, isLoading: notifLoading } = useNotificationSettings();
   const { data: apiKeys = [], isLoading: keysLoading } = useApiKeys();
-  const { data: endpoints = [], isLoading: epsLoading } = useWebhookEndpoints();
-  const { data: deliveries = [], isLoading: delLoading } = useWebhookDeliveries();
 
   const { data: planData, isLoading: planLoading } = usePlanSettings();
   const patchPlan = usePatchPlan();
@@ -43,9 +39,6 @@ function Settings() {
   const createKey = useCreateApiKey();
   const revokeKey = useRevokeApiKey();
   const rotateKey = useRotateApiKey();
-  const createEp = useCreateWebhookEndpoint();
-  const deleteEp = useDeleteWebhookEndpoint();
-  const testEp = useTestWebhookEndpoint();
 
   const { data: widgetKeys = [], isLoading: widgetKeysLoading } = useWidgetKeys();
   const createWidgetKey = useCreateWidgetKey();
@@ -53,8 +46,6 @@ function Settings() {
   const revokeWidgetKey = useRevokeWidgetKey();
 
   const [newKeyName, setNewKeyName] = useState("");
-  const [newEpUrl, setNewEpUrl] = useState("");
-  const [newEpEvents, setNewEpEvents] = useState<string[]>(["ticket.resolved"]);
   const { data: usageSummary, isLoading: usageSummaryLoading } = useUsageSummary();
   const { data: usageHistory = [] } = useUsageHistory(6);
   const { data: usageLimits } = useUsageLimits();
@@ -452,51 +443,7 @@ function Settings() {
       )}
 
       <Section id="section-webhooks" title="Webhooks" icon={<Webhook className="h-4 w-4" />}>
-        {epsLoading ? <SkeletonRows n={2} /> : (
-          <>
-            <div className="flex flex-col gap-2 px-5 py-3 border-b border-border">
-              <input value={newEpUrl} onChange={(e) => setNewEpUrl(e.target.value)}
-                placeholder="https://example.com/webhooks/relayai"
-                className="w-full rounded border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
-              />
-              <div className="flex items-center gap-2 flex-wrap">
-                {AVAILABLE_EVENTS.map((ev) => (
-                  <label key={ev} className="flex items-center gap-1 text-xs cursor-pointer">
-                    <input type="checkbox" checked={newEpEvents.includes(ev)}
-                      onChange={() => setNewEpEvents((prev) => prev.includes(ev) ? prev.filter((e) => e !== ev) : [...prev, ev])}
-                      className="accent-primary"
-                    />
-                    {ev}
-                  </label>
-                ))}
-              </div>
-              <button onClick={() => {
-                if (newEpUrl.trim() && newEpEvents.length > 0) {
-                  createEp.mutate({ url: newEpUrl.trim(), events: newEpEvents });
-                  setNewEpUrl("");
-                }
-              }}
-                disabled={createEp.isPending || !newEpUrl.trim() || newEpEvents.length === 0}
-                className="self-end inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-              >
-                <Plus className="h-3 w-3" /> Add endpoint
-              </button>
-            </div>
-            {endpoints.length === 0 ? (
-              <p className="px-5 py-4 text-xs text-muted-foreground">No webhook endpoints configured.</p>
-            ) : endpoints.map((ep) => (
-              <WebhookRow key={ep.id} ep={ep} onDelete={() => deleteEp.mutate(ep.id)} onTest={() => testEp.mutate(ep.id)} />
-            ))}
-          </>
-        )}
-        {deliveries.length > 0 && (
-          <div className="border-t border-border">
-            <div className="px-5 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Recent deliveries</div>
-            {deliveries.slice(0, 5).map((d) => (
-              <DeliveryRow key={d.id} delivery={d} />
-            ))}
-          </div>
-        )}
+        <WebhooksSection />
       </Section>
     </div>
   );
@@ -540,47 +487,6 @@ function ApiKeyRow({ keyData, onRevoke, onRotate }: { keyData: ApiKey; onRevoke:
           className="rounded p-1 text-destructive/70 hover:text-destructive hover:bg-destructive/10">
           <Trash2 className="h-3.5 w-3.5" />
         </button>
-      </div>
-    </div>
-  );
-}
-
-function WebhookRow({ ep, onDelete, onTest }: { ep: WebhookEndpoint; onDelete: () => void; onTest: () => void }) {
-  return (
-    <div className="px-5 py-3 text-sm flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <div className="truncate font-mono text-xs">{ep.url}</div>
-        <div className="text-xs text-muted-foreground">
-          {ep.events.length} event{ep.events.length !== 1 ? "s" : ""}
-          {ep.is_active ? " · active" : " · inactive"}
-        </div>
-      </div>
-      <div className="flex items-center gap-2 shrink-0">
-        <button onClick={onTest} title="Send test"
-          className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-accent text-xs">
-          Test
-        </button>
-        <button onClick={onDelete} title="Delete endpoint"
-          className="rounded p-1 text-destructive/70 hover:text-destructive hover:bg-destructive/10">
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
-  const statusColor = delivery.status === "delivered" ? "text-success" :
-    delivery.status === "failed" ? "text-destructive" : "text-muted-foreground";
-  return (
-    <div className="px-5 py-2 text-xs flex items-center justify-between gap-4">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusColor.replace("text-", "bg-")}`} />
-        <span className="font-mono">{delivery.event_type}</span>
-      </div>
-      <div className="flex items-center gap-3 shrink-0 text-muted-foreground">
-        <span className={statusColor}>{delivery.status}</span>
-        <span>{delivery.attempts} attempt{delivery.attempts !== 1 ? "s" : ""}</span>
       </div>
     </div>
   );

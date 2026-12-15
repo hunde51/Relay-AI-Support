@@ -38,6 +38,10 @@ celery_app.conf.update(
             "task": "app.background.tasks.archive_old_usage_records",
             "schedule": 86400.0,  # once per day; reports only, deletes nothing (doc 16)
         },
+        "webhook-maintenance-every-1m": {
+            "task": "app.background.tasks.webhook_maintenance_task",
+            "schedule": 60.0,  # due/lost deliveries, stale claims, retention (doc 17)
+        },
         "reconcile-usage-every-day": {
             "task": "app.background.tasks.reconcile_usage_task",
             "schedule": 86400.0,  # current and previous period (doc 16)

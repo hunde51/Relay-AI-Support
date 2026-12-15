@@ -234,6 +234,7 @@ async def update_ticket(
         changed |= await apply_status(db, fx, ticket, getattr(data.status, "value", data.status), actor)
 
     fields: dict[str, str | None] = {}
+    changes: dict[str, dict] = {}
     if "customer_id" in data.model_fields_set:
         new_customer = data.customer_id
         if new_customer:
@@ -242,6 +243,7 @@ async def update_ticket(
             )
         if new_customer != ticket.customer_id:
             repo.add_event(db, ticket, actor, "customer_changed", ticket.customer_id, new_customer)
+            changes["customer_id"] = {"from": ticket.customer_id, "to": new_customer}
             ticket.customer_id = new_customer
             fields["customer_id"] = new_customer
     for name in ("priority", "category"):
@@ -253,13 +255,14 @@ async def update_ticket(
         if value == old:
             continue
         setattr(ticket, name, value)
+        changes[name] = {"from": old, "to": value}
         repo.add_event(db, ticket, actor, f"{name}_changed", old, value)
         fields[name] = value
     if "priority" in fields:
         ticket.sla_due_at = tp.sla_due(ticket.created_at, fields["priority"])
     if fields:
         touch(ticket)
-        await fx.webhook(db, ticket, "ticket.updated", {**fields, "status": ticket.status, "change": "fields"})
+        await fx.webhook(db, ticket, "ticket.updated", {**fields, "status": ticket.status, "change": "fields"}, changes)
         fx.broadcast({"event": "ticket_updated", "ticket_id": ticket.id, "status": ticket.status})
         changed = True
 

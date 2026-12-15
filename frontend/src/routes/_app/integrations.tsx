@@ -16,7 +16,7 @@ import {
 import { toast } from "sonner";
 import {
   useWebhookEndpoints, useCreateWebhookEndpoint, useDeleteWebhookEndpoint,
-  useWebhookDeliveries, useTestWebhookEndpoint,
+  useWebhookDeliveries, useTestWebhookEndpoint, useWebhookEventCatalog,
 } from "@/lib/queries";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -31,14 +31,13 @@ export const Route = createFileRoute("/_app/integrations")({
   component: IntegrationsPage,
 });
 
-const WEBHOOK_EVENTS = [
-  "ticket.created", "ticket.resolved", "ticket.escalated",
-  "ai.action_suggested", "ai.action_executed",
-];
-
 function IntegrationsPage() {
   const { data: endpoints = [], isLoading: epLoading } = useWebhookEndpoints();
-  const { data: deliveries = [], isLoading: delLoading } = useWebhookDeliveries();
+  // Doc 17: the delivery list is paginated; the picker shows the server's event catalog.
+  const { data: deliveryPage, isLoading: delLoading } = useWebhookDeliveries({ page_size: 10 });
+  const deliveries = deliveryPage?.items ?? [];
+  const { data: catalog } = useWebhookEventCatalog();
+  const WEBHOOK_EVENTS = catalog?.events ?? [];
   const createEp = useCreateWebhookEndpoint();
   const deleteEp = useDeleteWebhookEndpoint();
   const testEp = useTestWebhookEndpoint();
@@ -56,8 +55,11 @@ function IntegrationsPage() {
     e.preventDefault();
     if (!newUrl.trim()) return;
     try {
-      await createEp.mutateAsync({ url: newUrl.trim(), events: newEvents });
-      toast.success("Webhook endpoint created");
+      const created = await createEp.mutateAsync({ url: newUrl.trim(), events: newEvents });
+      toast.success("Webhook endpoint created", {
+        description: `Signing secret (shown once): ${created.secret}`,
+        duration: 60_000,
+      });
       setCreateOpen(false);
       setNewUrl("");
       setNewEvents(["ticket.resolved"]);
@@ -81,7 +83,7 @@ function IntegrationsPage() {
   async function handleTest(id: string) {
     try {
       await testEp.mutateAsync(id);
-      toast.success("Test delivery sent");
+      toast.success("Test delivery queued");
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -185,7 +187,7 @@ function IntegrationsPage() {
               {deliveries.slice(0, 10).map((d) => (
                 <div key={d.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
                   <span className={`rounded px-1.5 py-0.5 font-medium ${
-                    d.status === "success"
+                    d.status === "delivered"
                       ? "bg-green-100 text-green-700"
                       : "bg-red-100 text-red-700"
                   }`}>
@@ -257,7 +259,7 @@ function IntegrationsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove this endpoint?</AlertDialogTitle>
             <AlertDialogDescription>
-              RelayAI will stop sending events to this URL. This cannot be undone.
+              RelayAI will stop sending events to this URL and cancel pending deliveries. Delivery history is kept for 30 days.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

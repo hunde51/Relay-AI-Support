@@ -83,9 +83,12 @@ async def escalate_ticket(db: AsyncSession, ticket_id: str, *, organization_id: 
         db, ticket, actor, "ticket_escalated", old_priority, new_priority,
         {"status_from": old_status, "status_to": new_status},
     )
-    await fx.webhook(db, ticket, "ticket.updated", {
-        "status": new_status, "priority": new_priority, "change": "escalated",
-    })
+    changes = {"priority": {"from": old_priority, "to": new_priority}}
+    if new_status != old_status:
+        changes["status"] = {"from": old_status, "to": new_status}
+    extra = {"status": new_status, "priority": new_priority, "change": "escalated"}
+    await fx.webhook(db, ticket, "ticket.updated", extra, changes)
+    await fx.webhook(db, ticket, "ticket.escalated", extra, changes)
     fx.broadcast({"event": "ticket_escalated", "ticket_id": ticket.id, "status": new_status, "priority": new_priority})
     await commit(db, fx, ticket)
     return ticket

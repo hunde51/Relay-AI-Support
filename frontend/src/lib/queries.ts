@@ -1,5 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type CustomerListParams } from "./api/client";
+import {
+  api,
+  type CustomerListParams,
+  type WebhookDeliveryFilters,
+  type WebhookEndpointInput,
+} from "./api/client";
 
 // ── Query keys ────────────────────────────────────────────────────────────────
 export const keys = {
@@ -348,8 +353,47 @@ export const useWebhookEndpoints = () =>
 export const useCreateWebhookEndpoint = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { url: string; events: string[] }) => api.webhooks.createEndpoint(data),
+    mutationFn: (data: WebhookEndpointInput) => api.webhooks.createEndpoint(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.webhookEndpoints }),
+  });
+};
+
+export const useWebhookEventCatalog = () =>
+  useQuery({ queryKey: ["webhooks", "events"], queryFn: api.webhooks.events, staleTime: 3_600_000 });
+
+/** Pause, resume, rotate secret and edit; every one refreshes endpoints and deliveries. */
+export const useWebhookEndpointAction = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      a:
+        | { kind: "pause" | "resume" | "rotate"; id: string }
+        | { kind: "update"; id: string; data: Partial<WebhookEndpointInput> },
+    ) => {
+      if (a.kind === "update") return api.webhooks.updateEndpoint(a.id, a.data);
+      if (a.kind === "pause") return api.webhooks.pauseEndpoint(a.id);
+      if (a.kind === "resume") return api.webhooks.resumeEndpoint(a.id);
+      return api.webhooks.rotateSecret(a.id);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.webhookEndpoints });
+      qc.invalidateQueries({ queryKey: keys.webhookDeliveries });
+    },
+  });
+};
+
+export const useWebhookDelivery = (id: string | null) =>
+  useQuery({
+    queryKey: [...keys.webhookDeliveries, "detail", id],
+    queryFn: () => api.webhooks.getDelivery(id as string),
+    enabled: !!id,
+  });
+
+export const useRetryWebhookDelivery = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.webhooks.retryDelivery(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.webhookDeliveries }),
   });
 };
 
@@ -361,8 +405,12 @@ export const useDeleteWebhookEndpoint = () => {
   });
 };
 
-export const useWebhookDeliveries = () =>
-  useQuery({ queryKey: keys.webhookDeliveries, queryFn: api.webhooks.listDeliveries, staleTime: 30_000 });
+export const useWebhookDeliveries = (filters: WebhookDeliveryFilters = {}) =>
+  useQuery({
+    queryKey: [...keys.webhookDeliveries, filters],
+    queryFn: () => api.webhooks.listDeliveries(filters),
+    staleTime: 30_000,
+  });
 
 export const useTestWebhookEndpoint = () => {
   const qc = useQueryClient();

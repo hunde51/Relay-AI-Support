@@ -76,7 +76,10 @@ async def assign_ticket(
     touch(ticket)
     change = "assigned" if assignee_id else "unassigned"
     repo.add_event(db, ticket, actor, change, old, assignee_id)
-    await fx.webhook(db, ticket, "ticket.updated", {"assignee_id": assignee_id, "change": change})
+    changes = {"assignee_id": {"from": old, "to": assignee_id}}
+    await fx.webhook(db, ticket, "ticket.updated", {"assignee_id": assignee_id, "change": change}, changes)
+    # Doc 17: also for unassignment (data.ticket.assignee_id is then null).
+    await fx.webhook(db, ticket, "ticket.assigned", {"assignee_id": assignee_id, "change": change}, changes)
     fx.broadcast({"event": "ticket_assigned", "ticket_id": ticket.id, "assignee_id": assignee_id})
     await commit(db, fx, ticket)
     return ticket

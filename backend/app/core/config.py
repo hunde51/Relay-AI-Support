@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     APP_BASE_URL: str = "http://localhost:8000"
     FRONTEND_URL: str = "http://localhost:5173"
     ENVIRONMENT: str = "development"
+    # Webhooks (doc 17): http only in development with this flag; private targets never in production.
+    WEBHOOK_ALLOW_INSECURE: bool = False
+    WEBHOOK_ALLOW_PRIVATE_TARGETS: bool = False
 
     # Platform admin
     PLATFORM_ADMIN_SECRET: str = "dev-only-platform-admin-secret-32ch"
@@ -151,6 +154,8 @@ except Exception as e:
         APP_BASE_URL = "http://localhost:8000"
         FRONTEND_URL = "http://localhost:5173"
         ENVIRONMENT = "development"
+        WEBHOOK_ALLOW_INSECURE = False
+        WEBHOOK_ALLOW_PRIVATE_TARGETS = False
         PLATFORM_ADMIN_SECRET = "dev-only-platform-admin-secret-32ch"
         PLATFORM_ADMIN_BOOTSTRAP = ""
         PLATFORM_ADMIN_EMAIL = ""

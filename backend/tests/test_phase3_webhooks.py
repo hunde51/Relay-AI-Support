@@ -92,7 +92,8 @@ def test_list_webhook_endpoints(client: TestClient):
 
 def test_delete_webhook_endpoint(client: TestClient):
     headers = _admin_headers(client)
-    create = client.post("/webhooks/endpoints", json={"url": "https://del.com/h", "events": []}, headers=headers)
+    # Doc 17: an empty event list is refused (422 webhook_events_required).
+    create = client.post("/webhooks/endpoints", json={"url": "https://del.com/h", "events": ["ticket.created"]}, headers=headers)
     ep_id = create.json()["id"]
     resp = client.delete(f"/webhooks/endpoints/{ep_id}", headers=headers)
     assert resp.status_code == 204
@@ -122,7 +123,8 @@ def test_list_deliveries_empty(client: TestClient):
     headers = _admin_headers(client)
     resp = client.get("/webhooks/deliveries", headers=headers)
     assert resp.status_code == 200
-    assert isinstance(resp.json(), list)
+    # Doc 17: paginated {items, total, page, page_size, pages} instead of a plain array.
+    assert resp.json()["items"] == [] and resp.json()["total"] == 0
 
 
 # ── Webhook triggered on ticket events ───────────────────────────────────────
@@ -138,5 +140,5 @@ def test_ticket_create_queues_webhook_delivery(client: TestClient):
     # create ticket — should trigger webhook delivery record
     client.post("/tickets", json={"title": "Hook test", "message": "test"}, headers=headers)
 
-    deliveries = client.get("/webhooks/deliveries", headers=headers).json()
+    deliveries = client.get("/webhooks/deliveries", headers=headers).json()["items"]
     assert any(d["event_type"] == "ticket.created" for d in deliveries)

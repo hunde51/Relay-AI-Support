@@ -625,3 +625,65 @@ def test_duplicate_ledger_events_in_parallel_count_once():
         assert await _count(factory, UsageEventORM, UsageEventORM.organization_id == org_id) == 2
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Webhooks (doc 17) ────────────────────────────────────────────────────────
+
+def test_concurrent_workers_claiming_one_delivery_send_once(webhook_sandbox):
+    """N copies of the delivery task race on one delivery: the conditional
+    pending→delivering UPDATE lets exactly one of them send."""
+    import httpx
+
+    from app.models.webhook import WebhookDeliveryORM, WebhookEndpointORM
+    from app.services import webhook_service as ws
+
+    async def slow_ok(request):
+        await asyncio.sleep(0.2)
+        return httpx.Response(200)
+    webhook_sandbox.handler = slow_ok
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Hook Race", "owner@hook-race.example.com")).json()
+        r = await client.post("/webhooks/endpoints", json={
+            "url": "https://hooks.example.com/race", "events": ["ticket.created"]}, headers=_bearer(owner))
+        assert r.status_code == 201, r.text
+        await _ticket(client, owner)
+        async with factory() as db:
+            delivery_id = (await db.execute(select(WebhookDeliveryORM.id))).scalar_one()
+
+        async def worker():
+            async with factory() as db:
+                return await ws.deliver_webhook(db, delivery_id)
+        results = await asyncio.gather(*[worker() for _ in range(CONCURRENCY)])
+        assert sorted(results) == ["delivered"] + ["skipped"] * (CONCURRENCY - 1), results
+        assert len(webhook_sandbox.requests) == 1
+        async with factory() as db:
+            d = (await db.execute(select(WebhookDeliveryORM))).scalar_one()
+            assert d.status == "delivered" and d.attempts == 1
+            ep = (await db.execute(select(WebhookEndpointORM))).scalar_one()
+            assert ep.last_success_at is not None
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_concurrent_endpoint_creates_cannot_exceed_limit():
+    from app.core import webhook_policy as wp
+    from app.models.webhook import WebhookEndpointORM
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Hook Cap", "owner@hook-cap.example.com")).json()
+        for i in range(wp.MAX_ENDPOINTS - 2):
+            r = await client.post("/webhooks/endpoints", json={
+                "url": f"https://h{i}.example.com/x", "events": ["ticket.created"]}, headers=_bearer(owner))
+            assert r.status_code == 201, r.text
+        results = await asyncio.gather(*[
+            client.post("/webhooks/endpoints", json={
+                "url": f"https://p{i}.example.com/x", "events": ["ticket.created"]}, headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes.count(201) == 2 and codes.count(409) == CONCURRENCY - 2, codes
+        assert await _count(factory, WebhookEndpointORM,
+                            WebhookEndpointORM.organization_id == owner["organization_id"]) == wp.MAX_ENDPOINTS
+
+    asyncio.run(_with_temp_database(body))
