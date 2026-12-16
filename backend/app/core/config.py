@@ -70,8 +70,10 @@ class Settings(BaseSettings):
     # D7: chunking, in characters of normalized text.
     KNOWLEDGE_CHUNK_SIZE: int = 800
     KNOWLEDGE_CHUNK_OVERLAP: int = 120
-    # D6: provisional until the stage 10 calibration sets it.
-    KNOWLEDGE_SCORE_THRESHOLD: float = 0.55
+    # D6: calibrated 2026-12-16 against gemini-embedding-001@768 (doc 21 §10): relevant and
+    # paraphrased questions scored >= 0.6398, irrelevant ones <= 0.6278. Re-run the live
+    # calibration (tests/test_rag_live.py) whenever the embedding model changes.
+    KNOWLEDGE_SCORE_THRESHOLD: float = 0.63
     KNOWLEDGE_CONTEXT_MAX_CHARS: int = 6000
     KNOWLEDGE_MAX_PDF_PAGES: int = 500
     # D4: DOCX archive limits (checked at upload, stage 4).
@@ -80,6 +82,8 @@ class Settings(BaseSettings):
     KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO: float = 100.0
     # D8: answer model; pin a specific model through the environment if needed.
     LLM_MODEL: str = "gemini-flash-latest"
+    # Per request; without it a stalled Gemini call hangs an AI run forever (doc 21).
+    LLM_REQUEST_TIMEOUT_SECONDS: float = 60.0
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration
@@ -198,6 +202,13 @@ class Settings(BaseSettings):
             raise ValueError("EMBEDDING_REQUEST_TIMEOUT_SECONDS must be between 1 and 600")
         return v
 
+    @field_validator("LLM_REQUEST_TIMEOUT_SECONDS")
+    @classmethod
+    def validate_llm_timeout(cls, v: float) -> float:
+        if not 1 <= v <= 600:
+            raise ValueError("LLM_REQUEST_TIMEOUT_SECONDS must be between 1 and 600")
+        return v
+
     @field_validator("KNOWLEDGE_CHUNK_SIZE")
     @classmethod
     def validate_chunk_size(cls, v: int) -> int:
@@ -304,13 +315,14 @@ except Exception as e:
         EMBEDDING_REQUEST_TIMEOUT_SECONDS = 60.0
         KNOWLEDGE_CHUNK_SIZE = 800
         KNOWLEDGE_CHUNK_OVERLAP = 120
-        KNOWLEDGE_SCORE_THRESHOLD = 0.55
+        KNOWLEDGE_SCORE_THRESHOLD = 0.63
         KNOWLEDGE_CONTEXT_MAX_CHARS = 6000
         KNOWLEDGE_MAX_PDF_PAGES = 500
         KNOWLEDGE_DOCX_MAX_ENTRIES = 1000
         KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
         KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO = 100.0
         LLM_MODEL = "gemini-flash-latest"
+        LLM_REQUEST_TIMEOUT_SECONDS = 60.0
         REQUEST_LOG_RETENTION_DAYS = 90
         EMAIL_ENCRYPTION_KEY = ""
         GMAIL_CLIENT_ID = ""

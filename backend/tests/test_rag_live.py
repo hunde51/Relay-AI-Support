@@ -101,22 +101,45 @@ def live(monkeypatch):
         client.close()
 
 
-def _search_raw(org, query):
-    """All scores (threshold 0) so the calibration sees the full distribution."""
-    import asyncio
-
+def _search_raw(session_factory, org, query):
+    """All scores (threshold 0) so the calibration sees the full distribution. Uses the test
+    database session (the app's own SessionLocal points at another database)."""
     from app.services import rag_service
 
-    async def _r():
-        return await rag_service.search_knowledge(query, top_k=5, organization_id=org["organization_id"],
-                                                  score_threshold=0.0)
-    return asyncio.run(_r())
+    return with_session(session_factory, lambda db: rag_service.search_knowledge(
+        query, top_k=5, organization_id=org["organization_id"], score_threshold=0.0, db=db))
+
+
+REFUND_QUESTION = "Can I still get a refund after three weeks?"
+
+
+def test_live_retrieval_two_companies(client, live, session_factory):
+    """Real Gemini embeddings, real Qdrant, no LLM: Alpha's question finds Alpha's page 2;
+    Beta never sees Alpha's document, and vice versa."""
+    alpha = signup(client, "Alpha Retrieval", "owner@alpha-ret.example.com")
+    beta = signup(client, "Beta Retrieval", "owner@beta-ret.example.com")
+    a_doc = upload(client, alpha, REFUND_POLICY, "refund_policy.pdf", PDF)
+    b_doc = upload(client, beta, delivery_docx(), "delivery_policy.docx", DOCX)
+    assert a_doc["status"] == "ingested" and b_doc["status"] == "ingested"
+
+    def api_search(org, query):
+        r = client.post("/knowledge/search", json={"query": query}, headers=org["h"])
+        assert r.status_code == 200, r.text
+        return r.json()["results"]
+
+    [top, *_] = api_search(alpha, REFUND_QUESTION)
+    print(f"\nALPHA top: score={top['score']} pages={top['page_start']}-{top['page_end']} :: {top['content'][-90:]}")
+    assert top["document_id"] == a_doc["id"] and top["page_start"] == 2 and "30 days" in top["content"]
+    assert all(r["document_id"] != a_doc["id"] for r in api_search(beta, REFUND_QUESTION))
+    delivery = api_search(beta, "How long does delivery take?")
+    assert delivery and delivery[0]["document_id"] == b_doc["id"]
+    assert all(r["document_id"] != b_doc["id"] for r in api_search(alpha, "How long does delivery take?"))
 
 
 def test_live_end_to_end_two_companies(client, live, session_factory):
     from sqlalchemy import select
 
-    from app.db.models import AIResponseORM, AIRunORM
+    from app.db.models import AIResponseORM, AIRunORM, AIStepORM
     from app.services import ai_service
 
     alpha = signup(client, "Alpha Live", "owner@alpha-live.example.com")
@@ -126,8 +149,7 @@ def test_live_end_to_end_two_companies(client, live, session_factory):
     assert a_doc["status"] == "ingested", a_doc
 
     def ai_run(org):
-        t = client.post("/tickets", json={"title": "Refund after three weeks",
-                                          "message": "Can I still get a refund after three weeks?"},
+        t = client.post("/tickets", json={"title": "Refund after three weeks", "message": REFUND_QUESTION},
                         headers=org["h"])
         assert t.status_code == 201, t.text
 
@@ -142,23 +164,35 @@ def test_live_end_to_end_two_companies(client, live, session_factory):
         with_session(session_factory, lambda db: ai_service.process_ai_run(db, run_id))
 
         async def _resp(db):
-            return (await db.execute(select(AIResponseORM).where(AIResponseORM.ai_run_id == run_id))).scalars().all()
+            run_row = await db.get(AIRunORM, run_id)
+            steps = (await db.execute(select(AIStepORM).where(AIStepORM.ai_run_id == run_id)
+                                      .order_by(AIStepORM.created_at))).scalars().all()
+            print(f"\nRUN {org['org_name'] if 'org_name' in org else org['organization_id']}: status={run_row.status} "
+                  f"decision={run_row.final_decision} risk={run_row.risk_level} error={run_row.error}")
+            for st in steps:
+                out = st.output or {}
+                print(f"  step {st.step_name}: {str(out.get('message', ''))[:160]}")
+            return run_row, (await db.execute(
+                select(AIResponseORM).where(AIResponseORM.ai_run_id == run_id))).scalars().all()
         return with_session(session_factory, _resp)
 
-    [reply, *_] = ai_run(alpha)
+    run_row, replies = ai_run(alpha)
+    assert run_row.status == "completed", run_row.error
+    assert replies, f"no AI response (decision={run_row.final_decision})"
+    reply = replies[0]
     print("\nALPHA DRAFT:", reply.body)
     refs = (reply.citations or {}).get("references", [])
     if reply.body and "[1]" in reply.body:
         assert refs and refs[0]["document_id"] == a_doc["id"] and refs[0]["page_start"] == 2
         assert "30" in reply.body
 
-    beta_replies = ai_run(beta)
+    _, beta_replies = ai_run(beta)
     for r in beta_replies:
         for ref in (r.citations or {}).get("references", []) if isinstance(r.citations, dict) else []:
             assert ref["document_id"] != a_doc["id"]
 
 
-def test_live_threshold_calibration(client, live):
+def test_live_threshold_calibration(client, live, session_factory):
     alpha = signup(client, "Alpha Calibration", "owner@alpha-cal.example.com")
     upload(client, alpha, REFUND_POLICY, "refund_policy.pdf", PDF)
     upload(client, alpha, RETURN_SHIPPING, "return_shipping.txt", "text/plain")
@@ -167,14 +201,14 @@ def test_live_threshold_calibration(client, live):
     table: dict[str, list[float]] = {}
     for category in ("relevant", "indirect", "irrelevant"):
         for q in QUERIES[category]:
-            hits = _search_raw(alpha, q)
+            hits = _search_raw(session_factory, alpha, q)
             refund = [h["score"] for h in hits if h["title"] == "refund_policy.pdf"]
             best = max(refund) if category != "irrelevant" else max((h["score"] for h in hits), default=0.0)
             table.setdefault(category, []).append(best)
             print(f"{category:<10} {best:.4f}  {q}")
     correct = 0
     for q, expected in QUERIES["similar"]:
-        hits = _search_raw(alpha, q)
+        hits = _search_raw(session_factory, alpha, q)
         top = hits[0]["title"] if hits else None
         correct += top == expected
         print(f"similar    {hits[0]['score'] if hits else 0:.4f}  top={top} expected={expected}  {q}")

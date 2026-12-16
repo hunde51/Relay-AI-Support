@@ -106,7 +106,7 @@ async def test_search_knowledge_default_threshold_is_configured_value():
     client, patches = _mock_index()
     with patches, _live():
         await search_knowledge(query="test", organization_id="org-1", db=MagicMock())
-    assert client.query_points.call_args.kwargs["score_threshold"] == settings.KNOWLEDGE_SCORE_THRESHOLD == 0.55
+    assert client.query_points.call_args.kwargs["score_threshold"] == settings.KNOWLEDGE_SCORE_THRESHOLD == 0.63
 
 
 @pytest.mark.asyncio
@@ -262,10 +262,11 @@ class TestEmbeddingConfig:
         assert settings.EMBEDDING_DIMENSIONS == 768
         assert settings.EMBEDDING_BATCH_SIZE == 64
         assert settings.KNOWLEDGE_CHUNK_SIZE == 800 and settings.KNOWLEDGE_CHUNK_OVERLAP == 120
-        assert settings.KNOWLEDGE_SCORE_THRESHOLD == 0.55
+        assert settings.KNOWLEDGE_SCORE_THRESHOLD == 0.63  # calibrated, doc 21 §10
         assert settings.KNOWLEDGE_CONTEXT_MAX_CHARS == 6000
         assert settings.KNOWLEDGE_MAX_PDF_PAGES == 500
         assert settings.LLM_MODEL == "gemini-flash-latest"
+        assert settings.LLM_REQUEST_TIMEOUT_SECONDS == 60.0
 
     @pytest.mark.parametrize("overrides", [
         {"EMBEDDING_PROVIDER": "openai"},
@@ -283,6 +284,8 @@ class TestEmbeddingConfig:
         {"KNOWLEDGE_MAX_PDF_PAGES": 0},
         {"KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO": 0.5},
         {"LLM_MODEL": "  "},
+        {"LLM_REQUEST_TIMEOUT_SECONDS": 0},
+        {"LLM_REQUEST_TIMEOUT_SECONDS": 601},
     ])
     def test_invalid_settings_are_rejected(self, overrides):
         from pydantic import ValidationError
@@ -505,3 +508,14 @@ class TestRenderAndValidate:
         assert len(records) == 1
         assert records[0].node == "classify_ticket" and records[0].response_length == 29
         assert "SECRET" not in caplog.text
+
+
+def test_llm_has_request_timeout_and_bounded_retries():
+    """Doc 21: a stalled Gemini call must not hang an AI run forever."""
+    from app.ai_engine.llm import LLM_MAX_ATTEMPTS, get_llm
+    from app.core.config import settings
+
+    llm = get_llm()
+    assert llm.timeout == settings.LLM_REQUEST_TIMEOUT_SECONDS == 60.0
+    assert llm.max_retries == LLM_MAX_ATTEMPTS == 2
+

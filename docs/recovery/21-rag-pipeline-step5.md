@@ -29,7 +29,7 @@ This step closes:
 | §5.4 embedding failures look like parse failures | `embedding_unavailable` (transient) vs `embedding_rejected` (config); `last_error_class` for operators |
 | §6.2 collection check on every query | none on the normal path; checked only when the query fails |
 | §7.2 no proof the organization filter reaches Qdrant | a recording Qdrant proxy asserts the organization condition on every `query_points`/`count`/`delete` |
-| §7.3 hardcoded 0.5 threshold | `KNOWLEDGE_SCORE_THRESHOLD` (0.55, provisional until calibrated), applied inside Qdrant |
+| §7.3 hardcoded 0.5 threshold | `KNOWLEDGE_SCORE_THRESHOLD`, calibrated to 0.63 against real Gemini scores (§10), applied inside Qdrant |
 | §7.4 filter passed through LangChain unverified | search calls `client.query_points` directly; LangChain store removed |
 | §9.2 no context budget | `build_context` with `KNOWLEDGE_CONTEXT_MAX_CHARS` |
 | §9.3 retrieved content treated as trusted (rated ❌) | system/user message split, escaped `<document>` blocks, code-enforced tool and approval rules |
@@ -47,7 +47,7 @@ chunk deduplication, HNSW tuning, Qdrant readiness check, a restore-old-version 
 | D3 | One Qdrant collection per signature: `kb_<model slug>_<dims>_<hash12>`. The old `knowledge_base` collection is legacy. |
 | D4 | DOCX support (python-docx) with archive-safety checks. |
 | D5 | `POST /documents/upload?ingest=true` starts processing at once; the default `false` keeps the old contract. |
-| D6 | `KNOWLEDGE_SCORE_THRESHOLD=0.55`, **provisional** until the live calibration runs (§10). |
+| D6 | `KNOWLEDGE_SCORE_THRESHOLD`: provisionally 0.55; the live calibration (§10) set it to **0.63**. |
 | D7 | Recursive character chunking, 800/120 characters, heading-first separators; the chunking signature is stored per build. |
 | D8 | `LLM_MODEL=gemini-flash-latest`; `llm_text()` reads string or list-shaped content. |
 | D9 | No new tables (4 nullable columns on `knowledge_ingestion_jobs`; everything else in JSON payloads). |
@@ -64,13 +64,14 @@ chunk deduplication, HNSW tuning, Qdrant readiness check, a restore-old-version 
 | `EMBEDDING_BATCH_SIZE` | 64 | 1–100 |
 | `EMBEDDING_REQUEST_TIMEOUT_SECONDS` | 60 | 1–600 (applied through google-genai `HttpOptions.timeout`) |
 | `KNOWLEDGE_CHUNK_SIZE` / `KNOWLEDGE_CHUNK_OVERLAP` | 800 / 120 | size 100–4000; overlap ≥ 0 and < size/2 |
-| `KNOWLEDGE_SCORE_THRESHOLD` | 0.55 | [0, 1) |
+| `KNOWLEDGE_SCORE_THRESHOLD` | 0.63 (calibrated, §10) | [0, 1) |
 | `KNOWLEDGE_CONTEXT_MAX_CHARS` | 6000 | ≥ 1000 |
 | `KNOWLEDGE_MAX_PDF_PAGES` | 500 | ≥ 1 |
 | `KNOWLEDGE_DOCX_MAX_ENTRIES` | 1000 | ≥ 1 |
 | `KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES` | 50 MB | ≥ 1 |
 | `KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO` | 100 | ≥ 1 |
 | `LLM_MODEL` | `gemini-flash-latest` | 1–200 characters |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | 60 | 1–600; per request, at most 2 attempts per call (`llm.LLM_MAX_ATTEMPTS`) |
 
 Changing any embedding field changes the signature. Changing the chunk size or overlap changes
 the chunking signature. §9 covers what happens next.
@@ -305,34 +306,64 @@ A chunking-only change needs no downtime: old builds stay searchable until they 
 
 ## 10. Threshold calibration
 
-**Status: NOT RUN.** It needs a real Gemini key and a Qdrant server
-(`RUN_LIVE_RAG=1 LIVE_GEMINI_API_KEY=… LIVE_QDRANT_URL=…
-venv/bin/python -m pytest -q -s tests/test_rag_live.py`).
+**Status: RUN on 2026-12-16** against `gemini-embedding-001`@768 and a throwaway Qdrant 1.13.6
+server. The run was repeated and gave identical scores. Command:
+`RUN_LIVE_RAG=1 LIVE_GEMINI_API_KEY=… LIVE_QDRANT_URL=… venv/bin/python -m pytest -q -s tests/test_rag_live.py`.
 
-`KNOWLEDGE_SCORE_THRESHOLD=0.55` stays **provisional**. Calibration is a release gate for
-production.
-
-The suite runs a labelled query set against a corpus of three similar documents (refund
-policy, return-shipping policy, warranty terms). There are ≥ 5 queries in each category:
-relevant, indirect paraphrase, irrelevant, and similar-document (scored by top-1 accuracy).
-
-It prints the following. Record the table here:
-- the minimum, maximum and mean of the best score per category;
-- the gap between the lowest relevant or indirect score and the highest irrelevant score;
-- the top-1 accuracy for similar-document queries;
-- the suggested threshold.
-
-**Rule:** choose the highest value that keeps 100% recall for relevant and indirect queries,
-provided irrelevant queries stay below it. If the distributions overlap, favour recall, rely on
-the "documents do not answer" path, and record the overlap.
+The query set runs against a corpus of three similar documents (refund policy PDF,
+return-shipping policy, warranty terms). It has 5 queries in each category: relevant, indirect
+paraphrase (no shared keywords), irrelevant, and similar-document (scored by top-1 accuracy).
+Each row below uses the best score of each query: against the refund policy for relevant and
+indirect queries, and against any document for irrelevant ones.
 
 | Category | min | max | mean |
 |---|---|---|---|
-| relevant | — | — | — |
-| indirect | — | — | — |
-| irrelevant | — | — | — |
-| similar-document top-1 | — | | |
-| chosen threshold | 0.55 (provisional) | | |
+| relevant (5) | 0.6826 | 0.7407 | 0.7067 |
+| indirect paraphrase (5) | 0.6398 | 0.6668 | 0.6551 |
+| irrelevant (5) | 0.5549 | 0.6278 | 0.5776 |
+| similar-document top-1 | **5/5** | | |
+| gap (lowest relevant/indirect − highest irrelevant) | **+0.0120** | | |
+
+**Rule:** the highest value that keeps 100% recall for relevant and indirect queries, provided
+irrelevant queries stay below it. The rule's maximum is 0.6398. **Chosen: 0.63.**
+- It sits inside the gap: everything relevant passes and nothing irrelevant does.
+- It deliberately keeps a little margin toward recall, because the gap is only 0.012 and the
+  sample is small. Answers that slip through are handled by the "documents do not answer" path.
+
+**Findings:**
+- `gemini-embedding-001` scores even unrelated text around 0.55–0.63. The provisional 0.55
+  would have let every irrelevant query through.
+- The distributions are close. Re-run the calibration on a larger, company-specific query set
+  before relying on the threshold for high-stakes answers, and whenever the embedding model or
+  descriptor changes.
+
+**Live retrieval across two companies** (`test_live_retrieval_two_companies`, real vectors, at
+0.63): **passed.**
+- Alpha's "Can I still get a refund after three weeks?" returns Alpha's refund policy, page 2
+  (score 0.6866).
+- Beta's search returns nothing from Alpha, and Alpha's delivery question returns nothing from
+  Beta.
+
+**Live AI run end to end** (`test_live_end_to_end_two_companies`): **blocked by quota.** The key
+has exhausted Google's free-tier daily limit for `gemini-flash-latest`
+(`GenerateRequestsPerDayPerProjectPerModel-FreeTier`, 429). The retry delay given was about
+11.4 h. Other Flash models return 404 for this key, and the model was not switched (D8).
+
+The attempt found a real problem: `get_llm()` had no timeout, and the library retried the 429
+six times with backoff, so the run hung for more than 10 minutes. Now
+`LLM_REQUEST_TIMEOUT_SECONDS=60` and 2 attempts bound each call, and the run fails cleanly in
+about 60 s instead. Re-run the test when the quota resets or on a paid key.
+
+**Server Qdrant check** (throwaway Qdrant 1.13.6, `ensure_collection`): **10/10.**
+- New collections get all 4 keyword payload indexes, with `metadata.organization_id` as
+  `is_tenant=True`.
+- An existing collection without indexes gets them created.
+- A dimension mismatch is refused.
+- The test collections were removed.
+
+Note: qdrant-client 1.18 warns that it is more than one minor version ahead of server 1.13.6.
+All operations used here worked. Aligning the versions (a newer server image, or pinning the
+client) is advisable.
 
 ## 11. Tests
 
@@ -360,7 +391,7 @@ the "documents do not answer" path, and record the overlap.
     high, only `search_knowledge` tool rows;
   - the tool guard;
   - the risk floor and the markers.
-- **`tests/test_rag_live.py`**: opt-in end to end plus calibration (skipped by default).
+- **`tests/test_rag_live.py`** (opt-in, skipped by default): live two-company retrieval, live AI run end to end, and the calibration.
 - **`tests/test_rag.py`**: config, signature, client, `ensure_collection` (including payload
   indexes on an existing collection), cross-collection delete, `llm_text`, `render_and_validate`,
   `query_points` search (threshold inside Qdrant, missing-collection fallback, positions,
@@ -392,6 +423,7 @@ The full suite was run with the same command and isolation as the baseline:
 | Baseline (`918462f`, stage 1) | 780 | 25 | 47 |
 | After stages 2–3 | 814 | 25 | 47 |
 | After all stages (venv now has `stripe==17.1.0`) | **890** | **0** | 49 (47 + the 2 opt-in live tests) |
+| After the live verification (threshold 0.63, LLM timeout, +1 live test) | **893** | **0** | 50 (47 + the 3 opt-in live tests) |
 
 The 25 baseline failures were all `tests/test_billing_rules.py`. The cause was the environment:
 `venv` lacked `stripe`. After `stripe==17.1.0` was installed into `venv` (with the user's
@@ -424,11 +456,25 @@ approval), that file passes 61/61. New failures compared with the baseline (`com
    (previously it ended the run as `no_action`), and an unknown risk counts as `high`.
 10. **`KnowledgeProcessingError(code, error_class=None)`** gained the optional operator-only
     class.
+11. **Threshold 0.63, not the rule's literal 0.6398.** The value is inside the measured gap and
+    keeps a margin toward recall (§10).
+12. **New setting `LLM_REQUEST_TIMEOUT_SECONDS` (60) and 2 LLM attempts.** The plan didn't
+    include these. The live run showed a stalled or quota-limited call hangs an AI run for more
+    than 10 minutes without them.
 
-## 14. Not done here (needs a go-ahead)
+## 14. Open items
 
-- **Live suite and calibration.** Not run, because they need real Gemini calls.
-- **Server Qdrant check.** Payload indexes, including the tenant index, have not been checked
-  on the docker Qdrant (1.13.6); local mode cannot create them.
+- **Live AI run end to end.** Blocked by the Gemini free-tier daily quota for
+  `gemini-flash-latest`. Re-run `tests/test_rag_live.py -k end_to_end` after the reset or with a
+  paid key.
 - **Search outage after deploy.** Every existing document becomes embedding-stale until
-  rebuilt. Follow §9.
+  rebuilt; follow §9. The dev database has no ingestion jobs.
+- **Embedding quota.** Rebuilds and searches use the embedding quota. On the free tier, plan the
+  rebuild rate (20 per maintenance tick) against the daily limit.
+- **Qdrant versions.** qdrant-client 1.18 vs server 1.13.6 (see §10).
+- **Empty AI-run error.** `ai_service.process_ai_run` stores `str(exc)`, which is empty for a
+  timeout, so a timed-out run shows an empty `error`. This is outside RAG and was left
+  unchanged.
+- **Out of scope for Step 5:** OCR, PII redaction before ingestion, re-ranking, cross-document
+  chunk deduplication, HNSW tuning, a Qdrant readiness check, and a restore-old-version
+  endpoint.

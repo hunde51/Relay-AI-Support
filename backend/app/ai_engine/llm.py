@@ -3,11 +3,18 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from app.core.config import require_gemini_api_key, settings
 
 
+# Attempts per call (the library's default is 6). With the per-request timeout, one call is
+# bounded to about LLM_MAX_ATTEMPTS x LLM_REQUEST_TIMEOUT_SECONDS.
+LLM_MAX_ATTEMPTS = 2
+
+
 def get_llm():
     return ChatGoogleGenerativeAI(
         model=settings.LLM_MODEL,
         google_api_key=require_gemini_api_key(),
         temperature=0.2,
+        timeout=float(getattr(settings, "LLM_REQUEST_TIMEOUT_SECONDS", 60.0)),
+        max_retries=LLM_MAX_ATTEMPTS,
     )
 
 

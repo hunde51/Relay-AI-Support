@@ -714,3 +714,16 @@ The user's instruction was "install stripe and finish the stages". `stripe==17.1
 - Backup `~/relayai_before_e9f0.dump` (48 tables), then `alembic upgrade head`: `d8e9f0a1b2c3 → e9f0a1b2c3d4`.
 - The 4 columns (nullable) and `ix_knowledge_ingestion_jobs_embedding_signature` are present.
 - The dev database has 0 ingestion jobs.
+
+### Live verification (2026-12-16, the user asked to finish everything about RAG)
+
+- **Throwaway Qdrant 1.13.6** (docker, port 6343, removed afterwards): `ensure_collection` passed 10/10 (payload and tenant indexes on new and existing collections, dimension refusal).
+- **Calibration** (real `gemini-embedding-001`), best score per query:
+  - relevant: 0.6826–0.7407;
+  - indirect: 0.6398–0.6668;
+  - irrelevant: 0.5549–0.6278;
+  - similar-document top-1: 5/5.
+
+  `KNOWLEDGE_SCORE_THRESHOLD` is set to **0.63**.
+- **Live two-company retrieval:** passed.
+- **Live AI run:** blocked by the free-tier daily quota for `gemini-flash-latest` (429). Added `LLM_REQUEST_TIMEOUT_SECONDS=60` and 2 attempts, because without them the run hung for more than 10 minutes.
