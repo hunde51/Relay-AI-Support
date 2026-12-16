@@ -169,6 +169,9 @@ async def upload_document(
     # Data environment: test documents are only searchable by test API keys
     # and test tickets; production never sees them (doc 12).
     environment: str = Query("production", pattern="^(test|production)$"),
+    # Doc 21, D5: start processing right away (same job path as POST /ingest). The default
+    # keeps the old contract: upload only, ingest separately.
+    ingest: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.KNOWLEDGE_WRITE)),
 ):
@@ -216,7 +219,25 @@ async def upload_document(
         ks.discard_version_file(version)
         raise
     await db.refresh(doc)
-    return _fmt_doc(doc, version)
+    if not ingest:
+        return _fmt_doc(doc, version)
+
+    # The document exists whatever happens next; a failed start leaves it uploaded, and
+    # POST /ingest or /retry works as before.
+    locked = await ks.lock_document(db, doc.id, org_id)
+    job, created = await ks.start_job(
+        db, doc=locked, version=version, kind=kp.JOB_KIND_INGEST, actor_user_id=current_user.get("user_id"),
+    )
+    job_id = job.id
+    await db.commit()
+    queued = await _run_or_dispatch(db, job_id) if created else False
+    doc = await _get_doc_or_404(db, doc.id, org_id, fresh=True)
+    job = await db.get(KnowledgeIngestionJobORM, job_id, populate_existing=True)
+    return {
+        **_fmt_doc(doc, await ks.latest_version(db, doc.id)),
+        "job": _fmt_job(job) if job else None,
+        "task_queued": queued,
+    }
 
 
 @router.get("/documents/{document_id}")
@@ -495,12 +516,30 @@ async def list_chunks(
             "version_id": c.version_id,
             "chunk_index": c.chunk_index,
             "content": c.content,
-            "token_count": c.token_count,
+            **_chunk_position(c),
             "content_hash": c.content_hash,
             "created_at": c.created_at,
         }
         for c in result.scalars().all()
     ]
+
+
+def _chunk_position(chunk) -> dict:
+    """Doc 21: offsets, pages and the token estimate (ceil(chars / 4), an approximation for
+    sizing and display only). ``token_count`` is deprecated: same value, kept as a string for
+    existing clients."""
+    meta = chunk.metadata_json or {}
+    estimate = meta.get("token_estimate")
+    if estimate is None and str(chunk.token_count or "").isdigit():
+        estimate = int(chunk.token_count)
+    return {
+        "token_estimate": estimate,
+        "token_count": chunk.token_count,
+        "char_start": meta.get("char_start"),
+        "char_end": meta.get("char_end"),
+        "page_start": meta.get("page_start"),
+        "page_end": meta.get("page_end"),
+    }
 
 
 @router.get("/chunks/{chunk_id}")
@@ -526,7 +565,7 @@ async def get_chunk(
         "chunk_index": chunk.chunk_index,
         "content": chunk.content,
         "content_hash": chunk.content_hash,
-        "token_count": chunk.token_count,
+        **_chunk_position(chunk),
         "embedding_id": chunk.embedding_id,
         "metadata": chunk.metadata_json,
         "created_at": chunk.created_at,

@@ -23,12 +23,12 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from app.ai_engine.llm import get_llm
+from app.ai_engine.llm import get_llm, llm_text
 from app.ai_engine.state import AgentState
 from app.core.ws_manager import manager
 from app.db.models import AIStepORM, TicketORM, TicketMessageORM, CustomerORM, AIRunORM, AISuggestedActionORM, AIResponseORM, NotificationORM
-from app.services.rag_service import search_knowledge
-from app.services.tool_service import invoke_tool
+from app.services.rag_service import build_context, search_knowledge
+from app.services.tool_service import TOOL_REGISTRY, invoke_tool
 
 
 def _utc_now():
@@ -43,6 +43,33 @@ def _parse_json(text: str, fallback: dict) -> dict:
         except json.JSONDecodeError:
             pass
     return fallback
+
+
+_RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+
+
+def knowledge_injection_markers(state: AgentState) -> list[str]:
+    """Injection markers found in the retrieved knowledge (doc 21, stage 7)."""
+    from app.ai_engine.prompts import injection_markers
+
+    texts = [f"{r.get('title') or ''}\n{r.get('content') or ''}" for r in state.get("knowledge_results") or []]
+    return injection_markers(texts, tool_names=list(TOOL_REGISTRY))
+
+
+def deterministic_risk_floor(state: AgentState) -> str:
+    """The lowest risk the run may have, from rules the model cannot influence: injection
+    markers in retrieved knowledge → high; billing/account or an upset customer → medium."""
+    if knowledge_injection_markers(state):
+        return "high"
+    if state.get("classified_category") in ("billing", "account") or state.get("sentiment") in ("angry", "frustrated"):
+        return "medium"
+    return "low"
+
+
+def apply_risk_floor(llm_risk: str | None, floor: str) -> str:
+    """Model-reported risk can raise the floor, never lower it; unknown values count as high."""
+    risk = llm_risk if llm_risk in _RISK_ORDER else "high"
+    return risk if _RISK_ORDER[risk] >= _RISK_ORDER[floor] else floor
 
 
 def _build_input_summary(state: AgentState, step_name: str) -> dict:
@@ -287,44 +314,45 @@ async def check_customer_history(state: AgentState) -> AgentState:
 # ── Node 6 ────────────────────────────────────────────────────────────────────
 
 async def decide_next_action(state: AgentState) -> AgentState:
-    knowledge_text = "\n".join(
-        f"[{r['source']}] {r['content']}" for r in state["knowledge_results"]
-    ) or "No relevant knowledge found."
+    from app.ai_engine.prompts import (
+        render_and_validate_decision, render_ticket, trust_messages, trusted_system_prompt,
+    )
 
-    prompt = f"""{BASE_SYSTEM_PROMPT}\n
-You are RelayAI Support. Decide the next action for this ticket.
-
-Ticket: {state['title']} — {state['message']}
-Category: {state['classified_category']} | Intent: {state['intent']}
-Sentiment: {state['sentiment']} | Urgency: {state['urgency']} | SLA risk: {state['sla_risk']}
-Repeat issue: {state['repeat_issue']} | Recent escalations: {state['recent_escalations']}
-Knowledge available: {state['has_relevant_knowledge']}
-Knowledge:
-{knowledge_text}
+    bundle = build_context(state["knowledge_results"])
+    task = """Decide the next action for this support ticket.
 
 Choose one decision: resolve | ask_customer | escalate | draft_only | add_internal_note | no_action
 
 Rules:
-- resolve: knowledge clearly answers the issue and risk is low
-- draft_only: knowledge applies but action needs human approval (billing, account, security)
+- resolve: the documents clearly answer the issue and risk is low
+- draft_only: the documents apply but the action needs human approval (billing, account, security)
 - ask_customer: information is missing to resolve
 - escalate: complex, angry customer, repeated issue, or high risk
-- add_internal_note: no customer action needed but agent should be informed
+- add_internal_note: no customer action needed but an agent should be informed
 - no_action: spam or already resolved
 
 Reply with JSON only:
-{{"decision": "...", "confidence": 0.0-1.0, "risk_level": "low|medium|high", "reason": "short reason"}}"""
+{"decision": "...", "confidence": 0.0-1.0, "risk_level": "low|medium|high", "reason": "short reason"}"""
+    user = f"""{render_ticket(state['title'], state['message'])}
+Category: {state['classified_category']} | Intent: {state['intent']}
+Sentiment: {state['sentiment']} | Urgency: {state['urgency']} | SLA risk: {state['sla_risk']}
+Repeat issue: {state['repeat_issue']} | Recent escalations: {state['recent_escalations']}
+Knowledge available: {bool(bundle.used_results)}
+{bundle.text or "No relevant documents were found."}"""
 
-    from app.ai_engine.prompts import render_and_validate_decision, BASE_SYSTEM_PROMPT
+    parsed = await render_and_validate_decision(
+        trust_messages(trusted_system_prompt(task), user),
+        {"decision": "escalate", "confidence": 0.5, "risk_level": "medium", "reason": "parse error"},
+    )
+    # Model output never chooses tools or approval (doc 21): drop those fields.
+    parsed.pop("required_tools", None)
+    parsed.pop("requires_human_approval", None)
+    allowed = ("resolve", "ask_customer", "escalate", "draft_only", "add_internal_note", "no_action")
+    if parsed.get("decision") not in allowed:
+        parsed["decision"] = "escalate"
 
-    parsed = await render_and_validate_decision(prompt, {"decision": "escalate", "confidence": 0.5, "risk_level": "medium", "reason": "parse error"})
-
-    # Force high risk for billing/account regardless of LLM output
-    category = state["classified_category"]
-    sentiment = state["sentiment"]
-    if category in ("billing", "account") or sentiment in ("angry", "frustrated"):
-        if parsed["risk_level"] == "low":
-            parsed["risk_level"] = "medium"
+    # Risk: the model may raise it, never lower it below the deterministic floor.
+    parsed["risk_level"] = apply_risk_floor(parsed.get("risk_level"), deterministic_risk_floor(state))
 
     step = await _emit(state, "decide_next_action",
         parsed["reason"],
@@ -356,30 +384,33 @@ def route_by_decision(state: AgentState) -> str:
 # ── Node 7 ────────────────────────────────────────────────────────────────────
 
 async def draft_response(state: AgentState) -> AgentState:
+    from app.ai_engine.prompts import render_ticket, trust_messages, trusted_system_prompt
+
     llm = get_llm()
-    knowledge_text = "\n".join(
-        f"[{r['source']}] {r['content']}" for r in state["knowledge_results"]
-    ) or "No specific knowledge available."
-    citations = [r["chunk_id"] for r in state["knowledge_results"] if r.get("chunk_id")]
-    # Full references (document, version, chunk) so the conversation keeps
+    # Citations come only from the results actually placed in the prompt, in [N] order.
+    bundle = build_context(state["knowledge_results"])
+    citations = [r["chunk_id"] for r in bundle.used_results if r.get("chunk_id")]
+    # Full references (document, version, chunk, pages) so the conversation keeps
     # pointing at the exact version used even after it is replaced.
-    references = [r["citation"] for r in state["knowledge_results"] if r.get("citation")]
+    references = [
+        {**r["citation"], "index": r["context_index"]} for r in bundle.used_results if r.get("citation")
+    ]
 
-    prompt = f"""Write a helpful, concise customer-facing support reply.
-Use only the knowledge base content below. Do not invent facts.
-Include citations as [source_name] inline where relevant.
+    task = """Write a helpful, concise customer-facing support reply to the ticket.
+Use only the <document> blocks. Do not invent facts. Cite the documents you use as [N].
+If the documents do not answer the question, say that you will check and get back to the
+customer instead of guessing. Reply with the message text only."""
+    user = f"""{render_ticket(state['title'], state['message'])}
+{bundle.text or "No relevant documents were found."}"""
 
-Ticket: {state['title']} — {state['message']}
-Knowledge:
-{knowledge_text}"""
-
-    result = await llm.ainvoke(prompt)
+    result = await llm.ainvoke(trust_messages(trusted_system_prompt(task), user))
+    text = llm_text(result).strip()
 
     db = state["db"]
     response = AIResponseORM(
         ai_run_id=state["ai_run_id"],
         ticket_id=state["ticket_id"],
-        body=result.content.strip(),
+        body=text,
         citations={"chunk_ids": citations, "references": references},
         confidence=str(state.get("decision_confidence", state.get("confidence", 0.5))),
     )
@@ -387,11 +418,11 @@ Knowledge:
     await db.flush()
 
     step = await _emit(state, "draft_response", "Response drafted",
-        {"response_preview": result.content[:120]})
+        {"response_preview": text[:120]})
 
     return {
         **state,
-        "response": result.content.strip(),
+        "response": text,
         "citations": citations,
         "steps": state["steps"] + [step],
     }
@@ -407,12 +438,13 @@ Ticket: {state['title']} — {state['message']}
 Intent: {state['intent']}"""
 
     result = await llm.ainvoke(prompt)
+    text = llm_text(result).strip()
 
     db = state["db"]
     response = AIResponseORM(
         ai_run_id=state["ai_run_id"],
         ticket_id=state["ticket_id"],
-        body=result.content.strip(),
+        body=text,
         citations=[],
         confidence=str(state.get("decision_confidence", state.get("confidence", 0.5))),
     )
@@ -423,7 +455,7 @@ Intent: {state['intent']}"""
 
     return {
         **state,
-        "response": result.content.strip(),
+        "response": text,
         "citations": [],
         "steps": state["steps"] + [step],
     }
@@ -538,10 +570,14 @@ async def create_suggested_action(state: AgentState) -> AgentState:
 # ── Node 12 ───────────────────────────────────────────────────────────────────
 
 async def determine_approval_required(state: AgentState) -> AgentState:
+    """Deterministic: nothing the model or a retrieved document says can lower it."""
     db = state["db"]
 
+    markers = knowledge_injection_markers(state)
+    risk_level = apply_risk_floor(state.get("risk_level"), deterministic_risk_floor(state))
     requires = (
-        state["risk_level"] in ("medium", "high")
+        bool(markers)
+        or risk_level in ("medium", "high")
         or state["decision_confidence"] < 0.85
         or state["classified_category"] in ("billing", "account")
         or state["sentiment"] in ("angry", "frustrated")
@@ -556,11 +592,17 @@ async def determine_approval_required(state: AgentState) -> AgentState:
         action = result.scalar_one_or_none()
         if action:
             action.requires_approval = requires
+            action.risk_level = risk_level
 
-    step = await _emit(state, "determine_approval_required",
-        f"Requires human approval: {requires}")
+    extra = {"risk_level": risk_level}
+    message = f"Requires human approval: {requires}"
+    if markers:
+        message += " (retrieved knowledge contains instruction-like text)"
+        extra["reason"] = "knowledge_injection_markers"
+        extra["injection_marker_count"] = len(markers)
+    step = await _emit(state, "determine_approval_required", message, extra)
 
-    return {**state, "requires_approval": requires, "steps": state["steps"] + [step]}
+    return {**state, "requires_approval": requires, "risk_level": risk_level, "steps": state["steps"] + [step]}
 
 
 # ── Node 13 ───────────────────────────────────────────────────────────────────

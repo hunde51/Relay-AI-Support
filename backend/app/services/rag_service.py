@@ -7,25 +7,36 @@ the embedding provider and Qdrant. Every failure is raised as a classified
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import html
+import io
 import logging
+import math
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai_engine.vector_store import COLLECTION_NAME, get_embeddings, get_qdrant_client, get_vector_store
+from app.ai_engine.vector_store import (
+    collection_name,
+    embedding_signature,
+    ensure_collection,
+    get_embeddings,
+    get_qdrant_client,
+    knowledge_collections,
+)
 from app.core import knowledge_policy as kp
 from app.core.knowledge_policy import KnowledgeProcessingError
 
 logger = logging.getLogger(__name__)
 
 DOCS_DIR = Path(__file__).parents[1] / "ai_engine" / "sample_docs"
-splitter = RecursiveCharacterTextSplitter(chunk_size=kp.CHUNK_SIZE, chunk_overlap=kp.CHUNK_OVERLAP)
 
 
 # langchain_qdrant stores Document.metadata under this payload key, so payload
@@ -74,22 +85,9 @@ def _content_hash(text: str) -> str:
 
 
 def get_index():
-    """(client, collection) used for writes and deletes. Patched in tests."""
-    return get_qdrant_client(), COLLECTION_NAME
-
-
-def _ensure_collection(client, collection: str, size: int) -> None:
-    from qdrant_client.models import Distance, PayloadSchemaType, VectorParams
-
-    existing = {c.name for c in client.get_collections().collections}
-    if collection in existing:
-        return
-    client.create_collection(collection_name=collection, vectors_config=VectorParams(size=size, distance=Distance.COSINE))
-    for field in ("organization_id", "document_id", "index_id", "environment"):
-        try:
-            client.create_payload_index(collection, f"{_META}{field}", field_schema=PayloadSchemaType.KEYWORD)
-        except Exception:  # local mode has no payload indexes; harmless
-            pass
+    """(client, collection) used for writes: the current embedding signature's collection
+    (doc 21, D3). Patched in tests."""
+    return get_qdrant_client(), collection_name()
 
 
 # ── Extraction ───────────────────────────────────────────────────────────────
@@ -100,8 +98,110 @@ _SPACES = re.compile(r"[ \t ]+")
 _BLANK_LINES = re.compile(r"\n{3,}")
 
 
-def extract_text(storage_path: str | None, content_type: str | None = None) -> str:
-    """Read the stored file's text. Raises ``KnowledgeProcessingError``."""
+@dataclass(frozen=True)
+class Segment:
+    """A run of extracted text and the page it came from (``None`` when the format has no
+    reliable pages: TXT, MD, DOCX)."""
+
+    text: str
+    page: int | None = None
+
+
+_PDF_ENCRYPTION_ERRORS = ("PDFPasswordIncorrect", "PDFEncryptionError")
+
+
+def _is_pdf_encryption_error(exc: BaseException) -> bool:
+    """Walk the cause/context chain (and wrapped arguments: pdfplumber wraps pdfminer errors in
+    ``PdfminerException(original)``) looking for pdfminer's encryption errors."""
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if type(e).__name__ in _PDF_ENCRYPTION_ERRORS:
+            return True
+        stack.extend(x for x in (e.__cause__, e.__context__) if x is not None)
+        stack.extend(a for a in getattr(e, "args", ()) if isinstance(a, BaseException))
+    return False
+
+
+def _pdf_segments(path: Path) -> list[Segment]:
+    from app.core.config import settings
+
+    max_pages = int(getattr(settings, "KNOWLEDGE_MAX_PDF_PAGES", 500))
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(str(path)) as pdf:
+            if len(pdf.pages) > max_pages:
+                raise KnowledgeProcessingError("document_too_large")
+            return [Segment(page.extract_text() or "", number) for number, page in enumerate(pdf.pages, 1)]
+    except KnowledgeProcessingError:
+        raise
+    except Exception as exc:
+        if _is_pdf_encryption_error(exc):
+            logger.warning("knowledge.extract.pdf_encrypted")
+            raise KnowledgeProcessingError("encrypted_document") from None
+        logger.exception("knowledge.extract.pdf_failed")
+        raise KnowledgeProcessingError("extraction_failed") from None
+
+
+def _docx_heading_level(paragraph) -> int:
+    name = (getattr(paragraph.style, "name", "") or "").strip().lower()
+    if name == "title":
+        return 1
+    if name.startswith("heading"):
+        digits = name[len("heading"):].strip()
+        return max(1, min(int(digits), 6)) if digits.isdigit() else 1
+    return 0
+
+
+def _docx_segments(path: Path) -> list[Segment]:
+    """Paragraphs and table cells in body order; headings get ``#`` by level so the chunker can
+    split on them. One segment: DOCX has no reliable page numbers."""
+    from app.services.storage_service import docx_archive_problem
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        logger.exception("knowledge.extract.read_failed")
+        raise KnowledgeProcessingError("extraction_failed") from None
+    if docx_archive_problem(data):  # defence in depth for files stored before the upload rules
+        logger.warning("knowledge.extract.docx_rejected")
+        raise KnowledgeProcessingError("unsupported_format")
+    try:
+        import docx
+        from docx.table import Table
+
+        document = docx.Document(io.BytesIO(data))
+        blocks: list[str] = []
+        for item in document.iter_inner_content():
+            if isinstance(item, Table):
+                seen_cells: set[int] = set()
+                for row in item.rows:
+                    for cell in row.cells:
+                        if id(cell._tc) in seen_cells:  # merged cells repeat the same element
+                            continue
+                        seen_cells.add(id(cell._tc))
+                        text = cell.text.strip()
+                        if text:
+                            blocks.append(text)
+                continue
+            text = item.text.strip()
+            if not text:
+                continue
+            level = _docx_heading_level(item)
+            blocks.append(f"{'#' * level} {text}" if level else text)
+        return [Segment("\n\n".join(blocks), None)]
+    except Exception:
+        logger.exception("knowledge.extract.docx_failed")
+        raise KnowledgeProcessingError("extraction_failed") from None
+
+
+def extract_segments(storage_path: str | None, content_type: str | None = None) -> list[Segment]:
+    """Read the stored file as page-tagged segments. Raises ``KnowledgeProcessingError``."""
     if not storage_path:
         raise KnowledgeProcessingError("extraction_failed")
     path = Path(storage_path)
@@ -111,24 +211,21 @@ def extract_text(storage_path: str | None, content_type: str | None = None) -> s
 
     ext = path.suffix.lower()
     if ext == ".pdf" or (content_type or "").startswith("application/pdf"):
-        try:
-            import pdfplumber
-
-            parts = []
-            with pdfplumber.open(str(path)) as pdf:
-                for page in pdf.pages:
-                    parts.append(page.extract_text() or "")
-            return "\n".join(parts)
-        except Exception:
-            logger.exception("knowledge.extract.pdf_failed")
-            raise KnowledgeProcessingError("extraction_failed") from None
+        return _pdf_segments(path)
+    if ext == ".docx":
+        return _docx_segments(path)
     if ext in (".txt", ".md", ""):
         try:
-            return path.read_bytes().decode("utf-8", errors="replace")
+            return [Segment(path.read_bytes().decode("utf-8", errors="replace"), None)]
         except OSError:
             logger.exception("knowledge.extract.read_failed")
             raise KnowledgeProcessingError("extraction_failed") from None
     raise KnowledgeProcessingError("unsupported_format")
+
+
+def extract_text(storage_path: str | None, content_type: str | None = None) -> str:
+    """The stored file's text (segments joined). Raises ``KnowledgeProcessingError``."""
+    return "\n".join(seg.text for seg in extract_segments(storage_path, content_type))
 
 
 def normalize_text(text: str) -> str:
@@ -144,9 +241,87 @@ def is_meaningful(text: str) -> bool:
     return sum(1 for ch in text if ch.isalnum()) >= kp.MIN_MEANINGFUL_CHARS
 
 
-def split_chunks(text: str) -> list[str]:
-    """Normalized text → chunks that each contain meaningful text."""
-    return [c.strip() for c in splitter.split_text(text) if c.strip() and is_meaningful(c)]
+# ── Chunking (doc 21, stage 5) ───────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class ChunkDraft:
+    """One chunk of a build. ``char_start``/``char_end`` are half-open ``[start, end)`` offsets
+    in Unicode code points into the build's canonical text, global to the document, so
+    ``canonical[char_start:char_end] == text``. Pages are separate: ``page_start``/``page_end``
+    are the first and last page the chunk overlaps (``None`` for formats without pages)."""
+
+    index: int
+    text: str
+    char_start: int
+    char_end: int
+    page_start: int | None
+    page_end: int | None
+    token_estimate: int
+    content_hash: str
+
+
+def canonical_text(segments: list[Segment]) -> tuple[str, list[tuple[int | None, int, int]]]:
+    """Normalize each segment, drop empty ones, join with ``"\n\n"``.
+
+    Returns the canonical text and the page map ``[(page, start, end)]`` of each segment's
+    range. The joiners belong to no page.
+    """
+    parts: list[str] = []
+    page_map: list[tuple[int | None, int, int]] = []
+    cursor = 0
+    for segment in segments:
+        text = normalize_text(segment.text)
+        if not text:
+            continue
+        if parts:
+            cursor += len(kp.SEGMENT_JOINER)
+        page_map.append((segment.page, cursor, cursor + len(text)))
+        parts.append(text)
+        cursor += len(text)
+    return kp.SEGMENT_JOINER.join(parts), page_map
+
+
+def _pages_for(page_map: list[tuple[int | None, int, int]], start: int, end: int) -> tuple[int | None, int | None]:
+    pages = [page for page, s, e in page_map if page is not None and s < end and e > start]
+    return (min(pages), max(pages)) if pages else (None, None)
+
+
+def build_chunks(segments: list[Segment], cfg: kp.ChunkingConfig) -> tuple[str, list[ChunkDraft]]:
+    """Segments → (sha256 of the canonical text, chunks). Pure and deterministic: no
+    randomness, clock or I/O; a new splitter is built from ``cfg`` on every call."""
+    text, page_map = canonical_text(segments)
+    canonical_sha = hashlib.sha256(text.encode()).hexdigest()
+    if not text:
+        return canonical_sha, []
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=cfg.size,
+        chunk_overlap=cfg.overlap,
+        separators=list(cfg.separators),
+        keep_separator=True,
+        strip_whitespace=True,
+    )
+    drafts: list[ChunkDraft] = []
+    cursor = 0
+    for piece in splitter.split_text(text):
+        if not piece:
+            continue
+        # Forward-only search: with overlap a chunk starts before the previous one ends, and a
+        # repeated paragraph must map to its next occurrence, not the first one.
+        start = text.find(piece, cursor)
+        if start < 0:
+            raise RuntimeError("chunk not found in canonical text")
+        end = start + len(piece)
+        cursor = start + 1
+        if not is_meaningful(piece):
+            continue
+        assert text[start:end] == piece
+        page_start, page_end = _pages_for(page_map, start, end)
+        drafts.append(ChunkDraft(
+            index=len(drafts), text=piece, char_start=start, char_end=end,
+            page_start=page_start, page_end=page_end,
+            token_estimate=kp.token_estimate(piece), content_hash=_content_hash(piece),
+        ))
+    return canonical_sha, drafts
 
 
 # ── Vector index ─────────────────────────────────────────────────────────────
@@ -156,28 +331,90 @@ def point_id(chunk_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"relayai:chunk:{chunk_id}"))
 
 
-def index_chunks(chunks: list[tuple[str, str, dict]]) -> None:
-    """Embed and upsert ``(chunk_id, text, metadata)`` tuples.
+# Status codes of the embedding provider (google-genai ``APIError.code``).
+_REJECTED_STATUS = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found"}
 
-    Raises ``embedding_unavailable`` or ``indexing_unavailable``.
+
+def classify_embedding_error(exc: BaseException) -> tuple[str, str]:
+    """(error code, operator error class) for an embedding failure (doc 21, stage 6).
+
+    Walks ``__cause__``/``__context__`` (langchain wraps google-genai 4xx errors) to the
+    provider's status code. 429, 5xx, timeouts and connection errors are transient
+    (``embedding_unavailable``, retried by the existing backoff); 400/401/403/404 are
+    ``embedding_rejected`` (not retried automatically). Anything unknown is transient,
+    bounded by the existing retry limit.
     """
-    if not chunks:
-        return
-    texts = [text for _, text, _ in chunks]
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        code = getattr(e, "code", None)
+        if isinstance(code, int) and type(e).__module__.startswith("google"):
+            if code == 429:
+                return "embedding_unavailable", "rate_limited"
+            if code >= 500:
+                return "embedding_unavailable", "server_error"
+            if code in _REJECTED_STATUS:
+                return "embedding_rejected", _REJECTED_STATUS[code]
+        name = type(e).__name__
+        if isinstance(e, TimeoutError) or "Timeout" in name:
+            return "embedding_unavailable", "timeout"
+        if isinstance(e, ConnectionError) or name in ("ConnectError", "NetworkError", "RemoteProtocolError"):
+            return "embedding_unavailable", "connection"
+        e = e.__cause__ or e.__context__
+    return "embedding_unavailable", "unknown"
+
+
+def validate_vectors(vectors, expected: int, dims: int) -> list[list[float]]:
+    """Every response must have one finite, non-zero vector of ``dims`` floats per input.
+    Anything else is ``embedding_unavailable``: nothing from the batch is used."""
+    def bad(reason: str):
+        logger.error("knowledge.embedding.invalid_response", extra={"reason": reason, "expected": expected})
+        raise KnowledgeProcessingError("embedding_unavailable", "invalid_response")
+
+    if not isinstance(vectors, (list, tuple)) or len(vectors) != expected:
+        bad("count")
+    out: list[list[float]] = []
+    for vec in vectors:
+        try:
+            values = [float(x) for x in vec]
+        except (TypeError, ValueError):
+            bad("type")
+        if len(values) != dims:
+            bad("dimensions")
+        if not all(math.isfinite(x) for x in values):
+            bad("non_finite")
+        if math.sqrt(sum(x * x for x in values)) <= 0:
+            bad("zero_norm")
+        out.append(values)
+    return out
+
+
+def expected_dimensions() -> int:
+    from app.core.config import settings
+
+    return int(settings.EMBEDDING_DIMENSIONS)
+
+
+def embed_documents(texts: list[str]) -> list[list[float]]:
+    """Embed one batch (document task type) and validate the response."""
     try:
         vectors = get_embeddings().embed_documents(texts)
-    except Exception:
-        logger.exception("knowledge.embedding.failed", extra={"chunks": len(texts)})
-        raise KnowledgeProcessingError("embedding_unavailable") from None
-    if len(vectors) != len(texts) or any(not v for v in vectors):
-        logger.error("knowledge.embedding.incomplete", extra={"expected": len(texts), "got": len(vectors)})
-        raise KnowledgeProcessingError("embedding_unavailable")
+    except Exception as exc:
+        code, error_class = classify_embedding_error(exc)
+        log = logger.error if code == "embedding_rejected" else logger.warning
+        log("knowledge.embedding.failed", extra={"chunks": len(texts), "error_class": error_class})
+        raise KnowledgeProcessingError(code, error_class) from None
+    return validate_vectors(vectors, len(texts), expected_dimensions())
 
+
+def upsert_points(chunks: list[tuple[str, str, dict]], vectors: list[list[float]]) -> None:
+    """Upsert one embedded batch into the current collection. Raises ``indexing_unavailable``."""
     from qdrant_client.models import PointStruct
 
     try:
         client, collection = get_index()
-        _ensure_collection(client, collection, len(vectors[0]))
+        ensure_collection(client, collection, len(vectors[0]))
         points = [
             PointStruct(id=point_id(cid), vector=list(vec), payload={_CONTENT_KEY: text, _METADATA_KEY: meta})
             for (cid, text, meta), vec in zip(chunks, vectors)
@@ -187,6 +424,28 @@ def index_chunks(chunks: list[tuple[str, str, dict]]) -> None:
     except Exception:
         logger.exception("knowledge.index.upsert_failed", extra={"chunks": len(chunks)})
         raise KnowledgeProcessingError("indexing_unavailable") from None
+
+
+def index_chunks(chunks: list[tuple[str, str, dict]]) -> None:
+    """Embed and upsert ``(chunk_id, text, metadata)`` tuples in one call (kept for callers
+    outside the ingestion job; the job embeds batch by batch)."""
+    if not chunks:
+        return
+    vectors = embed_documents([text for _, text, _ in chunks])
+    upsert_points(chunks, vectors)
+
+
+def count_build(organization_id: str, document_id: str, index_id: str) -> int:
+    """Exact number of points of one build in the current collection (organization-scoped)."""
+    from qdrant_client.models import Filter
+
+    client, collection = get_index()
+    flt = Filter(must=[
+        _meta_condition("organization_id", organization_id),
+        _meta_condition("document_id", document_id),
+        _meta_condition("index_id", index_id),
+    ])
+    return client.count(collection_name=collection, count_filter=flt, exact=True).count
 
 
 def delete_vectors(
@@ -216,11 +475,15 @@ def delete_vectors(
     elif index_id:
         must.append(_meta_condition("index_id", index_id))
 
+    # A build's points may be in any knowledge collection (current or older embedding
+    # signature, or the pre-doc-21 ``knowledge_base``), so delete from each one that exists.
     client, collection = get_index()
-    existing = {c.name for c in client.get_collections().collections}
-    if collection not in existing:
-        return  # nothing was ever indexed
-    client.delete(collection_name=collection, points_selector=FilterSelector(filter=Filter(must=must)), wait=True)
+    names = knowledge_collections(client)
+    if collection not in names and client.collection_exists(collection):
+        names.append(collection)
+    selector = FilterSelector(filter=Filter(must=must))
+    for name in names:
+        client.delete(collection_name=name, points_selector=selector, wait=True)
 
 
 async def delete_document_vectors(document_id: str, organization_id: str) -> None:
@@ -235,22 +498,32 @@ async def live_indexes(
     organization_id: str,
     environment: str,
     source_id: str | None = None,
+    *,
+    signature: str | None = None,
 ) -> dict[str, dict]:
     """Searchable index builds: the live build of each active version.
 
     Only documents with status ``ingested`` in an active organization count,
     so ``deleting``/``deleted``/``failed``/``empty_content`` documents and
     superseded versions or stale builds are never returned.
-    Keys are index ids (legacy builds: ``legacy:<version_id>``).
+
+    Doc 21: only builds made with the current embedding signature count. Their vectors are the
+    only ones comparable with the query embedding; legacy (``legacy:*``), old-signature and
+    unsigned builds stay out until ``queue_stale_rebuilds`` replaces them. Keys are index ids.
     """
-    from app.models.knowledge import KnowledgeDocumentORM, KnowledgeDocumentVersionORM, KnowledgeSourceORM
+    from app.models.knowledge import (
+        KnowledgeDocumentORM, KnowledgeDocumentVersionORM, KnowledgeIngestionJobORM, KnowledgeSourceORM,
+    )
     from app.models.org import OrganizationORM
 
     D, V, S, O = KnowledgeDocumentORM, KnowledgeDocumentVersionORM, KnowledgeSourceORM, OrganizationORM
+    J = KnowledgeIngestionJobORM
+    signature = signature or embedding_signature()
     q = (
         select(V.indexed_job_id, V.id, V.version_number, D.id, D.title, D.source_id, S.name)
         .join(V, V.id == D.active_version_id)
         .join(O, O.id == D.organization_id)
+        .join(J, J.id == V.indexed_job_id)
         .outerjoin(S, S.id == D.source_id)
         .where(
             D.organization_id == organization_id,
@@ -259,6 +532,8 @@ async def live_indexes(
             O.status == "active",
             V.organization_id == organization_id,
             V.indexed_job_id.is_not(None),
+            J.organization_id == organization_id,
+            J.embedding_signature == signature,
         )
     )
     if source_id:
@@ -272,12 +547,36 @@ async def live_indexes(
     return out
 
 
+def embed_query(query: str) -> list[float]:
+    """Query embedding (``RETRIEVAL_QUERY`` task type). Raises like the provider does."""
+    return get_embeddings().embed_query(query)
+
+
+def _query_points(client, collection: str, vector: list[float], flt, limit: int, threshold: float):
+    """Search the current collection. No existence check on the normal path: when the query
+    fails, a missing collection means "nothing indexed yet" (``[]``); anything else re-raises
+    (the API turns it into 503 ``search_unavailable``)."""
+    try:
+        return client.query_points(
+            collection_name=collection, query=vector, query_filter=flt, limit=limit,
+            score_threshold=threshold, with_payload=True,
+        ).points
+    except Exception:
+        try:
+            exists = client.collection_exists(collection)
+        except Exception:
+            exists = True
+        if not exists:
+            return []
+        raise
+
+
 async def search_knowledge(
     query: str,
     top_k: int = kp.TOP_K_DEFAULT,
     organization_id: str | None = None,
     source_filter: str | None = None,
-    score_threshold: float = 0.5,
+    score_threshold: float | None = None,
     environment: str = "production",
     *,
     db: AsyncSession | None = None,
@@ -287,8 +586,10 @@ async def search_knowledge(
 
     organization_id is REQUIRED. A missing org_id raises ValueError instead of
     silently searching across all tenants (critical multi-tenancy guard).
-    Only the live index of each searchable document's active version is
-    searched (doc 13). Results carry document, version and chunk ids.
+    Only the live index of each searchable document's active version, built with the current
+    embedding signature, is searched (doc 13, doc 21). Results carry document, version, chunk,
+    page and offset ids. ``score_threshold`` defaults to ``KNOWLEDGE_SCORE_THRESHOLD`` and is
+    applied inside Qdrant.
     """
     if not organization_id:
         # Never allow an unscoped search — this would leak every org's knowledge.
@@ -302,6 +603,10 @@ async def search_knowledge(
     top_k = kp.validate_top_k(top_k)
     if source_filter is not None:
         source_filter = str(source_filter).strip()[: kp.SOURCE_FILTER_MAX_CHARS] or None
+    if score_threshold is None:
+        from app.core.config import settings
+
+        score_threshold = float(settings.KNOWLEDGE_SCORE_THRESHOLD)
 
     if db is None:
         from app.db.database import SessionLocal
@@ -316,25 +621,22 @@ async def search_knowledge(
     from qdrant_client.models import Filter
 
     base = environment_filter(organization_id, environment)
-    builds = [k for k in live if not kp.is_legacy_index(k)]
-    legacy = {v["document_id"]: v for k, v in live.items() if kp.is_legacy_index(k)}
-    legacy_docs = list(legacy)
-    should = []
-    if builds:
-        should.append(_meta_any("index_id", builds))
-    if legacy_docs:
-        should.append(Filter(must=[_meta_any("document_id", legacy_docs), _meta_missing("index_id")]))
-    must = list(base.must or [])
+    must = list(base.must or []) + [_meta_any("index_id", list(live))]
     if source_filter:
         must.append(_meta_condition("source", source_filter))
-    flt = Filter(must=must, must_not=base.must_not, should=should)
+    flt = Filter(must=must, must_not=base.must_not)
 
-    store = get_vector_store()
-    raw = store.similarity_search_with_score(query, k=top_k, filter=flt)
+    vector = await asyncio.to_thread(embed_query, query)
+    client, collection = get_index()
+    points = await asyncio.to_thread(_query_points, client, collection, vector, flt, top_k, score_threshold)
 
     results = []
-    for doc, score in raw:
-        meta = doc.metadata or {}
+    seen_hashes: set[str] = set()
+    for point in points:
+        payload = point.payload or {}
+        meta = payload.get(_METADATA_KEY) or {}
+        content = payload.get(_CONTENT_KEY) or ""
+        score = float(point.score)
         if score < score_threshold:
             continue
         # Defence in depth: re-check tenant, environment and liveness.
@@ -342,11 +644,16 @@ async def search_knowledge(
             continue
         if (meta.get("environment") or "production") != environment:
             continue
-        idx = meta.get("index_id")
-        info = live.get(idx) if idx else legacy.get(meta.get("document_id"))
+        info = live.get(meta.get("index_id"))
         if not info or info["document_id"] != meta.get("document_id"):
             continue
+        # The same text twice (e.g. a repeated paragraph) adds nothing to the context.
+        digest = meta.get("content_hash") or _content_hash(content)
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
         source = meta.get("source") or info["source_name"] or info["title"]
+        position = {k: meta.get(k) for k in ("page_start", "page_end", "char_start", "char_end")}
         results.append({
             "chunk_id": meta.get("chunk_id"),
             "document_id": info["document_id"],
@@ -356,13 +663,106 @@ async def search_knowledge(
             "source": source,
             "source_id": info["source_id"],
             "chunk_index": meta.get("chunk_index"),
-            "content": kp.truncate_result(doc.page_content),
-            "score": round(float(score), 4),
+            **position,
+            "content_hash": digest,
+            "content": kp.truncate_result(content),
+            "score": round(score, 4),
             "citation": {
                 "document_id": info["document_id"],
                 "version_id": info["version_id"],
                 "chunk_id": meta.get("chunk_id"),
                 "source": source,
+                **position,
             },
         })
     return results
+
+
+# ── Context construction (doc 21, stage 7) ───────────────────────────────────
+
+@dataclass(frozen=True)
+class ContextBundle:
+    """Escaped ``<document>`` blocks for the prompt and the results they contain, in order:
+    ``[N]`` in the text is ``used_results[N-1]``. Only ``used_results`` may be cited."""
+
+    text: str
+    used_results: list[dict]
+
+
+_ELLIPSIS = " […]"
+_SENTENCE_END = re.compile(r"[.!?。](?=\s|$)")
+
+
+def _pages_attr(result: dict) -> str:
+    start, end = result.get("page_start"), result.get("page_end")
+    if start is None:
+        return ""
+    return str(start) if end in (None, start) else f"{start}-{end}"
+
+
+def _render_block(number: int, result: dict, content: str) -> str:
+    title = html.escape(str(result.get("title") or result.get("source") or ""), quote=True)
+    pages = html.escape(_pages_attr(result), quote=True)
+    body = html.escape(content, quote=False)
+    return f'<document index="{number}" title="{title}" pages="{pages}">{body}</document>'
+
+
+def _truncate_to_fit(number: int, result: dict, budget: int) -> str | None:
+    """The longest prefix of the content, cut at a sentence end (else whitespace), whose
+    rendered block plus `` […]`` fits ``budget``. Cuts happen on raw text, before escaping,
+    so an entity is never split."""
+    content = result.get("content") or ""
+    overhead = len(_render_block(number, result, _ELLIPSIS))
+    room = budget - overhead
+    if room <= 0:
+        return None
+    # Escaping only grows text: shrink the raw prefix until its escaped form fits.
+    cut = min(len(content), room)
+    while cut > 0 and len(html.escape(content[:cut], quote=False)) > room:
+        cut -= max(1, (len(html.escape(content[:cut], quote=False)) - room))
+    if cut <= 0:
+        return None
+    prefix = content[:cut]
+    ends = [m.end() for m in _SENTENCE_END.finditer(prefix)]
+    if ends:
+        prefix = prefix[:ends[-1]]
+    elif cut < len(content):
+        space = prefix.rfind(" ")
+        if space > 0:
+            prefix = prefix[:space]
+    prefix = prefix.rstrip()
+    if not prefix:
+        return None
+    return _render_block(number, result, prefix + _ELLIPSIS)
+
+
+def build_context(results: list[dict], max_chars: int | None = None) -> ContextBundle:
+    """Render retrieved results for the prompt within ``max_chars`` (rendered and escaped
+    characters, wrappers included). Results are taken in score order; a block that fits is
+    included; an oversized first block is truncated (marked ``truncated``); a later block that
+    does not fit is skipped and smaller ones after it are still considered. Numbers are
+    assigned in inclusion order from 1, so they never have gaps."""
+    if max_chars is None:
+        from app.core.config import settings
+
+        max_chars = int(settings.KNOWLEDGE_CONTEXT_MAX_CHARS)
+    ordered = sorted(results, key=lambda r: float(r.get("score") or 0.0), reverse=True)
+    blocks: list[str] = []
+    used: list[dict] = []
+    total = 0
+    for result in ordered:
+        number = len(used) + 1
+        sep = 1 if blocks else 0  # "\n" between blocks
+        block = _render_block(number, result, result.get("content") or "")
+        if total + sep + len(block) <= max_chars:
+            blocks.append(block)
+            used.append({**result, "context_index": number, "truncated": False})
+            total += sep + len(block)
+            continue
+        if not used:
+            truncated = _truncate_to_fit(number, result, max_chars)
+            if truncated is not None:
+                blocks.append(truncated)
+                used.append({**result, "context_index": number, "truncated": True})
+                total += len(truncated)
+    return ContextBundle("\n".join(blocks), used)

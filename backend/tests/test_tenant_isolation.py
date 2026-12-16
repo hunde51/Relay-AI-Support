@@ -173,11 +173,11 @@ async def test_unscoped_rag_search_raises():
 
     from app.services.rag_service import search_knowledge
 
-    mock_store = MagicMock()
-    with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+    mock_client = MagicMock()
+    with patch("app.services.rag_service.get_index", return_value=(mock_client, "kb_test")):
         with pytest.raises(ValueError):
             await search_knowledge(query="anything")
-    mock_store.similarity_search_with_score.assert_not_called()
+    mock_client.query_points.assert_not_called()
 
 
 # ══════════════════════════════════════════════════════════════════════════════

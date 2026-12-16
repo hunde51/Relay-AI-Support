@@ -34,8 +34,13 @@ export const Route = createFileRoute("/_app/knowledge-base")({
 
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
-const ALLOWED_TYPES = ["text/plain", "text/markdown", "application/pdf"];
-const ALLOWED_EXT = [".txt", ".md", ".pdf"];
+const ALLOWED_TYPES = [
+  "text/plain",
+  "text/markdown",
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+];
+const ALLOWED_EXT = [".txt", ".md", ".pdf", ".docx"];
 
 function validFile(file: File): boolean {
   const ext = "." + (file.name.split(".").pop() ?? "").toLowerCase();
@@ -103,7 +108,8 @@ function KB() {
     const form = new FormData();
     form.append("file", file);
     try {
-      const res = await authFetch(`${BASE}/knowledge/documents/upload`, {
+      // Doc 21: upload and start processing in one request.
+      const res = await authFetch(`${BASE}/knowledge/documents/upload?ingest=true`, {
         method: "POST",
         body: form,
       });
@@ -119,7 +125,12 @@ function KB() {
         toast.error(msg);
         return;
       }
-      toast.success("Document uploaded — click Ingest to index it");
+      const body = await res.json().catch(() => null);
+      if ((body?.status === "failed" || body?.status === "empty_content") && body?.error_message) {
+        toast.error(body.error_message);
+      } else {
+        toast.success("Uploaded — processing…");
+      }
     } catch {
       toast.error("Upload failed — check your connection and try again");
     }
@@ -174,14 +185,14 @@ function KB() {
           <input
             ref={fileRef}
             type="file"
-            accept=".txt,.md,.pdf"
+            accept=".txt,.md,.pdf,.docx"
             className="hidden"
             onChange={upload}
           />
           <input
             ref={replaceRef}
             type="file"
-            accept=".txt,.md,.pdf"
+            accept=".txt,.md,.pdf,.docx"
             className="hidden"
             onChange={replaceFile}
           />

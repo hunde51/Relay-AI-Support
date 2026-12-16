@@ -220,21 +220,20 @@ def knowledge_index(monkeypatch):
     from types import SimpleNamespace
 
     from langchain_core.embeddings import DeterministicFakeEmbedding
-    from langchain_qdrant import QdrantVectorStore
     from qdrant_client import QdrantClient
-    from qdrant_client.models import Distance, VectorParams
 
+    from app.ai_engine import vector_store
     from app.services import rag_service
 
     client = QdrantClient(location=":memory:")
     collection = "kb_test"
-    embeddings = DeterministicFakeEmbedding(size=16)
-    client.create_collection(collection, vectors_config=VectorParams(size=16, distance=Distance.COSINE))
-    store = QdrantVectorStore(client=client, collection_name=collection, embedding=embeddings)
+    # Doc 21: 768 dimensions like EMBEDDING_DIMENSIONS, so the real dimension checks run.
+    embeddings = DeterministicFakeEmbedding(size=768)
+    vector_store.ensure_collection(client, collection, 768)
+    monkeypatch.setattr(rag_service, "collection_name", lambda descriptor=None: collection)
     monkeypatch.setattr(rag_service, "get_index", lambda: (client, collection))
     monkeypatch.setattr(rag_service, "get_embeddings", lambda: embeddings)
-    monkeypatch.setattr(rag_service, "get_vector_store", lambda: store)
-    yield SimpleNamespace(client=client, collection=collection, store=store, embeddings=embeddings)
+    yield SimpleNamespace(client=client, collection=collection, embeddings=embeddings)
     client.close()
 
 

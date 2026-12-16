@@ -139,13 +139,13 @@ class TestAccessMatrix:
         _ingest(client, b, secret.encode())
 
         captured = {}
-        real = knowledge_index.store.similarity_search_with_score
+        real = knowledge_index.client.query_points
 
-        def spy(query, k, filter=None, **kw):
-            captured["filter"] = filter
-            return real(query, k=k, filter=filter)
+        def spy(*args, **kw):
+            captured["filter"] = kw.get("query_filter")
+            return real(*args, **kw)
 
-        with patch.object(knowledge_index.store, "similarity_search_with_score", spy):
+        with patch.object(knowledge_index.client, "query_points", spy):
             resp = client.post("/knowledge/search", json={"query": secret}, headers=a["headers"])
         assert resp.status_code == 200
         assert resp.json()["results"] == []
@@ -324,13 +324,13 @@ class TestVectorRetrievalIsolation:
         a = _signup(client, "Alpha V1", "av1@alpha.io")
         _ingest(client, a, b"Alpha vector content.")
         captured = {}
-        real = knowledge_index.store.similarity_search_with_score
+        real = knowledge_index.client.query_points
 
-        def spy(query, k, filter=None, **kw):
-            captured["filter"] = filter
-            return real(query, k=k, filter=filter)
+        def spy(*args, **kw):
+            captured["filter"] = kw.get("query_filter")
+            return real(*args, **kw)
 
-        with patch.object(knowledge_index.store, "similarity_search_with_score", spy):
+        with patch.object(knowledge_index.client, "query_points", spy):
             assert client.post("/knowledge/search", json={"query": "anything"}, headers=a["headers"]).status_code == 200
 
         flt = captured.get("filter")
@@ -362,23 +362,22 @@ class TestVectorRetrievalIsolation:
                 return await db.get(KnowledgeDocumentVersionORM, doc["active_version_id"])
         index_id = asyncio.run(_version()).indexed_job_id
 
-        foreign = [(
-            Document(page_content="foreign secret", metadata={
-                "organization_id": "ORG-OTHER", "chunk_id": "c1", "document_id": doc["id"], "index_id": index_id,
-            }),
-            0.9,
-        )]
-        mock_store = MagicMock()
-        mock_store.similarity_search_with_score = MagicMock(return_value=foreign)
+        from types import SimpleNamespace
+
+        foreign = [SimpleNamespace(score=0.9, payload={"page_content": "foreign secret", "metadata": {
+            "organization_id": "ORG-OTHER", "chunk_id": "c1", "document_id": doc["id"], "index_id": index_id,
+        }})]
+        mock_client = MagicMock()
+        mock_client.query_points = MagicMock(return_value=SimpleNamespace(points=foreign))
 
         async def _search():
             async with session_factory() as db:
                 return await search_knowledge("q", organization_id=a["org_id"], db=db)
 
-        with patch("app.services.rag_service.get_vector_store", return_value=mock_store):
+        with patch("app.services.rag_service.get_index", return_value=(mock_client, "kb_test")):
             results = asyncio.run(_search())
 
-        flt = mock_store.similarity_search_with_score.call_args.kwargs.get("filter")
+        flt = mock_client.query_points.call_args.kwargs.get("query_filter")
         assert flt is not None, "search went out WITHOUT an org filter"
         assert any(
             getattr(c, "key", None) == "metadata.organization_id"

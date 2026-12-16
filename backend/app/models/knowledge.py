@@ -176,9 +176,15 @@ class KnowledgeIngestionJobORM(TimestampMixin, Base):
     # Set once this build's vectors/chunks are removed (stale or failed builds).
     index_purged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSON)
+    # Doc 21: how this build's vectors and chunks were made. NULL = built before doc 21 (stale).
+    embedding_signature: Mapped[str | None] = mapped_column(String, nullable=True)
+    embedding_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    chunking_signature: Mapped[str | None] = mapped_column(String, nullable=True)
+    chunking_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (
         Index("ix_knowledge_ingestion_jobs_document_id", "document_id"),
+        Index("ix_knowledge_ingestion_jobs_embedding_signature", "embedding_signature"),
         Index("ix_knowledge_ingestion_jobs_status", "status"),
         # One queued-or-processing job per document version (doc 13).
         Index(

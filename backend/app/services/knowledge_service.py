@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import knowledge_policy as kp
@@ -35,6 +36,7 @@ from app.models.knowledge import (
     KnowledgeSourceORM as Source,
 )
 from app.models.org import OrganizationORM
+from app.ai_engine import vector_store
 from app.services import rag_service, storage_service
 from app.services.audit_service import record_audit
 
@@ -580,21 +582,26 @@ async def _run_claimed(db: AsyncSession, job_id: str, allow_auto_retry: bool) ->
     source = await db.get(Source, doc.source_id) if doc.source_id else None
     source_name = source.name if source else ""
     try:
-        text = await asyncio.to_thread(rag_service.extract_text, version.storage_path, version.content_type)
-        text = rag_service.normalize_text(text)
-        if not rag_service.is_meaningful(text):
-            raise KnowledgeProcessingError("empty_content")
-        pieces = rag_service.split_chunks(text)
-        if not pieces:
+        # Doc 21: the build records how its vectors and chunks are made (stale detection, stage 8).
+        cfg = kp.current_chunking_config()
+        descriptor = vector_store.embedding_descriptor()
+        signature = vector_store.embedding_signature(descriptor)
+        job.embedding_signature, job.embedding_config = signature, descriptor
+        job.chunking_signature, job.chunking_config = cfg.signature, cfg.as_dict()
+        await db.commit()
+
+        segments = await asyncio.to_thread(rag_service.extract_segments, version.storage_path, version.content_type)
+        canonical_sha, drafts = rag_service.build_chunks(segments, cfg)
+        if not drafts:
             raise KnowledgeProcessingError("empty_content")
         await _check_cancel(db, job_id)
 
         chunks = [
             (
-                f"{job_id}-{i}",
-                piece,
+                f"{job_id}-{d.index}",
+                d.text,
                 {
-                    "chunk_id": f"{job_id}-{i}",
+                    "chunk_id": f"{job_id}-{d.index}",
                     "document_id": doc.id,
                     "version_id": version.id,
                     "index_id": job_id,
@@ -603,24 +610,65 @@ async def _run_claimed(db: AsyncSession, job_id: str, allow_auto_retry: bool) ->
                     "source": source_name or doc.title,
                     "source_id": doc.source_id,
                     "title": doc.title,
-                    "chunk_index": i,
+                    "chunk_index": d.index,
+                    "char_start": d.char_start,
+                    "char_end": d.char_end,
+                    "page_start": d.page_start,
+                    "page_end": d.page_end,
+                    "content_hash": d.content_hash,
+                    "token_estimate": d.token_estimate,
+                    "embedding_signature": signature,
+                    "chunking_signature": cfg.signature,
                 },
             )
-            for i, piece in enumerate(pieces)
+            for d in drafts
         ]
-        await asyncio.to_thread(rag_service.index_chunks, chunks)
-        await _check_cancel(db, job_id)
-        return await _publish(db, job_id, chunks)
+
+        # Retry safety: remove anything an earlier attempt of this build left behind, in every
+        # collection, before writing (even if that attempt's own purge failed).
+        try:
+            await asyncio.to_thread(
+                rag_service.delete_vectors, doc.organization_id, document_id=doc.id, index_id=job_id,
+            )
+        except Exception:
+            logger.exception("knowledge.index.pre_purge_failed", extra={"job_id": job_id})
+            raise KnowledgeProcessingError("indexing_unavailable") from None
+
+        # Embed and upsert batch by batch (bounded memory). The build is not searchable until
+        # _publish, so partially written batches are never visible.
+        batch_size = int(settings.EMBEDDING_BATCH_SIZE)
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start:start + batch_size]
+            vectors = await asyncio.to_thread(rag_service.embed_documents, [text for _, text, _ in batch])
+            await asyncio.to_thread(rag_service.upsert_points, batch, vectors)
+            await _check_cancel(db, job_id)
+
+        # Never publish a partial build.
+        try:
+            stored = await asyncio.to_thread(rag_service.count_build, doc.organization_id, doc.id, job_id)
+        except Exception:
+            logger.exception("knowledge.index.count_failed", extra={"job_id": job_id})
+            raise KnowledgeProcessingError("indexing_unavailable") from None
+        if stored != len(chunks):
+            logger.error("knowledge.index.count_mismatch",
+                         extra={"job_id": job_id, "expected": len(chunks), "stored": stored})
+            raise KnowledgeProcessingError("indexing_unavailable")
+        return await _publish(db, job_id, chunks, canonical_sha=canonical_sha)
     except IngestionCanceled:
         return await _finish_canceled(db, job_id)
     except KnowledgeProcessingError as exc:
-        logger.warning("knowledge.job.failed", extra={"job_id": job_id, "error_code": exc.code})
-        return await _fail(db, job_id, exc.code, allow_auto_retry)
+        logger.warning("knowledge.job.failed", extra={"job_id": job_id, "error_code": exc.code,
+                                                       "error_class": exc.error_class})
+        return await _fail(db, job_id, exc.code, allow_auto_retry, error_class=exc.error_class)
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("knowledge.job.unexpected_error", extra={"job_id": job_id})
         return await _fail(db, job_id, "unexpected_error", allow_auto_retry)
+
+
+_CHUNK_META_FIELDS = ("char_start", "char_end", "page_start", "page_end", "token_estimate",
+                      "embedding_signature", "chunking_signature")
 
 
 async def _check_cancel(db: AsyncSession, job_id: str) -> None:
@@ -636,7 +684,9 @@ async def _check_cancel(db: AsyncSession, job_id: str) -> None:
         raise IngestionCanceled()
 
 
-async def _publish(db: AsyncSession, job_id: str, chunks: list[tuple[str, str, dict]]) -> JobOutcome:
+async def _publish(
+    db: AsyncSession, job_id: str, chunks: list[tuple[str, str, dict]], *, canonical_sha: str | None = None,
+) -> JobOutcome:
     """Atomically make this build the searchable index (one transaction)."""
     job = await _fresh(db, Job, job_id)
     doc = await _fresh(db, Document, job.document_id, lock=True)
@@ -681,10 +731,15 @@ async def _publish(db: AsyncSession, job_id: str, chunks: list[tuple[str, str, d
             index_id=job.id,
             chunk_index=str(meta["chunk_index"]),
             content=text,
-            content_hash=rag_service._content_hash(text),
-            token_count=str(len(text.split())),
+            content_hash=meta.get("content_hash") or rag_service._content_hash(text),
+            # Doc 21, D10: kept as a string for compatibility; the same approximation as
+            # ``token_estimate`` (not a tokenizer count).
+            token_count=str(meta.get("token_estimate", kp.token_estimate(text))),
             embedding_id=rag_service.point_id(chunk_id),
-            metadata_json={"source": meta["source"], "title": meta["title"], "version_id": version.id},
+            metadata_json={
+                "source": meta["source"], "title": meta["title"], "version_id": version.id,
+                **{k: meta.get(k) for k in _CHUNK_META_FIELDS},
+            },
             created_at=now.isoformat(),
         ))
     doc.status, doc.error_code, doc.error_message = kp.DOC_INGESTED, None, None
@@ -692,7 +747,8 @@ async def _publish(db: AsyncSession, job_id: str, chunks: list[tuple[str, str, d
     job.completed_at = now
     job.chunks_created = len(chunks)
     job.error_code = job.error = None
-    job.metadata_json = {"chunks": len(chunks), "version_number": version.version_number}
+    job.metadata_json = {"chunks": len(chunks), "version_number": version.version_number,
+                         "canonical_text_sha256": canonical_sha}
     await db.commit()
 
     for document_id, index_id in stale:
@@ -700,15 +756,22 @@ async def _publish(db: AsyncSession, job_id: str, chunks: list[tuple[str, str, d
     return JobOutcome(kp.JOB_COMPLETED, job_id)
 
 
-async def _fail(db: AsyncSession, job_id: str, code: str, allow_auto_retry: bool) -> JobOutcome:
+async def _fail(
+    db: AsyncSession, job_id: str, code: str, allow_auto_retry: bool, *, error_class: str | None = None,
+) -> JobOutcome:
     await db.rollback()
     job = await _fresh(db, Job, job_id)
     if job is None:
         return JobOutcome("missing", job_id)
-    doc = await _fresh(db, Document, job.document_id)
     # Nothing from this attempt may stay behind (it was never searchable).
     await purge_index_quietly(db, job.organization_id, job.document_id, job.id)
     job = await _fresh(db, Job, job_id)
+    # Loaded after the purge: a failed purge rolls the session back, which expires objects
+    # loaded before it (reading them then fails with MissingGreenlet). Found by doc 21.
+    doc = await _fresh(db, Document, job.document_id)
+    if error_class:
+        # Operators see why (e.g. rate_limited); customers only ever see the safe message.
+        job.metadata_json = {**(job.metadata_json or {}), "last_error_class": error_class}
     now = utc_now()
     message = kp.error_message(code)
     if (
@@ -1111,6 +1174,135 @@ async def purge_expired_version_files(db: AsyncSession, now: datetime | None = N
     return {"expired": len(versions), "removed": removed}
 
 
+# ── Stale builds: embedding or chunking configuration changed (doc 21, stage 8) ──
+
+STALE_REBUILDS_PER_TICK = 20
+
+
+def _current_signatures() -> tuple[str, str]:
+    return vector_store.embedding_signature(), kp.current_chunking_config().signature
+
+
+def _live_build_query(organization_id: str | None = None):
+    """(document, live build job or None) for every searchable document. A legacy build
+    (``legacy:*``) has no job row, so its job columns are NULL."""
+    q = (
+        select(Document, Job)
+        .join(Version, Version.id == Document.active_version_id)
+        .join(OrganizationORM, OrganizationORM.id == Document.organization_id)
+        .outerjoin(Job, Job.id == Version.indexed_job_id)
+        .where(
+            Document.status == kp.DOC_INGESTED,
+            OrganizationORM.status == "active",
+            Version.indexed_job_id.is_not(None),
+        )
+    )
+    if organization_id:
+        q = q.where(Document.organization_id == organization_id)
+    return q
+
+
+def _staleness(build: Job | None, embedding_sig: str, chunking_sig: str) -> str | None:
+    """``embedding`` (not searchable until rebuilt), ``chunking`` (still searchable) or None."""
+    if build is None or build.embedding_signature != embedding_sig:
+        return "embedding"
+    if build.chunking_signature != chunking_sig:
+        return "chunking"
+    return None
+
+
+def _rebuild_failed(last: Job | None, embedding_sig: str, chunking_sig: str) -> bool:
+    """The latest attempt to rebuild with the current configuration failed: not re-queued
+    automatically (an operator looks at it, then uses /retry or ``reindex-stale --include-failed``)."""
+    return (
+        last is not None and last.kind == kp.JOB_KIND_REINDEX and last.status == kp.JOB_FAILED
+        and last.embedding_signature == embedding_sig and last.chunking_signature == chunking_sig
+    )
+
+
+async def _stale_candidates(db: AsyncSession, organization_id: str | None = None) -> list[dict]:
+    embedding_sig, chunking_sig = _current_signatures()
+    rows = (await db.execute(_live_build_query(organization_id))).all()
+    out = []
+    for doc, build in rows:
+        kind = _staleness(build, embedding_sig, chunking_sig)
+        if kind is None:
+            continue
+        last = await latest_job(db, doc.id)
+        out.append({
+            "document_id": doc.id,
+            "organization_id": doc.organization_id,
+            "stale": kind,
+            "rebuilding": last is not None and last.status in kp.JOB_ACTIVE,
+            "rebuild_failed": _rebuild_failed(last, embedding_sig, chunking_sig),
+            "created_at": doc.created_at,
+        })
+    return out
+
+
+async def stale_build_report(db: AsyncSession, organization_id: str | None = None) -> dict:
+    """Per organization and in total: ``embedding_stale``, ``chunking_stale``, ``rebuilding``,
+    ``rebuild_failed`` (documents whose live build was made with another configuration)."""
+    embedding_sig, chunking_sig = _current_signatures()
+    keys = ("embedding_stale", "chunking_stale", "rebuilding", "rebuild_failed")
+    totals = dict.fromkeys(keys, 0)
+    per_org: dict[str, dict] = {}
+    for c in await _stale_candidates(db, organization_id):
+        row = per_org.setdefault(c["organization_id"], dict.fromkeys(keys, 0))
+        for key, hit in (
+            (f"{c['stale']}_stale", True), ("rebuilding", c["rebuilding"]), ("rebuild_failed", c["rebuild_failed"]),
+        ):
+            if hit:
+                row[key] += 1
+                totals[key] += 1
+    return {"embedding_signature": embedding_sig, "chunking_signature": chunking_sig,
+            "totals": totals, "organizations": per_org}
+
+
+async def queue_stale_rebuilds(
+    db: AsyncSession,
+    limit: int = STALE_REBUILDS_PER_TICK,
+    organization_id: str | None = None,
+    *,
+    include_failed: bool = False,
+    run_inline: bool = False,
+) -> dict:
+    """Start ``reindex`` jobs for documents whose live build is stale. Embedding-stale builds
+    (unsearchable) come first, then chunking-stale ones (searchable until replaced). Reuses
+    ``request_reindex``/``start_job``, so the one-active-job rule keeps it idempotent.
+    ``run_inline`` runs each job now when no broker is configured (CLI, development)."""
+    candidates = [
+        c for c in await _stale_candidates(db, organization_id)
+        if not c["rebuilding"] and (include_failed or not c["rebuild_failed"])
+    ]
+    candidates.sort(key=lambda c: (c["stale"] != "embedding", c["created_at"] or utc_now(), c["document_id"]))
+    queued: list[str] = []
+    for c in candidates[: max(0, int(limit))]:
+        doc = await lock_document(db, c["document_id"], c["organization_id"])
+        if doc is None or doc.status != kp.DOC_INGESTED:
+            await db.rollback()
+            continue
+        try:
+            job, created = await request_reindex(db, doc=doc, actor_user_id=None)
+            await db.commit()
+        except (KnowledgeError, IntegrityError):
+            await db.rollback()
+            continue
+        if not created:
+            continue
+        queued.append(job.id)
+        if not dispatch(job.id) and run_inline:
+            await run_ingestion_job(db, job.id, allow_auto_retry=False)
+    return {"queued": len(queued), "job_ids": queued, "candidates": len(candidates)}
+
+
+async def _maintain_stale_builds(db: AsyncSession, now: datetime | None = None) -> dict:
+    result = await queue_stale_rebuilds(db, STALE_REBUILDS_PER_TICK)
+    report = await stale_build_report(db)
+    logger.info("knowledge.stale_builds", extra={**report["totals"], "queued": result["queued"]})
+    return {"queued": result["queued"], **report["totals"]}
+
+
 async def run_maintenance(db: AsyncSession, now: datetime | None = None) -> dict:
     results: dict = {}
     for name, step in (
@@ -1119,6 +1311,7 @@ async def run_maintenance(db: AsyncSession, now: datetime | None = None) -> dict
         ("stale_indexes", purge_stale_indexes),
         ("version_files", purge_expired_version_files),
         ("closed_organizations", purge_closed_organizations),
+        ("stale_builds", _maintain_stale_builds),
     ):
         try:
             results[name] = await step(db, now)

@@ -1,7 +1,10 @@
-import re
 import json
+import logging
+import re
 from typing import Any
 from app.services.tool_service import ToolTargetNotFound, invoke_tool
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_json(text: str) -> Any | None:
@@ -21,8 +24,15 @@ async def handle_llm_tool_requests(state, llm_text: str) -> dict:
     or {"tool_call": {...}}.
     Returns a dict with tool results keyed by tool name.
     """
-    parsed = _extract_json(llm_text)
     results = {}
+    # Doc 21: retrieved documents can never authorize tools. Tool requests are only honoured in
+    # nodes that run before retrieve_knowledge; once knowledge is in the state, refuse.
+    if (state or {}).get("knowledge_results"):
+        logger.warning("ai.tools.refused_after_retrieval", extra={"ai_run_id": (state or {}).get("ai_run_id")})
+        return results
+    if not isinstance(llm_text, str):
+        llm_text = json.dumps(llm_text, default=str) if isinstance(llm_text, dict) else str(llm_text or "")
+    parsed = _extract_json(llm_text)
     if not parsed:
         return results
 

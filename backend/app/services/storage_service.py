@@ -1,14 +1,19 @@
 """Private document storage adapter (local development disk + durable object interface)."""
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from pathlib import Path
 
 from fastapi import HTTPException
 
 from app.core.config import settings
 
-ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
+ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+# Declared types accepted for .docx: the DOCX type or a generic one (doc 21, D4).
+DOCX_CONTENT_TYPES = {DOCX_CONTENT_TYPE, "application/octet-stream", ""}
 ALLOWED_CONTENT_TYPES = {
     "text/plain",
     "text/markdown",
@@ -35,6 +40,52 @@ def _sniff_signature(content: bytes) -> str:
 
 
 _UNSUPPORTED = "This file format is not supported."
+_ALLOWED_LIST = "Allowed types: .txt, .md, .pdf, .docx."
+_ZIP_MAGIC = b"PK\x03\x04"
+_DOCX_REQUIRED = ("word/document.xml", "[Content_Types].xml")
+
+
+def docx_archive_problem(content: bytes) -> str | None:
+    """Why a DOCX archive is unsafe or invalid, or ``None`` (doc 21, stage 4).
+
+    Reads only the ZIP directory (nothing is extracted): entry count, declared uncompressed
+    size, per-entry and overall compression ratio, path traversal, encryption and the two
+    entries every DOCX has. Also re-run by the worker before parsing.
+    """
+    max_entries = int(getattr(settings, "KNOWLEDGE_DOCX_MAX_ENTRIES", 1000))
+    max_total = int(getattr(settings, "KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES", 50 * 1024 * 1024))
+    max_ratio = float(getattr(settings, "KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO", 100.0))
+    if not content.startswith(_ZIP_MAGIC):
+        return "File content is not a valid DOCX document."
+    buffer = io.BytesIO(content)
+    if not zipfile.is_zipfile(buffer):
+        return "File content is not a valid DOCX document."
+    try:
+        with zipfile.ZipFile(buffer) as archive:
+            entries = archive.infolist()
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return "File content is not a valid DOCX document."
+    if len(entries) > max_entries:
+        return "The DOCX document contains too many parts."
+    names = set()
+    total = 0
+    for info in entries:
+        name = info.filename
+        if name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/") or ":" in name.split("/")[0]:
+            return "The DOCX document contains an invalid file path."
+        if info.flag_bits & 0x1:
+            return "Encrypted DOCX documents are not supported."
+        if info.file_size / max(info.compress_size, 1) > max_ratio:
+            return "The DOCX document is compressed too heavily to process safely."
+        total += info.file_size
+        names.add(name)
+    if total > max_total:
+        return "The DOCX document is too large when uncompressed."
+    if total / max(len(content), 1) > max_ratio:
+        return "The DOCX document is compressed too heavily to process safely."
+    if not all(required in names for required in _DOCX_REQUIRED):
+        return "File content is not a valid DOCX document."
+    return None
 
 
 def _reject(status_code: int, code: str, message: str) -> HTTPException:
@@ -46,7 +97,7 @@ def validate_upload(filename: str | None, content_type: str | None, size_bytes: 
     """Validate extension, content type, size, and signature. Returns normalized extension."""
     ext = os.path.splitext(filename or "")[1].lower() or ".txt"
     if ext not in ALLOWED_EXTENSIONS:
-        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} Allowed types: .txt, .md, .pdf.")
+        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} {_ALLOWED_LIST}")
 
     max_bytes = getattr(settings, "MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
     if size_bytes <= 0:
@@ -72,9 +123,18 @@ def validate_content_signature(ext: str, content_type: str | None, content: byte
             raise _reject(415, "unsupported_format", "File content is not a valid PDF.")
         return
 
+    # DOCX: a ZIP archive checked without extracting it (doc 21, stage 4)
+    if ext == ".docx":
+        if ct not in DOCX_CONTENT_TYPES:
+            raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} {_ALLOWED_LIST}")
+        problem = docx_archive_problem(content)
+        if problem:
+            raise _reject(415, "unsupported_format", problem)
+        return
+
     # Text-ish extensions (.txt/.md): declared type must be allowed AND content decodable
     if ct and ct not in ALLOWED_CONTENT_TYPES:
-        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} Allowed types: .txt, .md, .pdf.")
+        raise _reject(415, "unsupported_format", f"{_UNSUPPORTED} {_ALLOWED_LIST}")
     try:
         content[:4096].decode("utf-8")
     except UnicodeDecodeError as exc:

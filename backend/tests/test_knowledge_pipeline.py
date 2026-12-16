@@ -252,8 +252,10 @@ def test_successful_ingestion_is_searchable_with_citation(client, org, session_f
     assert hit["document_id"] == doc["id"]
     assert hit["version_id"] == doc["active_version_id"]
     assert hit["chunk_id"].startswith(jobs[0]["id"])
+    # Doc 21: citations also carry pages (None for text files) and the chunk's offsets.
     assert hit["citation"] == {"document_id": doc["id"], "version_id": doc["active_version_id"],
-                               "chunk_id": hit["chunk_id"], "source": hit["source"]}
+                               "chunk_id": hit["chunk_id"], "source": hit["source"],
+                               "page_start": None, "page_end": None, "char_start": 0, "char_end": len(text)}
     chunks = client.get(f"/knowledge/documents/{doc['id']}/chunks", headers=org["h"]).json()
     assert [c["id"] for c in chunks] == [hit["chunk_id"]]
 
@@ -455,9 +457,10 @@ def test_cancel_queued_job(client, org, session_factory, knowledge_index, queued
 
 
 def _cancel_during_indexing(session_factory, org_id, doc_id, job_id):
-    """Patch index_chunks so a cancel arrives while vectors are being written."""
+    """Patch upsert_points so a cancel arrives while vectors are being written (doc 21: the job
+    upserts batch by batch and checks for cancellation between batches)."""
     loop_box = {}
-    original = rag_service.index_chunks
+    original = rag_service.upsert_points
 
     async def cancel():
         async with session_factory() as db:
@@ -465,8 +468,8 @@ def _cancel_during_indexing(session_factory, org_id, doc_id, job_id):
             await ks.cancel_job(db, doc=doc, job_id=job_id)
             await db.commit()
 
-    def slow_index(chunks):
-        original(chunks)  # vectors are written...
+    def slow_index(chunks, vectors):
+        original(chunks, vectors)  # vectors are written...
         asyncio.run_coroutine_threadsafe(cancel(), loop_box["loop"]).result(timeout=10)  # ...then cancel
 
     async def run_job():
@@ -474,7 +477,7 @@ def _cancel_during_indexing(session_factory, org_id, doc_id, job_id):
         async with session_factory() as db:
             return await ks.run_ingestion_job(db, job_id)
 
-    with patch.object(rag_service, "index_chunks", slow_index):
+    with patch.object(rag_service, "upsert_points", slow_index):
         return run(run_job())
 
 
@@ -582,7 +585,16 @@ def test_identical_replacement_is_refused(client, org):
 def test_stale_vectors_never_searchable_even_if_cleanup_fails(client, org, session_factory, knowledge_index):
     doc = ingested_doc(client, org, V1)
     v1_index = db_get(session_factory, KnowledgeDocumentVersionORM, doc["active_version_id"]).indexed_job_id
-    with patch.object(rag_service, "delete_vectors", side_effect=ConnectionError("qdrant down")):
+    original = rag_service.delete_vectors
+
+    def v1_cleanup_fails(organization_id, *, document_id=None, index_id=None):
+        # Only the superseded build's cleanup fails; the new build's pre-index purge (doc 21)
+        # must succeed, otherwise the new build is never published.
+        if index_id == v1_index:
+            raise ConnectionError("qdrant down")
+        return original(organization_id, document_id=document_id, index_id=index_id)
+
+    with patch.object(rag_service, "delete_vectors", side_effect=v1_cleanup_fails):
         assert replace(client, org, doc["id"], V2.encode()).status_code == 202
     assert points(knowledge_index, index_id=v1_index) == 1  # cleanup failed, vectors remain...
     assert search(client, org, V1) == []                   # ...but are never searchable
@@ -805,17 +817,18 @@ def test_vector_delete_is_tenant_scoped(client, org, other, knowledge_index):
 def test_search_filter_always_scopes_org_and_live_index(client, org, knowledge_index):
     doc = ingested_doc(client, org, "Filter inspection text.")
     seen = {}
-    real = knowledge_index.store.similarity_search_with_score
+    real = knowledge_index.client.query_points
 
-    def spy(query, k, filter):
-        seen["filter"] = filter
-        return real(query, k=k, filter=filter)
+    def spy(*args, **kw):
+        seen["filter"] = kw["query_filter"]
+        return real(*args, **kw)
 
-    with patch.object(knowledge_index.store, "similarity_search_with_score", spy):
+    with patch.object(knowledge_index.client, "query_points", spy):
         search(client, org, "Filter inspection text.")
     flt = seen["filter"]
     assert any(c.key == "metadata.organization_id" and c.match.value == org["organization_id"] for c in flt.must)
-    assert any(getattr(c, "key", None) == "metadata.index_id" for c in flt.should)
+    # Doc 21: only current-signature live builds are searched (no legacy ``should`` branch).
+    assert any(getattr(c, "key", None) == "metadata.index_id" for c in flt.must)
 
 
 def test_viewer_is_read_only(client, org, session_factory):
@@ -965,7 +978,7 @@ def test_search_outage_returns_safe_503(client, org):
     def broken():
         raise ConnectionError("qdrant https://admin:pw@10.9.9.9 refused")
 
-    with patch.object(rag_service, "get_vector_store", broken):
+    with patch.object(rag_service, "get_index", broken):
         r = client.post("/knowledge/search", json={"query": "Outage text."}, headers=org["h"])
     assert r.status_code == 503 and code(r) == "search_unavailable"
     assert "10.9.9.9" not in r.text and "pw@" not in r.text
@@ -1027,7 +1040,8 @@ def test_suspension_without_closure_request_keeps_knowledge(client, org, session
 
 def test_maintenance_runs_every_step(client, org, session_factory):
     res = with_session(session_factory, lambda db: ks.run_maintenance(db))
-    assert set(res) == {"stale_jobs", "cleanups", "stale_indexes", "version_files", "closed_organizations"}
+    assert set(res) == {"stale_jobs", "cleanups", "stale_indexes", "version_files", "closed_organizations",
+                        "stale_builds"}  # doc 21
     assert "error" not in res.values()
 
 
@@ -1035,8 +1049,11 @@ def test_maintenance_runs_every_step(client, org, session_factory):
 # Legacy data (written before doc 13)
 # ══════════════════════════════════════════════════════════════════════════════
 
-def test_legacy_index_is_searchable_and_replaced_cleanly(client, org, session_factory, knowledge_index):
-    """A migrated document: legacy chunk ids, vectors without index_id/version_id."""
+def test_legacy_index_is_rebuilt_then_searchable_and_replaced_cleanly(client, org, session_factory, knowledge_index):
+    """A migrated document: legacy chunk ids, vectors without index_id/version_id.
+
+    Doc 21: a legacy build was embedded by another model, so it is excluded from search until
+    ``queue_stale_rebuilds`` rebuilds it with the current embedding signature."""
     text = "Legacy document from before versions."
     doc = upload(client, org, text.encode())
     vid = doc["latest_version"]["id"]
@@ -1057,8 +1074,17 @@ def test_legacy_index_is_searchable_and_replaced_cleanly(client, org, session_fa
         id=rag_service.point_id("legacy-0"), vector=vec,
         payload={"page_content": text, "metadata": {"chunk_id": f"{doc['id']}-0", "document_id": doc["id"],
                                                     "organization_id": org["organization_id"], "source": "old"}})])
+    assert search(client, org, text) == []  # not comparable with current query vectors
+    report = with_session(session_factory, lambda db: ks.stale_build_report(db, org["organization_id"]))
+    assert report["totals"]["embedding_stale"] == 1
+    res = with_session(session_factory, lambda db: ks.queue_stale_rebuilds(
+        db, 20, org["organization_id"], run_inline=True))
+    assert res["queued"] == 1
     [hit] = search(client, org, text)
-    assert hit["version_id"] == vid and hit["chunk_id"] == f"{doc['id']}-0"
+    assert hit["version_id"] == vid and hit["chunk_id"].startswith(res["job_ids"][0])
+    assert points(knowledge_index, document_id=doc["id"]) == 1  # the legacy vector was purged
+    report = with_session(session_factory, lambda db: ks.stale_build_report(db, org["organization_id"]))
+    assert report["totals"] == {"embedding_stale": 0, "chunking_stale": 0, "rebuilding": 0, "rebuild_failed": 0}
     assert replace(client, org, doc["id"], b"New text replacing the legacy one.").status_code == 202
     assert search(client, org, text) == []
     assert points(knowledge_index, document_id=doc["id"]) == 1  # only the new build's vector remains

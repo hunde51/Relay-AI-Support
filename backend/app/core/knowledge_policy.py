@@ -6,6 +6,8 @@ rules cannot drift apart.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Annotated, Optional
 
@@ -58,6 +60,11 @@ JOB_KINDS = (JOB_KIND_INGEST, JOB_KIND_REINDEX)
 # carry no ``index_id`` payload field and are selected by document id.
 LEGACY_INDEX_PREFIX = "legacy:"
 
+# Embedding input (doc 21, D2). Part of the embedding signature: changing either value (what is
+# embedded, or how ``rag_service.normalize_text`` normalizes it) changes the signature.
+EMBEDDING_INPUT_FORMAT = "chunk-text-v1"       # the normalized chunk text only, no title prefix
+TEXT_NORMALIZATION_VERSION = "nfkc-v1"
+
 
 def legacy_index_id(version_id: str) -> str:
     return f"{LEGACY_INDEX_PREFIX}{version_id}"
@@ -106,6 +113,19 @@ ERRORS: dict[str, KnowledgeErrorSpec] = {
     ),
     "indexing_unavailable": KnowledgeErrorSpec("Search indexing is temporarily unavailable.", transient=True),
     "processing_timeout": KnowledgeErrorSpec("Document processing took too long. Please retry.", transient=True),
+    # Doc 21: an encrypted or oversized file won't succeed on a retry; a rejected embedding
+    # request (bad request, auth, unknown model) needs an operator fix, then a manual retry.
+    "encrypted_document": KnowledgeErrorSpec(
+        "This document is password-protected or encrypted. Please upload an unprotected copy.",
+        retryable=False,
+    ),
+    "document_too_large": KnowledgeErrorSpec(
+        "This document has too many pages to process. Please split it into smaller files.",
+        retryable=False,
+    ),
+    "embedding_rejected": KnowledgeErrorSpec(
+        "Document processing failed because of a configuration problem. Please try again later.",
+    ),
     "duplicate_document": KnowledgeErrorSpec(
         "A document with identical content already exists in this workspace.", retryable=False,
     ),
@@ -130,8 +150,10 @@ def is_retryable(code: str | None) -> bool:
 class KnowledgeProcessingError(Exception):
     """A classified ingestion failure. ``str()`` is the safe message only."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, error_class: str | None = None):
         self.code = code if code in ERRORS else "unexpected_error"
+        # Operator-only detail (e.g. ``rate_limited``), stored on the job; never shown to customers.
+        self.error_class = error_class
         super().__init__(error_message(self.code))
 
 
@@ -162,8 +184,65 @@ def normalize_source_type(value: str | None) -> tuple[str | None, str | None]:
 
 # ── Extraction ───────────────────────────────────────────────────────────────
 MIN_MEANINGFUL_CHARS = 3     # letters/digits needed for a document or chunk to count
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 50
+
+# ── Chunking (doc 21, D7) ────────────────────────────────────────────────────
+CHUNK_SIZE_MIN = 100
+CHUNK_SIZE_MAX = 4000
+CHUNKING_STRATEGY = "recursive-character"
+CHUNKING_STRATEGY_VERSION = "v2"
+# Headings first (DOCX/Markdown ``#`` prefixes), then paragraphs, lines, sentences, words, characters.
+CHUNK_SEPARATORS: tuple[str, ...] = ("\n# ", "\n## ", "\n### ", "\n\n", "\n", ". ", " ", "")
+SEGMENT_JOINER = "\n\n"   # joins extracted segments (pages) into the canonical text
+
+
+@dataclass(frozen=True)
+class ChunkingConfig:
+    """How a build's text was split. Frozen and self-validating; its ``signature`` is stored on
+    each build so a configuration change can be detected and rebuilt (stage 8)."""
+
+    size: int
+    overlap: int
+    strategy_version: str = CHUNKING_STRATEGY_VERSION
+    separators: tuple[str, ...] = CHUNK_SEPARATORS
+
+    def __post_init__(self):
+        if not isinstance(self.size, int) or not CHUNK_SIZE_MIN <= self.size <= CHUNK_SIZE_MAX:
+            raise ValueError(f"chunk size must be between {CHUNK_SIZE_MIN} and {CHUNK_SIZE_MAX}")
+        if not isinstance(self.overlap, int) or self.overlap < 0 or self.overlap * 2 >= self.size:
+            raise ValueError("chunk overlap must be >= 0 and less than half the chunk size")
+        if not self.separators or not all(isinstance(x, str) for x in self.separators):
+            raise ValueError("separators must be a non-empty tuple of strings")
+
+    @property
+    def separators_hash(self) -> str:
+        return hashlib.sha256(json.dumps(list(self.separators)).encode()).hexdigest()[:8]
+
+    @property
+    def signature(self) -> str:
+        """e.g. ``recursive-character-v2:800:120:1a2b3c4d``."""
+        return f"{CHUNKING_STRATEGY}-{self.strategy_version}:{self.size}:{self.overlap}:{self.separators_hash}"
+
+    def as_dict(self) -> dict:
+        return {
+            "strategy": CHUNKING_STRATEGY,
+            "strategy_version": self.strategy_version,
+            "size": self.size,
+            "overlap": self.overlap,
+            "separators": list(self.separators),
+            "unit": "characters of normalized text",
+        }
+
+
+def current_chunking_config() -> ChunkingConfig:
+    from app.core.config import settings
+
+    return ChunkingConfig(size=int(settings.KNOWLEDGE_CHUNK_SIZE), overlap=int(settings.KNOWLEDGE_CHUNK_OVERLAP))
+
+
+def token_estimate(text: str) -> int:
+    """``ceil(len(text) / 4)`` (doc 21, D10). An approximation for sizing and display only: not
+    the embedding model's tokenizer, never used for billing, quotas or provider limits."""
+    return -(-len(text) // 4)
 
 # ── Search limits ────────────────────────────────────────────────────────────
 QUERY_MIN_CHARS = 1

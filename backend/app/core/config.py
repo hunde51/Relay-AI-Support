@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 import os
 import sys
 
@@ -60,6 +60,26 @@ class Settings(BaseSettings):
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None
     QDRANT_PATH: str = ".qdrant"
+
+    # Knowledge base / RAG (doc 21). D1: embedding model and the shape of its vectors.
+    EMBEDDING_PROVIDER: str = "google-genai"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    EMBEDDING_DIMENSIONS: int = 768
+    EMBEDDING_BATCH_SIZE: int = 64
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS: float = 60.0
+    # D7: chunking, in characters of normalized text.
+    KNOWLEDGE_CHUNK_SIZE: int = 800
+    KNOWLEDGE_CHUNK_OVERLAP: int = 120
+    # D6: provisional until the stage 10 calibration sets it.
+    KNOWLEDGE_SCORE_THRESHOLD: float = 0.55
+    KNOWLEDGE_CONTEXT_MAX_CHARS: int = 6000
+    KNOWLEDGE_MAX_PDF_PAGES: int = 500
+    # D4: DOCX archive limits (checked at upload, stage 4).
+    KNOWLEDGE_DOCX_MAX_ENTRIES: int = 1000
+    KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES: int = 50 * 1024 * 1024
+    KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO: float = 100.0
+    # D8: answer model; pin a specific model through the environment if needed.
+    LLM_MODEL: str = "gemini-flash-latest"
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration
@@ -142,6 +162,91 @@ class Settings(BaseSettings):
         return v
 
 
+    @field_validator("EMBEDDING_PROVIDER")
+    @classmethod
+    def validate_embedding_provider(cls, v: str) -> str:
+        if v != "google-genai":
+            raise ValueError("EMBEDDING_PROVIDER must be 'google-genai'")
+        return v
+
+    @field_validator("EMBEDDING_MODEL", "LLM_MODEL")
+    @classmethod
+    def validate_model_name(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v or len(v) > 200:
+            raise ValueError("model name must be 1-200 characters")
+        return v
+
+    @field_validator("EMBEDDING_DIMENSIONS")
+    @classmethod
+    def validate_embedding_dimensions(cls, v: int) -> int:
+        if v not in (768, 1536, 3072):
+            raise ValueError("EMBEDDING_DIMENSIONS must be 768, 1536 or 3072")
+        return v
+
+    @field_validator("EMBEDDING_BATCH_SIZE")
+    @classmethod
+    def validate_embedding_batch_size(cls, v: int) -> int:
+        if not 1 <= v <= 100:
+            raise ValueError("EMBEDDING_BATCH_SIZE must be between 1 and 100")
+        return v
+
+    @field_validator("EMBEDDING_REQUEST_TIMEOUT_SECONDS")
+    @classmethod
+    def validate_embedding_timeout(cls, v: float) -> float:
+        if not 1 <= v <= 600:
+            raise ValueError("EMBEDDING_REQUEST_TIMEOUT_SECONDS must be between 1 and 600")
+        return v
+
+    @field_validator("KNOWLEDGE_CHUNK_SIZE")
+    @classmethod
+    def validate_chunk_size(cls, v: int) -> int:
+        if not 100 <= v <= 4000:
+            raise ValueError("KNOWLEDGE_CHUNK_SIZE must be between 100 and 4000")
+        return v
+
+    @field_validator("KNOWLEDGE_CHUNK_OVERLAP")
+    @classmethod
+    def validate_chunk_overlap(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("KNOWLEDGE_CHUNK_OVERLAP must be >= 0")
+        return v
+
+    @model_validator(mode="after")
+    def validate_chunk_overlap_vs_size(self):
+        if self.KNOWLEDGE_CHUNK_OVERLAP * 2 >= self.KNOWLEDGE_CHUNK_SIZE:
+            raise ValueError("KNOWLEDGE_CHUNK_OVERLAP must be less than half of KNOWLEDGE_CHUNK_SIZE")
+        return self
+
+    @field_validator("KNOWLEDGE_SCORE_THRESHOLD")
+    @classmethod
+    def validate_score_threshold(cls, v: float) -> float:
+        if not 0 <= v < 1:
+            raise ValueError("KNOWLEDGE_SCORE_THRESHOLD must be in [0, 1)")
+        return v
+
+    @field_validator("KNOWLEDGE_CONTEXT_MAX_CHARS")
+    @classmethod
+    def validate_context_max_chars(cls, v: int) -> int:
+        if v < 1000:
+            raise ValueError("KNOWLEDGE_CONTEXT_MAX_CHARS must be at least 1000")
+        return v
+
+    @field_validator("KNOWLEDGE_MAX_PDF_PAGES", "KNOWLEDGE_DOCX_MAX_ENTRIES", "KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES")
+    @classmethod
+    def validate_positive_limit(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("knowledge limits must be at least 1")
+        return v
+
+    @field_validator("KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO")
+    @classmethod
+    def validate_compression_ratio(cls, v: float) -> float:
+        if v < 1:
+            raise ValueError("KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO must be at least 1")
+        return v
+
+
 def require_gemini_api_key() -> str:
     if not settings.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is required for AI and knowledge-base operations")
@@ -192,6 +297,20 @@ except Exception as e:
         QDRANT_URL = None
         QDRANT_API_KEY = None
         QDRANT_PATH = ".qdrant"
+        EMBEDDING_PROVIDER = "google-genai"
+        EMBEDDING_MODEL = "gemini-embedding-001"
+        EMBEDDING_DIMENSIONS = 768
+        EMBEDDING_BATCH_SIZE = 64
+        EMBEDDING_REQUEST_TIMEOUT_SECONDS = 60.0
+        KNOWLEDGE_CHUNK_SIZE = 800
+        KNOWLEDGE_CHUNK_OVERLAP = 120
+        KNOWLEDGE_SCORE_THRESHOLD = 0.55
+        KNOWLEDGE_CONTEXT_MAX_CHARS = 6000
+        KNOWLEDGE_MAX_PDF_PAGES = 500
+        KNOWLEDGE_DOCX_MAX_ENTRIES = 1000
+        KNOWLEDGE_DOCX_MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+        KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO = 100.0
+        LLM_MODEL = "gemini-flash-latest"
         REQUEST_LOG_RETENTION_DAYS = 90
         EMAIL_ENCRYPTION_KEY = ""
         GMAIL_CLIENT_ID = ""

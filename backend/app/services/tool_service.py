@@ -349,16 +349,25 @@ async def _handler_draft_customer_reply(db, args: dict):
         query[:2000], top_k=min(max(int(args.get("top_k", 3)), 1), 20), organization_id=ticket.organization_id,
         environment=getattr(ticket, "environment", None) or "production", db=db,
     )
-    knowledge_snippets = "\n".join(f"- {item['source']}: {item['content']}" for item in knowledge)
+    # Doc 21: the same selection, budget and numbering as the agent's prompt; only the results
+    # that made it into the context are shown or cited. The draft is plain text for a person
+    # to review (not a prompt), so the snippets are not HTML-escaped; ``context`` carries the
+    # escaped form for any model that consumes this result.
+    bundle = rag_service.build_context(knowledge)
+    used = bundle.used_results
+    knowledge_snippets = "\n".join(
+        f"- [{item['context_index']}] {item['source']}: {item['content']}" for item in used
+    )
     body = args.get("draft") or (
         f"Thanks for reaching out about {ticket.title.lower()}. "
         f"We reviewed the available guidance and recommend the following next step:\n{knowledge_snippets or '- No matching knowledge found.'}"
     )
     return {
         "draft": body,
-        "citations": [item.get("chunk_id") for item in knowledge if item.get("chunk_id")],
-        # Document, version and chunk ids stay resolvable after re-indexing.
-        "references": [item["citation"] for item in knowledge if item.get("citation")],
+        "context": bundle.text,
+        "citations": [item.get("chunk_id") for item in used if item.get("chunk_id")],
+        # Document, version, chunk and page ids stay resolvable after re-indexing.
+        "references": [{**item["citation"], "index": item["context_index"]} for item in used if item.get("citation")],
     }
 
 
