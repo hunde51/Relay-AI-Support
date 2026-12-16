@@ -24,10 +24,14 @@ async def record_api_request(
     latency_ms: int,
     error_code: str | None = None,
     environment: str | None = None,
+    quota_period: str | None = None,
+    admitted_at=None,
 ) -> ApiRequestLogORM:
     """Persist safe request metadata; billable requests count toward ``api_requests`` in the same commit.
 
     Billable (doc 16): production key, status not 5xx and not 429 (``usage_policy``).
+    ``quota_period`` (doc 19): the request reserved its unit of the monthly quota at admission;
+    the row is then dated at admission, so it counts in the period it was admitted in.
     """
     entry = ApiRequestLogORM(
         organization_id=organization_id,
@@ -39,9 +43,9 @@ async def record_api_request(
         latency_ms=max(0, latency_ms),
         error_code=error_code,
         environment=environment,
-        created_at=utc_now(),
+        created_at=admitted_at if (quota_period and admitted_at) else utc_now(),
     )
-    await record_api_request_usage(db, entry)
+    await record_api_request_usage(db, entry, quota_period)
     db.add(entry)
     await db.commit()
     await db.refresh(entry)

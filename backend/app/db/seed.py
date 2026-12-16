@@ -28,6 +28,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.db.database import SessionLocal
 from app.models.platform_admin import PlatformAdminORM
+from app.services import platform_admin_service as svc
 from app.services.platform_admin_service import create_admin, get_admin_by_email
 
 # Kept as a constant for backward compatibility with existing tests.
@@ -53,14 +54,19 @@ async def seed_platform_admin() -> None:
             print(f"[seed] Platform admin already exists ({email}) — skipping.")
             return
 
-        admin = await create_admin(
-            db,
-            email=email,
-            name=name,
-            password=password,
-            permissions=["read", "write", "suspend", "plan", "audit"],
-        )
-        print(f"[seed] Created platform admin: {admin.email} (id={admin.id})")
+        # Doc 20: the same service as the CLI and bootstrap; the seeded admin is a superadmin
+        # and must satisfy the password policy (12+ characters).
+        from app.core.platform_rbac import PlatformRuleError
+
+        try:
+            admin = await create_admin(db, email=email, name=name, password=password, role="superadmin")
+        except PlatformRuleError as exc:
+            print(f"[seed] Platform admin not created: {exc.message}")
+            return
+        svc.stage_audit(db, None, actor_admin_id=admin.id, action="admin.seeded", target_type="platform_admin",
+                        target_id=admin.id, after={"role": admin.role})
+        await db.commit()
+        print(f"[seed] Created platform superadmin: {admin.email} (id={admin.id})")
 
 
 async def run() -> None:

@@ -32,6 +32,9 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["PLATFORM_ADMIN_EMAIL"] = ""
 os.environ["PLATFORM_ADMIN_PASSWORD"] = ""
 os.environ["PLATFORM_ADMIN_NAME"] = ""
+# Doc 20: bootstrap needs a secret of at least 32 characters (tests/platform_support.py uses it).
+os.environ["PLATFORM_ADMIN_BOOTSTRAP"] = "test-bootstrap-secret-0123456789abcdef"
+os.environ.pop("PLATFORM_ADMIN_MFA_REQUIRED", None)
 
 from app.core.logging_config import configure_logging  # noqa: E402
 configure_logging("WARNING")  # quieter test output
@@ -188,9 +191,12 @@ def make_org(session_factory: async_sessionmaker):
 def _reset_login_rate_limiter():
     """Each test starts with no failed-login counters or lockouts."""
     from app.core.login_rate_limit import get_login_rate_limiter
+    from app.services.platform_admin_service import get_platform_login_limiter
     get_login_rate_limiter().clear_local_state()
+    get_platform_login_limiter().clear_local_state()
     yield
     get_login_rate_limiter().clear_local_state()
+    get_platform_login_limiter().clear_local_state()
 
 
 @pytest.fixture(autouse=True)

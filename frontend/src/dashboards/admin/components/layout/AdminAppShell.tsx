@@ -3,38 +3,45 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Shield, LogOut, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { adminApi, clearAdminSession } from "@/lib/api/adminClient";
 import { adminNav } from "../../navigation/admin-navigation";
+import { usePlatformMe } from "../../hooks/usePlatformMe";
+import { ReauthProvider } from "../ReauthDialog";
 
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   const path = useRouterState({ select: (r) => r.location.pathname });
+  const { data: me } = usePlatformMe();
 
   return (
     <>
-      {adminNav.map((item) => {
-        const active = "exact" in item && item.exact
-          ? path === item.to
-          : path.startsWith(item.to);
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.to}
-            to={item.to}
-            onClick={onNavigate}
-            className={cn(
-              "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-              active
-                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                : "text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent/60",
-            )}
-          >
-            {active && (
-              <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-destructive" />
-            )}
-            <Icon className="h-4 w-4" />
-            <span>{item.label}</span>
-          </Link>
-        );
-      })}
+      {adminNav
+        .filter(
+          (item) => !("permission" in item) || Boolean(me?.permissions.includes(item.permission)),
+        )
+        .map((item) => {
+          const active =
+            "exact" in item && item.exact ? path === item.to : path.startsWith(item.to);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={onNavigate}
+              className={cn(
+                "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+                active
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                  : "text-muted-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent/60",
+              )}
+            >
+              {active && (
+                <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-destructive" />
+              )}
+              <Icon className="h-4 w-4" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
     </>
   );
 }
@@ -47,10 +54,14 @@ export function AdminAppShell({ children }: { children: ReactNode }) {
       ? (localStorage.getItem("PLATFORM_ADMIN_NAME") ?? "Operator")
       : "Operator";
 
-  function logout() {
-    localStorage.removeItem("PLATFORM_ADMIN_TOKEN");
-    localStorage.removeItem("PLATFORM_ADMIN_ID");
-    localStorage.removeItem("PLATFORM_ADMIN_NAME");
+  async function logout() {
+    // Doc 20: ends every session of this admin on the server (token_version bump).
+    try {
+      await adminApi.logout();
+    } catch {
+      // the local session is cleared anyway
+    }
+    clearAdminSession();
     navigate({ to: "/platform-admin/login" });
   }
 
@@ -94,10 +105,7 @@ export function AdminAppShell({ children }: { children: ReactNode }) {
       {/* Mobile header */}
       <div className="flex flex-col flex-1 min-w-0">
         <header className="md:hidden flex items-center gap-3 h-14 px-4 border-b border-border bg-background">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="p-1 rounded hover:bg-accent"
-          >
+          <button onClick={() => setMobileOpen(true)} className="p-1 rounded hover:bg-accent">
             <Menu className="h-5 w-5" />
           </button>
           <div className="flex items-center gap-2">
@@ -134,14 +142,13 @@ export function AdminAppShell({ children }: { children: ReactNode }) {
                 </Button>
               </div>
             </div>
-            <div
-              className="flex-1 bg-black/50"
-              onClick={() => setMobileOpen(false)}
-            />
+            <div className="flex-1 bg-black/50" onClick={() => setMobileOpen(false)} />
           </div>
         )}
 
-        <main className="flex-1 overflow-auto">{children}</main>
+        <main className="flex-1 overflow-auto">
+          <ReauthProvider>{children}</ReauthProvider>
+        </main>
       </div>
     </div>
   );

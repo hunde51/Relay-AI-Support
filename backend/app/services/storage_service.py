@@ -157,3 +157,50 @@ def delete_document_object(storage_provider: str | None, storage_key: str | None
         target = (base_dir / storage_key).resolve()
         if base_dir in target.parents and target.exists() and target.is_file():
             target.unlink(missing_ok=True)
+
+
+# ── Company data exports (doc 20) ────────────────────────────────────────────
+
+def _export_target(storage_key: str) -> Path:
+    base_dir = Path(getattr(settings, "UPLOAD_DIR", "uploads")).resolve()
+    target = (base_dir / storage_key).resolve()
+    if base_dir not in target.parents:
+        raise ValueError("Invalid storage key path")
+    return target
+
+
+def save_export_bytes(organization_id: str, export_id: str, content: bytes) -> str:
+    """Store an export zip privately under ``exports/<org>/<export>.zip``. Returns the key."""
+    backend = getattr(settings, "STORAGE_BACKEND", "local").lower()
+    if backend != "local":
+        raise RuntimeError(f"Unsupported STORAGE_BACKEND '{backend}' configured without adapter")
+    key = f"exports/{_safe(organization_id) or 'org'}/{_safe(export_id) or 'export'}.zip"
+    target = _export_target(key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    return key
+
+
+def read_export_bytes(storage_key: str) -> bytes:
+    return _export_target(storage_key).read_bytes()
+
+
+def delete_export_object(storage_key: str | None) -> None:
+    if storage_key:
+        _export_target(storage_key).unlink(missing_ok=True)
+
+
+def read_document_bytes(storage_key: str | None, storage_path: str | None) -> bytes | None:
+    """A stored knowledge file's bytes, or None when missing (exports)."""
+    candidates = []
+    if storage_path:
+        candidates.append(Path(storage_path))
+    if storage_key:
+        try:
+            candidates.append(_export_target(storage_key))
+        except ValueError:
+            pass
+    for p in candidates:
+        if p.exists() and p.is_file():
+            return p.read_bytes()
+    return None

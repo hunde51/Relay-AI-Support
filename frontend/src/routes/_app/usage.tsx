@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { Activity, TrendingUp, Clock, AlertTriangle } from "lucide-react";
+import { Activity, TrendingUp, Clock, AlertTriangle, MailWarning } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useUsageSummary, useUsageHistory, useUsageLimits, useRequestHistory, useRequestSummary } from "@/lib/queries";
@@ -200,12 +200,43 @@ function UsagePage() {
 
       {limits && (
         <div className="rounded-xl border border-border bg-card p-4 md:p-5 space-y-3">
-          <h2 className="text-sm font-semibold">Plan limits — {limits.plan}</h2>
-          <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">Plan limits — {limits.plan}</h2>
+            <span className="text-[11px] text-muted-foreground">
+              Limit = the lower of your plan&apos;s entitlement and your own cap
+            </span>
+          </div>
+          {limits.blocked_emails > 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+            >
+              <MailWarning className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                {limits.blocked_emails.toLocaleString()} inbound{" "}
+                {limits.blocked_emails === 1 ? "email is" : "emails are"} waiting because the
+                monthly ticket limit was reached. Nothing is lost: they become tickets, oldest
+                first, as soon as the limit allows (next month, a higher cap or a plan change).
+              </span>
+            </div>
+          )}
+          <div className="space-y-3">
             {limits.items.map((item) => (
               <LimitRow key={item.metric} item={item} />
             ))}
           </div>
+          {limits.counting_rules.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer select-none font-medium">
+                How usage is counted
+              </summary>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+                {limits.counting_rules.map((r, i) => (
+                  <li key={i}>{r.rule}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
 
@@ -286,6 +317,7 @@ const LIMIT_LABELS: Record<UsageLimitItem["metric"], string> = {
   api_rate_limit: "API rate limit",
   knowledge_docs: "Knowledge documents",
   ai_runs: "AI runs this month",
+  seats: "Seats (members + pending invitations)",
 };
 
 const UNIT_LABELS: Record<UsageLimitItem["unit"], string> = {
@@ -294,7 +326,45 @@ const UNIT_LABELS: Record<UsageLimitItem["unit"], string> = {
   requests_per_minute: "requests per minute",
   documents: "documents",
   runs_per_month: "per month",
+  seats: "seats",
 };
+
+const fmt = (v: number | null | undefined) => (v == null ? "unlimited" : v.toLocaleString());
+
+/** Entitlement (plan + platform override) and the owner's cap, when they differ from the limit. */
+function LimitSource({ item }: { item: UsageLimitItem }) {
+  if (item.cap == null) return null;
+  return (
+    <div className="text-[11px] text-muted-foreground">
+      Your cap {fmt(item.cap)} · plan entitlement {fmt(item.entitlement)}
+    </div>
+  );
+}
+
+function StateNote({ item }: { item: UsageLimitItem }) {
+  const monthly = item.unit.endsWith("per_month");
+  if (item.state === "warning") {
+    return (
+      <p className="text-[11px] text-amber-600">Over 80% used{monthly ? " this month" : ""}.</p>
+    );
+  }
+  if (item.state === "reached" || item.state === "over") {
+    const extra =
+      item.metric === "tickets" && item.inbound_soft_limit != null
+        ? ` New portal and API tickets are refused; widget and email may continue up to ${item.inbound_soft_limit.toLocaleString()}.`
+        : item.state === "over"
+          ? " Nothing is removed; only new ones are refused."
+          : " New ones are refused.";
+    return (
+      <p className="text-[11px] text-destructive">
+        {item.state === "over" ? "Over the limit." : "Limit reached."}
+        {extra}
+        {monthly ? " Resets on the 1st (UTC)." : ""}
+      </p>
+    );
+  }
+  return null;
+}
 
 function LimitRow({ item }: { item: UsageLimitItem }) {
   const label = LIMIT_LABELS[item.metric];
@@ -318,6 +388,12 @@ function LimitRow({ item }: { item: UsageLimitItem }) {
     );
   }
   const pct = item.limit > 0 ? Math.min(100, Math.round((used / item.limit) * 100)) : 100;
+  const bar =
+    item.state === "reached" || item.state === "over"
+      ? "bg-destructive"
+      : item.state === "warning"
+        ? "bg-amber-500"
+        : "bg-primary";
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-xs text-muted-foreground">
@@ -326,12 +402,18 @@ function LimitRow({ item }: { item: UsageLimitItem }) {
           {used.toLocaleString()} / {item.limit.toLocaleString()} {UNIT_LABELS[item.unit]}
         </span>
       </div>
-      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all ${pct > 85 ? "bg-destructive" : "bg-primary"}`}
-          style={{ width: `${pct}%` }}
-        />
+      <div
+        className="h-1.5 w-full rounded-full bg-muted overflow-hidden"
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <div className={`h-full rounded-full transition-all ${bar}`} style={{ width: `${pct}%` }} />
       </div>
+      <LimitSource item={item} />
+      <StateNote item={item} />
     </div>
   );
 }

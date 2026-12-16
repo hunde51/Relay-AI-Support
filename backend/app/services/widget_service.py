@@ -43,14 +43,24 @@ async def create_widget_ticket(
         category="general",
     )
     actor = Actor.customer(customer.id)
-    ticket = await create_ticket(
-        db,
-        ticket_data,
-        source="widget",
-        customer_id=customer.id,
-        organization_id=organization_id,
-        actor=replace(actor, metadata={**actor.metadata, "identity_verified": False}),
-    )
+    try:
+        ticket = await create_ticket(
+            db,
+            ticket_data,
+            source="widget",
+            customer_id=customer.id,
+            organization_id=organization_id,
+            actor=replace(actor, metadata={**actor.metadata, "identity_verified": False}),
+        )
+    except tp.TicketRuleError as exc:
+        if exc.code != "ticket_limit_exceeded":
+            raise
+        # Doc 19: past the 10 % soft overage. End customers get a neutral message, never the
+        # plan or limit details.
+        await db.rollback()
+        from app.core.billing_policy import BillingRuleError
+
+        raise BillingRuleError("support_unavailable", 503, headers={"Retry-After": "3600"}) from exc
 
     # Create the initial message from this customer
     await add_message(
@@ -64,8 +74,8 @@ async def create_widget_ticket(
     # Generate session token for the visitor
     session_token = create_session(ticket.id, organization_id)
 
-    # Queue AI run (fire and forget)
-    await run_ai_on_ticket(db, ticket.id)
+    # Queue AI run (fire and forget). Doc 19: skipped (ticket event) over the AI-run limit.
+    await run_ai_on_ticket(db, ticket.id, automatic=True)
 
     return {
         "ticket_id": ticket.id,
@@ -91,8 +101,8 @@ async def add_widget_message(
         actor=Actor.customer(ticket.customer_id if ticket else None),
     )
     if msg:
-        # Queue a new AI run on the follow-up
-        await run_ai_on_ticket(db, ticket_id)
+        # Queue a new AI run on the follow-up (skipped over the AI-run limit, doc 19)
+        await run_ai_on_ticket(db, ticket_id, automatic=True)
     return {
         "message_id": msg.id if msg else None,
         "body": body,

@@ -642,13 +642,14 @@ async def purge_history(db: AsyncSession, now: datetime) -> dict:
     return {"deliveries_deleted": deleted, "endpoints_deleted": result.rowcount or 0}
 
 
-async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None) -> dict:
+async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None,
+        organization_ids: list[str] | None = None) -> dict:
     """Organization closure (doc 13 §2.9, 30 days): delete endpoints, deliveries, attempts."""
     from app.services.audit_service import record_audit
     from app.services.knowledge_service import closed_organization_ids
 
     summary = {"organizations": 0, "endpoints": 0, "deliveries": 0}
-    for org_id in await closed_organization_ids(db, now):
+    for org_id in await closed_organization_ids(db, now, organization_ids):
         ep_ids = list((await db.execute(select(E.id).where(E.organization_id == org_id))).scalars().all())
         if not ep_ids:
             continue

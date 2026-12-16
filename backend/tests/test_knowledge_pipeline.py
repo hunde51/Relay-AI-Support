@@ -989,9 +989,14 @@ def test_replaced_version_files_purged_after_30_days(client, org, session_factor
 
 
 def _close(session_factory, org_id, days_ago):
+    """Doc 20: closure is scheduled 30 days ahead (closing) and finalized after (closed)."""
     when = utc_now() - timedelta(days=days_ago)
-    db_update(session_factory, OrganizationORM, org_id, status="suspended", suspended_at=when,
-              closure_requested_at=when)
+    if days_ago >= 30:
+        db_update(session_factory, OrganizationORM, org_id, status="closed", suspended_at=when,
+                  closure_requested_at=when, closed_at=when + timedelta(days=30))
+    else:
+        db_update(session_factory, OrganizationORM, org_id, status="closing", suspended_at=when,
+                  closure_requested_at=when, closure_scheduled_for=when + timedelta(days=30))
 
 
 def test_closed_organization_knowledge_purged_after_30_days(client, org, other, session_factory, knowledge_index):

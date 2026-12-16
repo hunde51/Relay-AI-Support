@@ -148,10 +148,17 @@ class LoginRateLimiter:
     def _redis_failed(self, exc: Exception) -> None:
         self._redis_down_until = self._clock() + REDIS_BACKOFF_SECONDS
         self._redis = None
-        logger.warning(
+        logger.error(
             "login rate limiter: Redis unavailable (%s); using in-process limiter for %ss",
             type(exc).__name__, int(REDIS_BACKOFF_SECONDS),
         )
+        from app.core.api_key_rate_limit import _mark_fallback
+
+        _mark_fallback("login")
+
+    def fallback_active(self) -> bool:
+        """True while a configured Redis is being bypassed after a failure (doc 19)."""
+        return bool(self.redis_url) and self._clock() < self._redis_down_until
 
     # ── public API ───────────────────────────────────────────────────────
     async def locked_for(self, email: str, ip: str | None) -> int:
@@ -183,7 +190,11 @@ class LoginRateLimiter:
                 return int(result or 0)
             except Exception as exc:  # noqa: BLE001
                 self._redis_failed(exc)
-        return self._memory.register_failure(subject, self.max_attempts, self.window_seconds, self.lockout_seconds)
+        # Doc 19: per-process memory → each worker allows its share of the attempts.
+        from app.core.api_key_rate_limit import _workers
+
+        attempts = max(1, self.max_attempts // _workers())
+        return self._memory.register_failure(subject, attempts, self.window_seconds, self.lockout_seconds)
 
     async def reset(self, email: str, ip: str | None) -> None:
         """Clear the failure counter after a successful authentication."""

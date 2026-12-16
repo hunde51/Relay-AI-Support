@@ -116,7 +116,9 @@ async def create_ticket_idempotent(
         if locked:
             # Row lock on this period's usage record: serialises concurrent creates,
             # so the limit check and the increment below are atomic.
-            period = await reserve_ticket_quota(db, organization_id, environment)
+            period = await reserve_ticket_quota(
+                db, organization_id, environment, soft_overage=source in tp.INBOUND_SOURCES,
+            )
         if key:
             # Checked before the quota (a replay is never refused for the limit)
             # and again under the lock (a concurrent twin may have just committed).
@@ -150,7 +152,11 @@ async def create_ticket_idempotent(
     repo.add_event(db, ticket, actor, "ticket_created", None, ticket.status, meta)
     # Doc 16: ledger row ``ticket_created:<id>`` (+1 for production) in the ticket's transaction;
     # test tickets are recorded as non-billable.
-    await record_ticket_created(db, organization_id, ticket.id, environment, period=period)
+    if await record_ticket_created(db, organization_id, ticket.id, environment, period=period):
+        # Doc 19: 80 % / 100 % / soft-overage alerts, once per period, in this transaction.
+        from app.services.billing_service import after_ticket_counted
+
+        await after_ticket_counted(db, organization_id, period, source)
 
     fx = Effects(organization_id)
     await fx.webhook(db, ticket, "ticket.created")

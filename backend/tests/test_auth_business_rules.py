@@ -68,15 +68,24 @@ def _inject_once_before_flush(factory):
 # ── Login: suspended organizations ───────────────────────────────────────────
 
 def test_login_rejected_for_suspended_org_after_valid_credentials(client, session_factory):
+    """Doc 20: a closed company rejects everyone; while suspended only the owner signs in, and
+    only to a restricted view (status + export)."""
     org_id = _signup(client, "Suspend Me", "owner@suspend.example.com").json()["organization_id"]
-    _set_org_status(session_factory, org_id, "suspended")
+    _set_org_status(session_factory, org_id, "closed")
 
     resp = _login(client, "owner@suspend.example.com")
     assert resp.status_code == 403
     body = resp.json()
     assert "access_token" not in body and "refresh_token" not in body
-    assert set(body["detail"]) == ENVELOPE_KEYS
+    assert {"code", "message", "request_id"} <= set(body["detail"])
     assert body["detail"]["code"] == "organization_suspended"
+
+    _set_org_status(session_factory, org_id, "suspended")
+    resp = _login(client, "owner@suspend.example.com")
+    assert resp.status_code == 200
+    headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    assert client.get("/organizations/current", headers=headers).json()["restricted"] is True
+    assert client.get("/settings/workspace", headers=headers).status_code == 403
 
 
 def test_suspended_org_with_wrong_password_gets_generic_401(client, session_factory):
@@ -91,12 +100,14 @@ def test_suspended_org_with_wrong_password_gets_generic_401(client, session_fact
 
 def test_login_works_again_after_reactivation(client, session_factory):
     org_id = _signup(client, "Come Back", "owner@back.example.com").json()["organization_id"]
-    _set_org_status(session_factory, org_id, "suspended")
+    _set_org_status(session_factory, org_id, "closed")
     assert _login(client, "owner@back.example.com").status_code == 403
     _set_org_status(session_factory, org_id, "active")
     resp = _login(client, "owner@back.example.com")
     assert resp.status_code == 200
     assert resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    assert client.get("/organizations/current", headers=headers).json()["restricted"] is False
 
 
 def test_existing_token_rejected_once_org_suspended(client, session_factory):

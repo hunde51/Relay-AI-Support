@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { WebhooksSection } from "@/components/developer/WebhooksSection";
 import { OrganizationSection } from "@/components/settings/OrganizationSection";
+import { BillingSection } from "@/components/settings/BillingSection";
 import { useState } from "react";
 import { Key, Webhook, Plus, Trash2, RefreshCw, Copy, Globe, Users, Send, Ban, Activity, DollarSign, Cpu } from "lucide-react";
 import {
@@ -63,6 +64,7 @@ function Settings() {
     { id: "usage", label: "Usage" },
     { id: "widget", label: "Widget" },
     { id: "organization", label: "Organization" },
+    { id: "billing", label: "Billing" },
     { id: "team", label: "Team" },
     { id: "webhooks", label: "Webhooks" },
   ];
@@ -355,6 +357,10 @@ function Settings() {
 
       <Section id="section-organization" title="Organization, plan & limits">
         <OrganizationSection />
+      </Section>
+
+      <Section id="section-billing" title="Billing" icon={<DollarSign className="h-4 w-4" />}>
+        <BillingSection />
       </Section>
 
       <Section id="section-team" title="Team" icon={<Users className="h-4 w-4" />}>

@@ -83,7 +83,7 @@ def other(client):
 
 @pytest.fixture(autouse=True)
 def _no_ai(monkeypatch):
-    async def _noop(db, ticket_id):
+    async def _noop(db, ticket_id, **_kwargs):
         return {}
     monkeypatch.setattr("app.services.widget_service.run_ai_on_ticket", _noop)
 
@@ -511,8 +511,9 @@ def test_closure_purge_erases_customers(client, org, other, session_factory):
     a, b = cust(client, org["h"], "a@x.io"), cust(client, org["h"], "b@x.io", environment="test")
     keep = cust(client, other["h"], "keep@x.io")
     when = utc_now() - timedelta(days=31)
-    db_update(session_factory, OrganizationORM, org["id"], status="suspended", suspended_at=when,
-              closure_requested_at=when)
+    # Doc 20: purges act on finalized closures (status closed).
+    db_update(session_factory, OrganizationORM, org["id"], status="closed", suspended_at=when,
+              closure_requested_at=when, closed_at=when)
 
     async def _purge():
         async with session_factory() as db:

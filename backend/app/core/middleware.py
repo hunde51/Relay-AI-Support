@@ -165,6 +165,8 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
                     latency_ms=int((time.monotonic() - started) * 1000),
                     error_code=error_code,
                     environment=principal.get("environment"),
+                    quota_period=getattr(state, "v1_quota_period", None),
+                    admitted_at=getattr(state, "v1_admitted_at", None),
                 )
             finally:
                 await gen.aclose()

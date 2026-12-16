@@ -82,6 +82,8 @@ async def _log_outcome(
         latency_ms=latency_ms,
         error_code=error_code,
         environment=principal.get("environment"),
+        quota_period=getattr(request.state, "v1_quota_period", None),
+        admitted_at=getattr(request.state, "v1_admitted_at", None),
     )
 
 
@@ -100,7 +102,11 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
 
     org = await db.get(OrganizationORM, key.organization_id)
     if not org or getattr(org, "status", "active") != "active":
-        raise HTTPException(status_code=403, detail="Account suspended. Contact support.")
+        # Doc 20: suspended, closing and closed companies; keys are kept (not revoked).
+        raise HTTPException(status_code=403, detail={
+            "code": "organization_suspended", "message": "Account suspended. Contact support.",
+            "request_id": getattr(request.state, "request_id", None),
+        })
 
     principal = {
         "auth_method": "api_key",
@@ -132,9 +138,13 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
                 "X-RateLimit-Scope": decision.limited_by or "organization",
             },
         )
-    # Doc 16: optional monthly quota of billable requests (production keys only) → 429 with Retry-After.
+    # Doc 19: the monthly quota of billable requests (production keys only) is reserved here,
+    # atomically; the request log releases it if the request ends non-billable (5xx, 429).
     try:
-        await usage_service.check_monthly_api_quota(db, key.organization_id, key.environment)
+        request.state.v1_admitted_at = usage_service.up.utc_now()
+        request.state.v1_quota_period = await usage_service.reserve_api_request(
+            db, key.organization_id, key.environment, now=request.state.v1_admitted_at,
+        )
     except UsageRuleError as exc:
         await _log_outcome(db, request, principal, status_code=429, error_code=exc.code)
         raise

@@ -7,6 +7,7 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services import organization_lifecycle_service as lifecycle
 from app.core.config import settings
 from app.core.errors import api_error
 from app.core.login_rate_limit import get_login_rate_limiter
@@ -106,11 +107,14 @@ async def require_portal_user(
     if not org:
         raise HTTPException(status_code=401, detail="Organization not found")
 
-    if getattr(org, "status", "active") == "suspended":
-        raise HTTPException(
-            status_code=403,
-            detail=SUSPENDED_MESSAGE,
-        )
+    # Doc 20: suspended, closing or closed → 403 organization_suspended with the customer
+    # message; only the owner of a suspended/closing company keeps a restricted view (status
+    # and data export).
+    restricted = False
+    if lifecycle.is_blocked(org):
+        if not lifecycle.owner_restricted_access(org, user.id, request.url.path):
+            raise blocked_error(request, org)
+        restricted = True
 
     return {
         "auth_method": "jwt",
@@ -121,7 +125,17 @@ async def require_portal_user(
         "email": user.email,
         "name": user.name,
         "session_id": token_user.get("session_id"),
+        "organization_status": org.status,
+        "restricted": restricted,
     }
+
+
+def blocked_error(request: Request | None, org: OrganizationORM) -> HTTPException:
+    """403 organization_suspended with the company-facing message and closure date."""
+    return HTTPException(status_code=403, detail={
+        **lifecycle.blocked_detail(org),
+        "request_id": getattr(request.state, "request_id", None) if request is not None else None,
+    })
 
 
 FORBIDDEN_MESSAGE = "You do not have permission to perform this action."
@@ -252,8 +266,8 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
     ).scalar_one_or_none()
     if not org:
         raise _invalid()
-    if getattr(org, "status", "active") == "suspended":
-        raise api_error(request, 403, "organization_suspended", SUSPENDED_MESSAGE)
+    if lifecycle.is_blocked(org) and not (org.status in ("suspended", "closing") and org.owner_user_id == user.id):
+        raise blocked_error(request, org)
 
     issued = await sessions.start_session(db, user)
     await db.commit()

@@ -50,6 +50,8 @@ PRIORITIES = ("low", "medium", "high", "critical")
 CATEGORIES = ("billing", "technical", "general", "account")
 SOURCES = ("manual", "api", "widget", "email_gmail", "email_outlook")
 EMAIL_SOURCES = ("email_gmail", "email_outlook")
+# Doc 19: customer channels get a 10 % soft overage on the monthly ticket limit.
+INBOUND_SOURCES = ("widget", *EMAIL_SOURCES)
 ENVIRONMENTS = ("test", "production")
 
 # SLA: resolution due, counted from created_at.

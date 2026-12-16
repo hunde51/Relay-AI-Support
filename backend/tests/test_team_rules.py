@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
+from platform_support import platform_headers, platform_token  # noqa: E402  (doc 20)
 
 PW = "Password123!"
 
@@ -125,12 +126,6 @@ def join(client, h, outbox, email, role) -> dict:
     return body
 
 
-def platform_token(client) -> str:
-    r = client.post("/platform-admin/api/bootstrap", json={
-        "email": "ops@relay.ai", "name": "Op One", "password": "PlatformPass123!", "bootstrap_secret": "",
-    })
-    assert r.status_code == 201, r.text
-    return r.json()["access_token"]
 
 
 def audit(session_factory, org_id, action=None):
@@ -250,19 +245,26 @@ def test_transfer_ownership(client, team, mails, session_factory):
 
 def test_platform_owner_reassignment_is_audited(client, team, mails, session_factory):
     from app.models.platform_admin import PlatformAuditLogORM
-    ph = H(platform_token(client))
+    ph = platform_headers(client)
     url = f"/platform-admin/api/companies/{team['id']}/owner"
     assert client.post(url, json={"user_id": team["admin2"]["user_id"]}, headers=ph).status_code == 422  # reason
-    r = client.post(url, json={"user_id": team["dev"]["user_id"], "reason": "owner left company"}, headers=ph)
+    why = {"reason": "owner left the company for good", "evidence_ref": "SUP-77"}
+    # Doc 20: refused while the current owner is an active admin (unless force + approval).
+    r = client.post(url, json={"user_id": team["admin2"]["user_id"], **why}, headers=ph)
+    assert r.status_code == 409 and code(r) == "owner_active"
+    from app.db.models import UserORM
+    db_update(session_factory, UserORM, team["owner"]["user_id"], is_active=False)
+    r = client.post(url, json={"user_id": team["dev"]["user_id"], **why}, headers=ph)
     assert r.status_code == 422 and code(r) == "invalid_new_owner"
     # a company token can't use platform endpoints, a platform token can't use company ones
-    assert client.post(url, json={"user_id": team["admin2"]["user_id"], "reason": "owner left company"},
-                       headers=team["owner"]["h"]).status_code == 401
+    assert client.post(url, json={"user_id": team["admin2"]["user_id"], **why},
+                       headers=team["admin2"]["h"]).status_code == 401
     assert client.get("/members", headers=ph).status_code == 401
-    r = client.post(url, json={"user_id": team["admin2"]["user_id"], "reason": "owner left company"}, headers=ph)
+    r = client.post(url, json={"user_id": team["admin2"]["user_id"], **why}, headers=ph)
     assert r.status_code == 200 and r.json()["owner_user_id"] == team["admin2"]["user_id"]
-    rows = db_rows(session_factory, PlatformAuditLogORM, PlatformAuditLogORM.action == "company.owner_reassigned")
-    assert rows and rows[0].reason == "owner left company"
+    rows = db_rows(session_factory, PlatformAuditLogORM, PlatformAuditLogORM.action == "company.owner_reassigned",
+                   PlatformAuditLogORM.outcome == "success")  # doc 20: refusals are audited too
+    assert rows and rows[0].reason == "owner left the company for good"
     assert rows[0].before_state == {"owner_user_id": team["owner"]["user_id"]}
 
 
@@ -452,7 +454,7 @@ def test_revoke_rules(client, team, outbox, session_factory):
 
 def test_single_plan_catalog(client):
     from app.services.billing_service import PLAN_LIMITS
-    plans = client.get("/platform-admin/api/plans", headers=H(platform_token(client))).json()
+    plans = client.get("/platform-admin/api/plans", headers=platform_headers(client)).json()
     assert [p["id"] for p in plans] == ["starter", "pro", "enterprise", "growth", "business"]
     assert {p["id"] for p in plans if p["assignable"]} == {"starter", "pro", "enterprise"}
     assert {p["id"] for p in plans if p["legacy"]} == {"growth", "business"}
@@ -472,7 +474,7 @@ def test_legacy_plan_keeps_its_limits(client, team, session_factory):
 
 def test_platform_limits_endpoint_and_seat_limit(client, team, outbox, session_factory):
     from app.models.platform_admin import PlatformAuditLogORM
-    ph = H(platform_token(client))
+    ph = platform_headers(client)
     url = f"/platform-admin/api/companies/{team['id']}/limits"
     assert client.post(url, json={"limits": {"max_members": 3}}, headers=ph).status_code == 422  # reason
     r = client.post(url, json={"limits": {"bogus": 3}, "reason": "contract change"}, headers=ph)
@@ -519,9 +521,9 @@ def test_effective_limit_is_used_for_enforcement(client, team):
 
 
 def test_assign_plan_resets_overrides_and_refuses_legacy(client, team):
-    ph = H(platform_token(client))
+    ph = platform_headers(client)
     client.post(f"/platform-admin/api/companies/{team['id']}/limits",
-                json={"limits": {"max_members": 3}, "reason": "temporary"}, headers=ph)
+                json={"limits": {"max_members": 3}, "reason": "temporary (doc 20)"}, headers=ph)
     r = client.post(f"/platform-admin/api/companies/{team['id']}/plan",
                     json={"plan": "pro", "reason": "upgrade signed"}, headers=ph)
     assert r.status_code == 200
@@ -713,8 +715,9 @@ def test_old_invitations_anonymised_and_closed_orgs_purged(client, team, outbox,
     assert rows[recent["id"]].email == "recent@x.example.com"
     assert rows[pending["id"]].email == "pending@x.example.com"
 
-    db_update(session_factory, OrganizationORM, team["id"], status="suspended",
-              closure_requested_at=now_naive() - timedelta(days=40), suspended_at=now_naive() - timedelta(days=40))
+    db_update(session_factory, OrganizationORM, team["id"], status="closed",  # doc 20: finalized closure
+              closure_requested_at=now_naive() - timedelta(days=40), suspended_at=now_naive() - timedelta(days=40),
+              closed_at=now_naive() - timedelta(days=10))
 
     async def _purge():
         async with session_factory() as db:

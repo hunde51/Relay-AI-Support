@@ -22,6 +22,9 @@ class AIRunORM(Base):
     model_name: Mapped[str | None] = mapped_column(String)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer)
     completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    # Doc 19: the usage period whose monthly_ai_run_limit seat this run reserved at start
+    # (NULL = no reservation: unlimited, test, or already released after a failure).
+    quota_period: Mapped[str | None] = mapped_column(String(7), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
     ticket: Mapped["TicketORM"] = relationship(back_populates="ai_runs")

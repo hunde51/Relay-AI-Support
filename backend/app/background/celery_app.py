@@ -42,6 +42,10 @@ celery_app.conf.update(
             "task": "app.background.tasks.webhook_maintenance_task",
             "schedule": 60.0,  # due/lost deliveries, stale claims, retention (doc 17)
         },
+        "billing-reconcile-every-day": {
+            "task": "app.background.tasks.billing_reconcile_task",
+            "schedule": 86400.0,  # stripe mode only; no-op without STRIPE_SECRET_KEY (doc 19)
+        },
         "reconcile-usage-every-day": {
             "task": "app.background.tasks.reconcile_usage_task",
             "schedule": 86400.0,  # current and previous period (doc 16)

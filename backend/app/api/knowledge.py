@@ -30,6 +30,7 @@ from app.db.models import (
 from app.services import knowledge_service as ks
 from app.services import rag_service, storage_service
 from app.services.billing_service import check_knowledge_doc_limit
+from app.services.organization_service import lock_organization
 
 logger = logging.getLogger(__name__)
 
@@ -172,8 +173,16 @@ async def upload_document(
     current_user: dict = Depends(require_permission(Permission.KNOWLEDGE_WRITE)),
 ):
     org_id = current_user["organization_id"]
+    # Fast 402 before reading the upload (unlocked, advisory).
     await check_knowledge_doc_limit(db, org_id)
     content, ext = await _read_upload(file)
+
+    # Doc 19: serialise uploads of this organization and re-count right before the insert, so
+    # concurrent uploads can't pass the limit. Both environments count; new versions of a
+    # document (POST /documents/{id}/versions) don't. Taken before the default source is
+    # resolved, so parallel first uploads also create that source once.
+    await lock_organization(db, org_id)
+    await check_knowledge_doc_limit(db, org_id)
 
     if source_id:
         src = await ks.get_live_source(db, source_id, org_id)

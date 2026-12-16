@@ -7,6 +7,7 @@ from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, AuditLogORM
 from app.ai_engine.graph import agent_graph
 from app.ai_engine.state import AgentState
 from app.repositories import ticket_repository
+from app.repositories import ticket_repository as ticket_service_repo
 from app.db.models import OrganizationSettingsORM
 from app.core.config import settings
 from app.core.ws_manager import manager
@@ -77,8 +78,22 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
         ai_run.status = "failed"
         ai_run.error = "Ticket not found"
         ai_run.completed_at = _utc_now()
+        await _release_reservation(db, ai_run.id)
         await db.commit()
         return {"error": "Ticket not found"}
+
+    # Doc 20: no AI for a suspended, closing or closed company (queued runs are canceled).
+    if ticket.organization_id:
+        from app.models.org import OrganizationORM as _Org
+
+        org_status = (await db.execute(select(_Org.status).where(_Org.id == ticket.organization_id))).scalar_one_or_none()
+        if org_status != "active":
+            ai_run.status = "failed"
+            ai_run.error = "organization_inactive"
+            ai_run.completed_at = _utc_now()
+            await _release_reservation(db, ai_run.id)
+            await db.commit()
+            return {"error": "organization_inactive"}
 
     # Respect organization-level AI enablement (feature flag)
     if ticket.organization_id:
@@ -88,6 +103,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
             ai_run.status = "failed"
             ai_run.error = "AI disabled for organization"
             ai_run.completed_at = _utc_now()
+            await _release_reservation(db, ai_run.id)
             await db.commit()
             return {"error": "AI disabled for organization"}
 
@@ -111,6 +127,12 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
         await db.refresh(ai_run)
         ai_runs_total.labels(status="success").inc()
         # Doc 16: one ledger row per run (``ai_run:<id>``), committed here; a repeat is not counted.
+        # Doc 19: a run that reserved its AI-run unit at start isn't counted again; a run that
+        # didn't complete gives the unit back.
+        reserved = ai_run.quota_period is not None
+        if reserved and ai_run.status != "completed":
+            await _release_reservation(db, ai_run.id)
+            reserved = False
         if usage_org_id:
             await _record_ai_run(
                 db,
@@ -122,6 +144,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
                 environment=usage_environment,
                 succeeded=ai_run.status == "completed",
                 attempt=ai_run.started_at.isoformat() if ai_run.started_at else None,
+                quota_reserved=reserved,
             )
             await db.commit()
     except Exception as e:
@@ -131,6 +154,10 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
         ai_run.status = "failed"
         ai_run.error = str(e)
         ai_run.completed_at = _utc_now()
+        try:
+            await _release_reservation(db, ai_run.id)
+        except Exception:
+            logger.exception("usage: could not release the AI-run reservation of %s", ai_run.id)
         if usage_org_id:
             try:
                 # Tokens spent by a failed run are recorded, never billed.
@@ -163,17 +190,45 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
     }
 
 
-async def run_ai_on_ticket(db: AsyncSession, ticket_id: str) -> dict:
+async def _release_reservation(db: AsyncSession, ai_run_id: str) -> None:
+    from app.services.usage_service import release_ai_run
+
+    await release_ai_run(db, ai_run_id)
+
+
+async def run_ai_on_ticket(db: AsyncSession, ticket_id: str, *, automatic: bool = False) -> dict:
+    """Start an AI run (doc 19: reserves one unit of ``monthly_ai_run_limit`` first).
+
+    Over the limit: a manual run → 402 ``ai_run_limit_exceeded``; an automatic run (widget
+    tickets and follow-ups) is skipped and recorded as an ``ai_skipped`` event on the ticket —
+    the ticket itself is unaffected.
+    """
+    from app.core.billing_policy import BillingRuleError
+    from app.services.usage_service import reserve_ai_run
+
     ticket = await ticket_repository.get_by_id(db, ticket_id)
     if not ticket:
         return {"error": "Ticket not found"}
+    organization_id = ticket.organization_id
+    try:
+        quota_period = await reserve_ai_run(db, organization_id, getattr(ticket, "environment", None))
+    except BillingRuleError as exc:
+        if not automatic:
+            raise
+        ticket = await ticket_repository.get_by_id(db, ticket_id)
+        ticket_service_repo.add_event(db, ticket, Actor.system(), "ai_skipped", None, None,
+                                      {"reason": exc.code, "limit": exc.extra.get("limit")})
+        await db.commit()
+        logger.info("AI run skipped ticket=%s org=%s: %s", ticket_id, organization_id, exc.code)
+        return {"skipped": True, "reason": exc.code, "ticket_id": ticket_id}
 
     ai_run = AIRunORM(
         ticket_id=ticket_id,
-        organization_id=ticket.organization_id,
+        organization_id=organization_id,
         status="queued" if settings.REDIS_URL else "running",
         started_at=_utc_now() if not settings.REDIS_URL else None,
         model_name="gemini-1.5-flash",
+        quota_period=quota_period,
     )
     db.add(ai_run)
     await db.commit()

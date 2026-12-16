@@ -191,3 +191,15 @@ def send_ownership_changed_email(to: str, org_name: str, new_owner_name: str, *,
         paragraphs = [f"{new_owner_name} is now the owner of {org_name} on RelayAI.",
                       "You remain an admin of the organization."]
     return send_email(to, f"Ownership of {org_name} changed", _simple_html("Ownership changed", paragraphs))
+
+
+def send_billing_notice_email(to: str, org_name: str, subject: str, body: str, link: tuple[str, str] | None = None) -> bool:
+    """Billing and usage notices (doc 19): limit alerts, grace period, plan changes."""
+    return send_email(to, f"{subject} — {org_name}", _simple_html(subject, [body], link))
+
+
+def send_platform_notice_email(to: str, subject: str, paragraphs: list[str],
+                               link: tuple[str, str] | None = None) -> bool:
+    """Doc 20: platform notices — admin invitations, approval requests, account suspension,
+    closure, recovery actions. Never carries an internal reason."""
+    return send_email(to, subject, _simple_html(subject, paragraphs, link))

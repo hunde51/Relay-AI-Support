@@ -503,12 +503,13 @@ async def erase_customer(db: AsyncSession, organization_id: str, customer_id: st
     await db.commit()
 
 
-async def erase_closed_organizations(db: AsyncSession, now: datetime | None = None) -> dict:
+async def erase_closed_organizations(db: AsyncSession, now: datetime | None = None,
+        organization_ids: list[str] | None = None) -> dict:
     """Erase the customers of organizations closed for 30 days (same rule as knowledge, doc 13)."""
     from app.services.knowledge_service import closed_organization_ids
 
     summary = {"organizations": 0, "customers_erased": 0}
-    for org_id in await closed_organization_ids(db, now):
+    for org_id in await closed_organization_ids(db, now, organization_ids):
         ids = (await db.execute(select(CustomerORM.id).where(
             CustomerORM.organization_id == org_id, CustomerORM.status != cp.ERASED,
         ))).scalars().all()

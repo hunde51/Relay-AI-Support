@@ -961,29 +961,28 @@ def _closure_cutoff(now: datetime) -> datetime:
     return now - timedelta(days=kp.CLOSURE_RETENTION_DAYS)
 
 
-async def closed_organization_ids(db: AsyncSession, now: datetime | None = None) -> list[str]:
-    """Organizations closed for more than 30 days (doc 13 §2.9); shared with the customer purge (doc 15)."""
-    cutoff = _closure_cutoff(now or utc_now())
-    return list((
-        await db.execute(
-            select(OrganizationORM.id).where(
-                OrganizationORM.status != "active",
-                OrganizationORM.closure_requested_at.is_not(None),
-                OrganizationORM.closure_requested_at <= cutoff,
-                or_(OrganizationORM.suspended_at.is_(None), OrganizationORM.suspended_at <= cutoff),
-            )
-        )
-    ).scalars().all())
+async def closed_organization_ids(db: AsyncSession, now: datetime | None = None,
+                                  organization_ids: list[str] | None = None) -> list[str]:
+    """Organizations whose closure was finalized (doc 20: explicit ``status = 'closed'``) and that
+    are not under legal hold. Shared by the knowledge, customer (doc 15), webhook (doc 17) and
+    invitation (doc 18) purges. ``organization_ids`` limits the result (final closure passes the
+    one organization it is closing)."""
+    q = select(OrganizationORM.id).where(OrganizationORM.status == "closed",
+                                         OrganizationORM.legal_hold == False)  # noqa: E712
+    if organization_ids is not None:
+        q = q.where(OrganizationORM.id.in_(organization_ids))
+    return list((await db.execute(q)).scalars().all())
 
 
-async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None) -> dict:
+async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None,
+                                     organization_ids: list[str] | None = None) -> dict:
     """Delete the knowledge of organizations closed for more than 30 days.
 
     Closed = suspended by a platform admin with a pending closure request
     (doc 13 §2.9). Only knowledge data is removed; billing, audit and
     security records are untouched.
     """
-    orgs = await closed_organization_ids(db, now)
+    orgs = await closed_organization_ids(db, now, organization_ids)
     summary = {"organizations": 0, "documents_deleted": 0, "documents_pending": 0}
     for org_id in orgs:
         doc_ids = (

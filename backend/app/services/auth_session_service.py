@@ -146,7 +146,8 @@ async def _load_active_principal(db: AsyncSession, user_id: str, org_id: str) ->
     org = (await db.execute(select(OrganizationORM).where(OrganizationORM.id == org_id))).scalar_one_or_none()
     if not org:
         raise SessionError(401, "invalid_refresh_token", "Your session has ended. Please sign in again.")
-    if getattr(org, "status", "active") == "suspended":
+    # Doc 20: only the owner of a suspended or closing company keeps a (restricted) session.
+    if org.status != "active" and not (org.status in ("suspended", "closing") and org.owner_user_id == user.id):
         raise SessionError(403, "organization_suspended",
                            "This account has been suspended. Contact support for assistance.")
     return user

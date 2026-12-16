@@ -762,7 +762,7 @@ def test_closure_purge_removes_webhooks(client, org, other, session_factory):
     keep = endpoint(client, other["h"])
     old = utc_now() - timedelta(days=31)
     exec_sql(session_factory, update(OrganizationORM).where(OrganizationORM.id == org["id"]).values(
-        status="suspended", suspended_at=old, closure_requested_at=old))
+        status="closed", suspended_at=old, closure_requested_at=old, closed_at=old))  # doc 20
 
     async def _go():
         async with session_factory() as db:

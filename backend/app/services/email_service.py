@@ -15,6 +15,7 @@ from app.core.encrypt import decrypt_token, encrypt_token
 from app.db.models import (
     EmailIntegrationORM,
     EmailMessageORM,
+    OrganizationORM,
     TicketMessageORM,
     TicketORM,
 )
@@ -373,12 +374,27 @@ async def ingest_inbound_email(
       customer message on it (status side effects apply, nothing is emailed back).
     * The thread's ticket is closed → a new ticket, its first event naming the
       previous ticket.
-    * The monthly ticket limit is reached → the email is recorded with no ticket
-      (``ticket_id`` null) and logged, so the poller doesn't retry it forever.
+    * The monthly ticket limit is reached (doc 19: beyond the 10 % inbound soft overage) → the
+      email is stored with ``quota_blocked = true`` and no ticket. Maintenance turns it into a
+      ticket, oldest first, once quota is available again (``release_quota_blocked_emails``).
+    * The company is suspended (doc 20) → the email is stored with ``inbound_status =
+      'org_suspended'`` and no ticket (no customer is created); restore processes the ones
+      younger than 30 days. Closing or closed companies are not polled.
     Returns True when a ticket or message was created.
     """
     org_id = integration.organization_id
     integration_id, integration_address = integration.id, integration.email_address
+    org_status = (await db.execute(select(OrganizationORM.status).where(OrganizationORM.id == org_id))).scalar_one_or_none()
+    if org_status != "active":
+        db.add(EmailMessageORM(
+            email_integration_id=integration_id, provider_message_id=message_id, provider_thread_id=thread_id,
+            from_address=(from_email or "")[:320], to_address=integration_address,
+            subject=tp.clip_title(subject, fallback=tp.NO_SUBJECT), body_text=body, direction="inbound",
+            ticket_id=None, inbound_status="org_suspended",
+        ))
+        await db.commit()
+        logger.info("Inbound email %s for org %s held: organization %s", message_id, org_id, org_status)
+        return False
     # Doc 15: the shared resolver (normalised + validated email, race-safe, never
     # overwrites an existing customer's name). Committed on its own: the sender is
     # a real contact even if the ticket is refused below (ticket limit).
@@ -435,14 +451,136 @@ async def ingest_inbound_email(
         if exc.code != "ticket_limit_exceeded":
             raise
         logger.warning(
-            "Inbound email %s for org %s not turned into a ticket: monthly ticket limit reached",
+            "Inbound email %s for org %s held (quota_blocked): monthly ticket limit reached",
             message_id, org_id,
         )
-        db.add(EmailMessageORM(ticket_id=None, **record))
+        db.add(EmailMessageORM(ticket_id=None, quota_blocked=True, **record))
         await db.commit()
         return False
 
     db.add(EmailMessageORM(ticket_id=ticket_id, **record))
+    await db.commit()
+    return True
+
+
+async def release_quota_blocked_emails(db: AsyncSession, *, per_organization: int = 200) -> dict:
+    """Turn quota_blocked emails into tickets, oldest first, while quota allows (doc 19).
+
+    Runs from the maintenance task. Per organization it stops at the first email still refused
+    by the ticket limit (new period, upgrade or raised entitlement frees quota). Commits per email.
+    """
+    rows = (await db.execute(
+        select(EmailMessageORM.id, EmailIntegrationORM.organization_id)
+        .join(EmailIntegrationORM, EmailIntegrationORM.id == EmailMessageORM.email_integration_id)
+        .join(OrganizationORM, OrganizationORM.id == EmailIntegrationORM.organization_id)
+        .where(EmailMessageORM.quota_blocked.is_(True), OrganizationORM.status == "active")
+        .order_by(EmailMessageORM.created_at, EmailMessageORM.id)
+    )).all()
+    by_org: dict[str, list[str]] = {}
+    for message_id, org_id in rows:
+        by_org.setdefault(org_id, []).append(message_id)
+    released = still_blocked = 0
+    for org_id, message_ids in by_org.items():
+        for index, message_id in enumerate(message_ids[:per_organization]):
+            try:
+                if not await _release_one(db, message_id):
+                    still_blocked += len(message_ids) - index
+                    break
+                released += 1
+            except Exception:
+                await db.rollback()
+                logger.exception("quota_blocked email %s could not be released", message_id)
+                still_blocked += len(message_ids) - index
+                break
+    return {"released": released, "still_blocked": still_blocked}
+
+
+async def release_suspended_emails(db: AsyncSession, organization_id: str | None = None, *,
+                                   now: datetime | None = None, limit: int = 200) -> dict:
+    """Doc 20: turn emails received while the company was suspended into tickets, oldest first,
+    once it is active again — only those younger than 30 days; older ones stay as history. An
+    email refused by the ticket limit becomes quota_blocked (released later by maintenance)."""
+    from app.core.platform_rbac import SUSPENDED_EMAIL_MAX_AGE
+
+    cutoff = (now or _utc_now().replace(tzinfo=None)) - SUSPENDED_EMAIL_MAX_AGE
+    q = (select(EmailMessageORM.id)
+         .join(EmailIntegrationORM, EmailIntegrationORM.id == EmailMessageORM.email_integration_id)
+         .join(OrganizationORM, OrganizationORM.id == EmailIntegrationORM.organization_id)
+         .where(EmailMessageORM.inbound_status == "org_suspended", OrganizationORM.status == "active",
+                EmailMessageORM.created_at >= cutoff)
+         .order_by(EmailMessageORM.created_at, EmailMessageORM.id).limit(limit))
+    if organization_id:
+        q = q.where(EmailIntegrationORM.organization_id == organization_id)
+    released = blocked = 0
+    for message_id in (await db.execute(q)).scalars().all():
+        try:
+            if await _release_one(db, message_id, held="suspended"):
+                released += 1
+            else:
+                blocked += 1
+        except Exception:
+            await db.rollback()
+            logger.exception("suspended-period email %s could not be released", message_id)
+    return {"released": released, "quota_blocked": blocked}
+
+
+async def _release_one(db: AsyncSession, message_id: str, *, held: str = "quota") -> bool:
+    held_filter = (EmailMessageORM.inbound_status == "org_suspended" if held == "suspended"
+                   else EmailMessageORM.quota_blocked.is_(True))
+    msg = (await db.execute(
+        select(EmailMessageORM).where(EmailMessageORM.id == message_id, held_filter)
+    )).scalar_one_or_none()
+    if msg is None:
+        return True
+    integration = await db.get(EmailIntegrationORM, msg.email_integration_id)
+    org_id = integration.organization_id
+    provider = "email_outlook" if integration.provider == "outlook" else "email_gmail"
+    from_address, thread_id, subject, body = msg.from_address, msg.provider_thread_id, msg.subject, msg.body_text
+    try:
+        customer, _ = await customer_service.resolve_or_create(
+            db, organization_id=org_id, environment=cp.EMAIL_ENVIRONMENT,
+            email=from_address, name=None, source=provider,
+        )
+    except cp.CustomerRuleError:
+        await db.rollback()
+        await db.execute(
+            EmailMessageORM.__table__.update().where(EmailMessageORM.id == message_id)
+            .values(quota_blocked=False, inbound_status=None)
+        )
+        await db.commit()
+        return True
+    actor = tp.Actor.customer(customer.id)
+    previous = await _thread_ticket(db, integration, thread_id)
+    try:
+        if previous is not None and previous.status != tp.CLOSED:
+            await ticket_service.add_message(
+                db, previous.id, MessageCreate(body=tp.clip_body(body)),
+                organization_id=org_id, actor=actor, deliver=False,
+            )
+            ticket_id = previous.id
+        else:
+            ticket = await ticket_service.create_ticket(
+                db, TicketCreate(title=tp.clip_title(subject), message=tp.clip_body(body)),
+                source=provider, customer_id=customer.id, organization_id=org_id, actor=actor,
+                previous_ticket_id=previous.id if previous is not None else None,
+            )
+            ticket_id = ticket.id
+    except tp.TicketRuleError as exc:
+        await db.rollback()
+        if exc.code == "ticket_limit_exceeded":
+            if held == "suspended":
+                # Hand it to the quota-blocked release (doc 19).
+                await db.execute(
+                    EmailMessageORM.__table__.update().where(EmailMessageORM.id == message_id)
+                    .values(quota_blocked=True, inbound_status=None)
+                )
+                await db.commit()
+            return False
+        raise
+    await db.execute(
+        EmailMessageORM.__table__.update().where(EmailMessageORM.id == message_id)
+        .values(quota_blocked=False, inbound_status=None, ticket_id=ticket_id)
+    )
     await db.commit()
     return True
 
@@ -454,6 +592,11 @@ async def send_reply(db: AsyncSession, ticket_id: str, body: str) -> bool:
     """Send a reply to an email-sourced ticket via the correct provider."""
     ticket = await db.get(TicketORM, ticket_id)
     if not ticket or ticket.source not in ("email_gmail", "email_outlook"):
+        return False
+    # Doc 20: nothing is sent for a suspended, closing or closed company.
+    org_status = (await db.execute(
+        select(OrganizationORM.status).where(OrganizationORM.id == ticket.organization_id))).scalar_one_or_none()
+    if org_status != "active":
         return False
 
     email_msg_result = await db.execute(

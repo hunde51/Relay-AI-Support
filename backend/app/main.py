@@ -26,6 +26,7 @@ from app.api.members import router as members_router
 from app.api.organizations import router as organizations_router
 from app.api.usage import router as usage_router
 from app.api.stripe_webhook import router as stripe_router
+from app.api.billing import router as billing_router
 from app.api.platform_admin import router as platform_admin_router
 from app.core.middleware import AuthMiddleware, StructuredLogMiddleware, RateLimitMiddleware, UsageTrackingMiddleware
 from app.core.metrics import request_duration
@@ -61,12 +62,34 @@ def _assert_production_secrets() -> None:
             "PLATFORM_ADMIN_SECRET is set to a development placeholder. "
             "Generate a real secret before deploying to production."
         )
+    if env == "production" and (getattr(settings, "PLATFORM_ADMIN_BOOTSTRAP", "") or "").strip():
+        # Doc 20: the first superadmin is created with `python -m app.cli platform-admin create`
+        # (or bootstrap in a non-production environment); the bootstrap secret must be unset.
+        raise RuntimeError(
+            "PLATFORM_ADMIN_BOOTSTRAP must be empty in production. Create platform admins with "
+            "`python -m app.cli platform-admin create`."
+        )
     if not settings.QDRANT_URL:
         raise RuntimeError(
             "QDRANT_URL must be set in production. "
             "The local .qdrant file path fallback is not available in production."
         )
+    if not settings.REDIS_URL:
+        # Doc 19: the API and login rate limiters must be shared across workers and instances.
+        raise RuntimeError(
+            "REDIS_URL must be set in production. Without it the API and login rate limiters "
+            "run per process and the plan limits are not enforced across workers."
+        )
     logger.info("startup_checks=passed environment=%s", env)
+
+
+def _assert_billing_config() -> None:
+    """Doc 19: BILLING_MODE=stripe needs STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and a price map
+    onto assignable plans; refuse to start otherwise."""
+    from app.core.billing_policy import check_billing_config
+    from app.core.config import settings
+
+    check_billing_config(settings)
 
 
 def _assert_environment_explicit() -> None:
@@ -96,6 +119,7 @@ def _assert_environment_explicit() -> None:
 async def lifespan(app: FastAPI):
     _assert_environment_explicit()
     _assert_production_secrets()
+    _assert_billing_config()
     logger.info("startup event=lifespan_start")
     # Run idempotent seed on every startup (safe — skips if already seeded)
     await run_seed()
@@ -187,7 +211,7 @@ app.add_middleware(
     ],
     allow_origin_regex=r"http://localhost:\d+",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id", "X-Platform-Reauth"],
     allow_credentials=False,
 )
 
@@ -200,7 +224,8 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from app.core.ticket_policy import TicketRuleError  # noqa: E402
 
 _ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/usage", "/webhooks",
-                      "/members", "/invitations", "/organizations/current", "/settings/plan")
+                      "/members", "/invitations", "/organizations/current", "/settings/plan", "/billing",
+                      "/platform-admin")
 
 
 @app.exception_handler(TicketRuleError)
@@ -254,6 +279,7 @@ app.include_router(members_router)
 app.include_router(organizations_router)
 app.include_router(usage_router)
 app.include_router(stripe_router)
+app.include_router(billing_router)
 app.include_router(platform_admin_router)
 
 _WIDGET_JS = (Path(__file__).resolve().parent / "widget_script" / "widget.js").read_text()
@@ -328,6 +354,20 @@ async def health_ready():
         checks["qdrant"] = f"error: {exc}"
         failed = True
 
+    # ── Rate limiters (doc 19): serving, but on the per-process fallback ───────
+    degraded = False
+    try:
+        from app.core.api_key_rate_limit import get_api_key_rate_limiter
+        from app.core.login_rate_limit import get_login_rate_limiter
+
+        fallback = [name for name, limiter in (("api_key", get_api_key_rate_limiter()),
+                                                ("login", get_login_rate_limiter()))
+                    if limiter.fallback_active()]
+        checks["rate_limiter"] = f"fallback_in_memory: {', '.join(fallback)}" if fallback else "ok"
+        degraded = bool(fallback)
+    except Exception as exc:
+        checks["rate_limiter"] = f"error: {exc}"
+
     # ── Alembic migration state ───────────────────────────────────────────────
     try:
         from sqlalchemy import text
@@ -343,9 +383,10 @@ async def health_ready():
         # Migration table missing is a warning, not fatal for the readiness check
         # (the migrate service handles it before backend starts)
 
+    # A limiter fallback keeps serving (200) but is reported as degraded.
     status_code = 503 if failed else 200
     body = {
-        "status": "degraded" if failed else "ready",
+        "status": "degraded" if (failed or degraded) else "ready",
         "checks": checks,
     }
     return JSONResponse(content=body, status_code=status_code)

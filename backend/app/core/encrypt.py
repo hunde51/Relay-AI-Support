@@ -67,3 +67,25 @@ def encrypt_webhook_secret(plain: str) -> str:
 
 def decrypt_webhook_secret(cipher: str) -> str:
     return _webhook_cipher().decrypt(cipher.encode()).decode()
+
+
+# ── Platform-admin TOTP secrets (doc 20) ─────────────────────────────────────
+# Same root key, its own HKDF label.
+
+PLATFORM_MFA_INFO = b"relayai-platform-mfa-secret"
+_mfa_fernet: Fernet | None = None
+
+
+def _mfa_cipher() -> Fernet:
+    global _mfa_fernet
+    if _mfa_fernet is None:
+        _mfa_fernet = Fernet(_derive_key(PLATFORM_MFA_INFO))
+    return _mfa_fernet
+
+
+def encrypt_mfa_secret(plain: str) -> str:
+    return _mfa_cipher().encrypt(plain.encode()).decode()
+
+
+def decrypt_mfa_secret(cipher: str) -> str:
+    return _mfa_cipher().decrypt(cipher.encode()).decode()

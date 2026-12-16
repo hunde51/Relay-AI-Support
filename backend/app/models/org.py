@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, make_id
@@ -30,6 +30,38 @@ class OrganizationORM(TimestampMixin, Base):
     owner_user_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT", use_alter=True, name="fk_organizations_owner_user_id"),
         nullable=True,
+    )
+    # Billing (doc 19). billing_source decides who may change the plan: "manual" = only the
+    # platform admin (Stripe events are recorded and ignored), "stripe" = Stripe subscription
+    # state. subscription_* mirror the last applied Stripe state; billing_state_at is the
+    # Stripe ``created`` time of that event (older events are stale).
+    billing_source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual",
+                                                nullable=False)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    subscription_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    trial_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    grace_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    billing_state_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Doc 20: explicit closure. closing = final closure scheduled for closure_scheduled_for (access
+    # blocked as for suspension); closed = finalized tombstone (closed_at). The customer-facing
+    # suspension message is separate from the internal suspended_reason.
+    closure_scheduled_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspended_customer_message: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # Legal hold (superadmin): blocks closure purges and audit-log retention for this company.
+    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active','suspended','closing','closed')", name="ck_organizations_status"),
+        CheckConstraint("billing_source IN ('manual','stripe')", name="ck_organizations_billing_source"),
+        CheckConstraint(
+            "subscription_status IS NULL OR subscription_status IN ('trialing','active','past_due','unpaid',"
+            "'canceled','incomplete','incomplete_expired','paused')",
+            name="ck_organizations_subscription_status",
+        ),
+        UniqueConstraint("stripe_customer_id", name="uq_organizations_stripe_customer_id"),
     )
 
     users: Mapped[list["UserORM"]] = relationship(
@@ -102,6 +134,8 @@ class OrganizationSettingsORM(TimestampMixin, Base):
     # defaults (written only by platform-admin endpoints). Company caps below the entitlement
     # live in ``self_limits`` ({limit_key: int}), written only by the company owner.
     max_members: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Doc 19: successful production AI runs per calendar month (platform override).
+    monthly_ai_run_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     self_limits: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     settings: Mapped[dict | None] = mapped_column(JSON)
 

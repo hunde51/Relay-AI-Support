@@ -192,7 +192,9 @@ def test_refresh_rejected_for_suspended_org_without_consuming_token(client, sess
         return lambda db: db.execute(update(OrganizationORM)
                                      .where(OrganizationORM.id == body["organization_id"]).values(status=value))
 
-    _db(session_factory, _status("suspended"))
+    # Doc 20: the owner of a suspended company keeps a restricted session, so the refresh is
+    # refused for a closed company (everyone) and the token stays usable afterwards.
+    _db(session_factory, _status("closed"))
     resp = _refresh(client, body["refresh_token"])
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == "organization_suspended"

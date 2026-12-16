@@ -14,13 +14,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   adminApi,
   getAdminErrorMessage,
   type AdminCompanyDetail,
@@ -31,6 +24,7 @@ const ROWS: [PlanLimitKey, string][] = [
   ["max_members", "Seats"],
   ["monthly_ticket_limit", "Tickets / month"],
   ["monthly_api_request_limit", "API requests / month"],
+  ["monthly_ai_run_limit", "AI runs / month"],
   ["api_rate_limit", "API rate limit / min"],
   ["max_knowledge_docs", "Knowledge docs"],
 ];
@@ -43,7 +37,6 @@ function show(v: number | null | undefined) {
 export function CompanyLimitsPanel({ company }: { company: AdminCompanyDetail }) {
   const qc = useQueryClient();
   const [limitsOpen, setLimitsOpen] = useState(false);
-  const [ownerOpen, setOwnerOpen] = useState(false);
   const owner = company.admins.find((a) => a.id === company.owner_user_id);
   const refresh = () => qc.invalidateQueries({ queryKey: ["platform", "companies", company.id] });
 
@@ -56,7 +49,7 @@ export function CompanyLimitsPanel({ company }: { company: AdminCompanyDetail })
             <Crown className="h-3.5 w-3.5 text-amber-500" />
             {owner
               ? `${owner.name} (${owner.email})`
-              : "No owner — use recover-admin, then set an owner"}
+              : "No owner — use Recover admin, then Reassign owner (above)"}
           </div>
           <div className="text-xs text-muted-foreground mt-0.5">
             Seats: {company.seats.used} / {show(company.seats.limit)} ({company.seats.members}{" "}
@@ -66,9 +59,6 @@ export function CompanyLimitsPanel({ company }: { company: AdminCompanyDetail })
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => setLimitsOpen(true)}>
             Edit limits
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setOwnerOpen(true)}>
-            Reassign owner
           </Button>
         </div>
       </div>
@@ -104,9 +94,6 @@ export function CompanyLimitsPanel({ company }: { company: AdminCompanyDetail })
       </div>
       {limitsOpen && (
         <LimitsDialog company={company} onClose={() => setLimitsOpen(false)} onSaved={refresh} />
-      )}
-      {ownerOpen && (
-        <OwnerDialog company={company} onClose={() => setOwnerOpen(false)} onSaved={refresh} />
       )}
     </div>
   );
@@ -199,87 +186,8 @@ function LimitsDialog({
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={saving || reason.trim().length < 5}>
+          <Button onClick={save} disabled={saving || reason.trim().length < 10}>
             {saving ? "Saving…" : "Save limits"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function OwnerDialog({
-  company,
-  onClose,
-  onSaved,
-}: {
-  company: AdminCompanyDetail;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const candidates = company.admins.filter(
-    (a) => a.status === "active" && a.id !== company.owner_user_id,
-  );
-  const [userId, setUserId] = useState("");
-  const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  async function save() {
-    setSaving(true);
-    try {
-      await adminApi.setOwner(company.id, userId, reason.trim());
-      toast.success("Owner reassigned");
-      onSaved();
-      onClose();
-    } catch (err) {
-      toast.error(getAdminErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Reassign owner — {company.name}</DialogTitle>
-          <DialogDescription>
-            Rescue only (for example the owner left and can't transfer ownership). The new owner
-            must be an active admin of the company; they are told by email. Recorded in the platform
-            audit trail.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          {candidates.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No other active admin. Use recover-admin on a member first.
-            </p>
-          ) : (
-            <Select value={userId} onValueChange={setUserId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Choose an admin" />
-              </SelectTrigger>
-              <SelectContent>
-                {candidates.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {a.name} ({a.email})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Input
-            placeholder="Reason (required, at least 5 characters)"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={save} disabled={saving || !userId || reason.trim().length < 5}>
-            {saving ? "Saving…" : "Reassign"}
           </Button>
         </DialogFooter>
       </DialogContent>

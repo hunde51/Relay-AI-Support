@@ -28,11 +28,13 @@ import {
   useTransferOwnership,
 } from "@/lib/queries";
 import { getApiErrorMessage, type LimitKey } from "@/lib/api/client";
+import { OrganizationExport } from "./OrganizationExport";
 
 const LIMITS: { key: LimitKey; label: string; unit: string }[] = [
   { key: "max_members", label: "Seats", unit: "members + pending invitations" },
   { key: "monthly_ticket_limit", label: "Tickets", unit: "per month" },
   { key: "monthly_api_request_limit", label: "API requests", unit: "per month" },
+  { key: "monthly_ai_run_limit", label: "AI runs", unit: "per month" },
   { key: "api_rate_limit", label: "API rate limit", unit: "requests / minute" },
   { key: "max_knowledge_docs", label: "Knowledge documents", unit: "documents" },
 ];
@@ -177,6 +179,8 @@ export function OrganizationSection() {
           </Button>
         </div>
       )}
+
+      <OrganizationExport isOwner={isOwner} />
 
       <div className="px-5 py-3 text-sm flex flex-wrap items-center justify-between gap-2">
         <div>

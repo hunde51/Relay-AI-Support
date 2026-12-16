@@ -42,6 +42,7 @@ class PlanLimitPatch(BaseModel):
     max_knowledge_docs: Optional[int] = None
     monthly_api_request_limit: Optional[int] = None
     max_members: Optional[int] = None
+    monthly_ai_run_limit: Optional[int] = None  # doc 19
 
 
 class NotificationPatch(BaseModel):

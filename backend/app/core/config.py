@@ -45,8 +45,11 @@ class Settings(BaseSettings):
 
     # Platform admin
     PLATFORM_ADMIN_SECRET: str = "dev-only-platform-admin-secret-32ch"
-    # Comma-separated bootstrap admin: "email:name:password" (dev/init only)
+    # Doc 20: one-time bootstrap secret (>= 32 characters). Empty = POST /bootstrap answers 404.
+    # Production refuses to start while it is set (remove it after first use).
     PLATFORM_ADMIN_BOOTSTRAP: str = ""
+    # Doc 20: TOTP MFA for platform admins. None = required only when ENVIRONMENT=production.
+    PLATFORM_ADMIN_MFA_REQUIRED: bool | None = None
     # Seed credentials — read only by seed.py, never used at request time
     PLATFORM_ADMIN_EMAIL: str = ""
     PLATFORM_ADMIN_NAME: str = "Platform Admin"
@@ -68,9 +71,19 @@ class Settings(BaseSettings):
     OUTLOOK_CLIENT_SECRET: str = ""
     OUTLOOK_REDIRECT_URI: str = "http://localhost:8000/settings/email/outlook/callback"
 
-    # Stripe (optional)
+    # Billing (doc 19): "manual" (default) = plans are access tiers assigned by the platform
+    # admin, Stripe disabled; "stripe" = Stripe Checkout/Customer Portal, requires the three
+    # STRIPE_* settings below (checked at startup).
+    BILLING_MODE: str = "manual"
+    STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
     STRIPE_PRICE_TO_PLAN: str = ""  # comma-separated: price_id:plan,price_id2:plan2
+    # Shown in manual mode ("contact us"); empty → the public /contact page.
+    BILLING_CONTACT_EMAIL: str = ""
+    # Platform-only alert: an organization's AI cost per calendar month (USD), once per period.
+    AI_COST_ALERT_USD: float = 50.0
+    # Worker processes per instance: the in-process rate-limit fallback divides limits by it.
+    WEB_CONCURRENCY: int = 1
 
     model_config = SettingsConfigDict(
         # Allow tests to suppress .env file loading by setting ENV_FILE=none
@@ -104,6 +117,17 @@ class Settings(BaseSettings):
         if v < 1:
             raise ValueError("must be a positive integer")
         return v
+
+    @field_validator("BILLING_MODE")
+    def billing_mode_known(cls, v: str):
+        v = (v or "manual").strip().lower()
+        if v not in ("manual", "stripe"):
+            raise ValueError("BILLING_MODE must be 'manual' or 'stripe'")
+        return v
+
+    @field_validator("WEB_CONCURRENCY")
+    def workers_positive(cls, v: int):
+        return max(1, v)
 
     @field_validator("API_KEY_ROTATION_GRACE_HOURS")
     def rotation_grace_bounded(cls, v: int):
@@ -158,6 +182,7 @@ except Exception as e:
         WEBHOOK_ALLOW_PRIVATE_TARGETS = False
         PLATFORM_ADMIN_SECRET = "dev-only-platform-admin-secret-32ch"
         PLATFORM_ADMIN_BOOTSTRAP = ""
+        PLATFORM_ADMIN_MFA_REQUIRED = None
         PLATFORM_ADMIN_EMAIL = ""
         PLATFORM_ADMIN_NAME = "Platform Admin"
         PLATFORM_ADMIN_PASSWORD = ""
@@ -175,6 +200,11 @@ except Exception as e:
         OUTLOOK_CLIENT_ID = ""
         OUTLOOK_CLIENT_SECRET = ""
         OUTLOOK_REDIRECT_URI = ""
+        BILLING_MODE = "manual"
+        STRIPE_SECRET_KEY = ""
         STRIPE_WEBHOOK_SECRET = ""
         STRIPE_PRICE_TO_PLAN = ""
+        BILLING_CONTACT_EMAIL = ""
+        AI_COST_ALERT_USD = 50.0
+        WEB_CONCURRENCY = 1
     settings = DummySettings() # type: ignore

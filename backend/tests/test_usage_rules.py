@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.models.api_request_log import ApiRequestLogORM
 from app.models.usage import UsageEventORM, UsageRecordORM
 from app.services import usage_service
+from platform_support import platform_headers, platform_token  # noqa: E402  (doc 20)
 
 PW = "Password123!"
 
@@ -87,7 +88,7 @@ def other(client):
 
 @pytest.fixture(autouse=True)
 def _no_ai(monkeypatch):
-    async def _noop(db, ticket_id):
+    async def _noop(db, ticket_id, **_kwargs):
         return {}
     monkeypatch.setattr("app.services.widget_service.run_ai_on_ticket", _noop)
 
@@ -628,17 +629,13 @@ def test_usage_endpoints_only_show_own_organization(client, org, other, session_
 
 # ── Platform admin: prices and reconciliation ────────────────────────────────
 
-def _platform_token(client):
-    r = client.post("/platform-admin/api/bootstrap", json={
-        "email": "ops@relay.ai", "name": "Op", "password": "PlatformPass123!", "bootstrap_secret": ""})
-    assert r.status_code == 201, r.text
-    return r.json()["access_token"]
 
 
 def test_platform_admin_prices_and_reconcile(client, org, session_factory):
-    pa = H(_platform_token(client))
+    pa = platform_headers(client)
     body = {"model": "gemini-3.0-flash", "input_per_1m": "0.2", "output_per_1m": "0.8",
-            "effective_from": "2026-12-01T00:00:00", "source": "https://example.com/pricing"}
+            "effective_from": "2026-12-01T00:00:00", "source": "https://example.com/pricing",
+            "reason": "provider price list update"}
     r = client.post("/platform-admin/api/model-prices", json=body, headers=pa)
     assert r.status_code == 201 and r.json()["input_per_1m"] == "0.200000"
     r = client.post("/platform-admin/api/model-prices", json=body, headers=pa)
@@ -657,10 +654,13 @@ def test_platform_admin_prices_and_reconcile(client, org, session_factory):
 
     portal_ticket(client, org["h"])
     sql(session_factory, "UPDATE usage_records SET tickets_created = 9 WHERE organization_id = :o", o=org["id"])
-    r = client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile", headers=pa)
+    why = {"reason": "counter drift reported"}
+    assert client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile", headers=pa).status_code == 422
+    r = client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile", json=why, headers=pa)
     assert r.status_code == 200 and r.json()["differences"] == {"tickets_created": -8}
     assert client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile?period=2099-01",
-                       headers=pa).status_code == 422
-    assert client.post("/platform-admin/api/companies/ORG-NOPE/usage/reconcile", headers=pa).status_code == 404
-    assert client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile",
+                       json=why, headers=pa).status_code == 422
+    assert client.post("/platform-admin/api/companies/ORG-NOPE/usage/reconcile", json=why,
+                       headers=pa).status_code == 404
+    assert client.post(f"/platform-admin/api/companies/{org['id']}/usage/reconcile", json=why,
                        headers=org["h"]).status_code in (401, 403)

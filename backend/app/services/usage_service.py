@@ -254,12 +254,17 @@ async def record_ai_run(
     environment: str = up.PRODUCTION,
     succeeded: bool = True,
     attempt: str | None = None,
+    quota_reserved: bool = False,
 ) -> dict:
     """Ledger row for an AI run, priced from ``model_prices`` at the event time.
 
     Successful production runs are billable (``ai_run:<id>``, counted once). Failed runs record
     their tokens as non-billable ``ai_run_failed`` (one row per attempt). Unknown model → tokens
     kept, ``cost_usd`` NULL, ``cost_status`` unpriced; no default price is ever applied.
+
+    ``quota_reserved`` (doc 19): the run already took its ``ai_runs_executed`` unit at start
+    (``reserve_ai_run``), so a successful run adds only tokens and cost here. Releasing the
+    reservation of a failed run is the caller's job (``release_ai_run``).
     """
     up.check_count(prompt_tokens, "prompt_tokens")
     up.check_count(completion_tokens, "completion_tokens")
@@ -300,20 +305,153 @@ async def record_ai_run(
     if inserted and billable:
         await _bump(
             db, organization_id, period, cost=cost,
-            ai_runs_executed=1, llm_prompt_tokens=prompt_tokens, llm_completion_tokens=completion_tokens,
+            ai_runs_executed=0 if quota_reserved else 1,
+            llm_prompt_tokens=prompt_tokens, llm_completion_tokens=completion_tokens,
         )
+        if cost:
+            # Doc 19: platform-only alert when the month's AI cost passes AI_COST_ALERT_USD.
+            from app.services.billing_service import record_ai_cost_alert
+
+            record = await read_record(db, organization_id, period)
+            if record is not None:
+                await record_ai_cost_alert(db, organization_id, period, float(record.llm_cost_usd or 0))
     return {"counted": bool(inserted and billable), "duplicate": inserted is None, "cost_usd": cost,
             "cost_status": cost_status, "period": period}
 
 
-async def record_api_request_usage(db: AsyncSession, entry: ApiRequestLogORM) -> None:
-    """Called with a new request-log row (same transaction): mark billable and count it."""
+async def record_api_request_usage(db: AsyncSession, entry: ApiRequestLogORM,
+                                   quota_period: str | None = None) -> None:
+    """Called with a new request-log row (same transaction): mark billable and count it.
+
+    ``quota_period`` (doc 19): the request reserved one unit of the monthly quota at admission.
+    Billable → already counted (no second bump). Not billable (5xx, 429) → release it once.
+    """
     entry.billable = up.is_billable_request(entry.environment, entry.status_code)
+    if quota_period:
+        if not entry.billable:
+            await release_api_request(db, entry.organization_id, quota_period)
+        return
     if entry.billable:
         await _bump(db, entry.organization_id, up.period_of(entry.created_at), api_requests=1)
 
 
-# ── Monthly API quota ────────────────────────────────────────────────────────
+# ── Monthly API quota (doc 19: strict, reserved at admission) ─────────────────
+
+
+async def reserve_api_request(db: AsyncSession, organization_id: str, environment: str | None, *,
+                              now: datetime | None = None) -> str | None:
+    """Reserve one request of ``monthly_api_request_limit`` before the request runs. COMMITS.
+
+    One conditional ``UPDATE … SET api_requests = api_requests + 1 WHERE api_requests < limit``
+    (after the insert-if-missing), so concurrent requests can never be counted past the limit.
+    0 rows → 429 ``monthly_quota_exceeded`` with Retry-After. Returns the reserved period, or
+    None when nothing was reserved (test key, unlimited organization: counted at log time).
+    """
+    if (environment or up.PRODUCTION) != up.PRODUCTION:
+        return None
+    from app.services.billing_service import get_org_limits, record_usage_alerts
+
+    limit = (await get_org_limits(db, organization_id)).get("monthly_api_request_limit")
+    if limit is None:
+        return None
+    period = up.period_of(now) if now else get_current_period()
+    await _insert_record_if_missing(db, organization_id, period)
+    result = await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period,
+               UsageRecordORM.api_requests < limit)
+        .values(api_requests=UsageRecordORM.api_requests + 1, updated_at=up.utc_now())
+        .returning(UsageRecordORM.api_requests)
+        .execution_options(synchronize_session=False)
+    )
+    used = result.scalar_one_or_none()
+    if used is None:
+        await db.commit()
+        record = await read_record(db, organization_id, period)
+        current = record.api_requests if record else limit
+        retry = up.seconds_until_next_period()
+        raise up.UsageRuleError(
+            "monthly_quota_exceeded", 429, current=current, limit=limit, period=period,
+            retry_after=retry, headers={"Retry-After": str(retry)},
+        )
+    await record_usage_alerts(db, organization_id, "api_requests", used, limit, period=period, previous=used - 1)
+    await db.commit()
+    return period
+
+
+async def release_api_request(db: AsyncSession, organization_id: str, period: str) -> None:
+    """Give back one reserved request (it ended non-billable). Never below 0. Caller commits."""
+    await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period,
+               UsageRecordORM.api_requests > 0)
+        .values(api_requests=UsageRecordORM.api_requests - 1, updated_at=up.utc_now())
+        .execution_options(synchronize_session=False)
+    )
+
+
+# ── Monthly AI-run limit (doc 19: reserved before a run starts) ───────────────
+
+
+async def reserve_ai_run(db: AsyncSession, organization_id: str, environment: str | None) -> str | None:
+    """Reserve one AI run of ``monthly_ai_run_limit`` (conditional increment of
+    ``ai_runs_executed``). Production only; unlimited → None (counted on success as before).
+    Over the limit → 402 ``ai_run_limit_exceeded``. Does NOT commit (the caller stores the
+    reserved period on the run in the same transaction)."""
+    if (environment or up.PRODUCTION) != up.PRODUCTION:
+        return None
+    from app.core.billing_policy import BillingRuleError
+    from app.services.billing_service import get_org_limits, record_usage_alerts
+
+    limit = (await get_org_limits(db, organization_id)).get("monthly_ai_run_limit")
+    if limit is None:
+        return None
+    period = get_current_period()
+    await _insert_record_if_missing(db, organization_id, period)
+    result = await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == organization_id, UsageRecordORM.period == period,
+               UsageRecordORM.ai_runs_executed < limit)
+        .values(ai_runs_executed=UsageRecordORM.ai_runs_executed + 1, updated_at=up.utc_now())
+        .returning(UsageRecordORM.ai_runs_executed)
+        .execution_options(synchronize_session=False)
+    )
+    used = result.scalar_one_or_none()
+    if used is None:
+        await db.rollback()
+        raise BillingRuleError("ai_run_limit_exceeded", 402, limit=limit, period=period)
+    await record_usage_alerts(db, organization_id, "ai_runs", used, limit, period=period, previous=used - 1)
+    return period
+
+
+async def release_ai_run(db: AsyncSession, ai_run_id: str) -> bool:
+    """Release a failed run's reservation exactly once: clear ``ai_runs.quota_period`` with a
+    conditional UPDATE, and only the caller that cleared it decrements. Caller commits."""
+    from app.models.ai import AIRunORM
+
+    row = (await db.execute(
+        select(AIRunORM.organization_id, AIRunORM.quota_period).where(AIRunORM.id == ai_run_id)
+    )).first()
+    if row is None or row.quota_period is None:
+        return False
+    cleared = await db.execute(
+        update(AIRunORM).where(AIRunORM.id == ai_run_id, AIRunORM.quota_period == row.quota_period)
+        .values(quota_period=None)
+        .execution_options(synchronize_session=False)
+    )
+    if not cleared.rowcount:
+        return False
+    await db.execute(
+        update(UsageRecordORM)
+        .where(UsageRecordORM.organization_id == row.organization_id, UsageRecordORM.period == row.quota_period,
+               UsageRecordORM.ai_runs_executed > 0)
+        .values(ai_runs_executed=UsageRecordORM.ai_runs_executed - 1, updated_at=up.utc_now())
+        .execution_options(synchronize_session=False)
+    )
+    return True
+
+
+# ── Monthly API quota (read-only check) ───────────────────────────────────────
 
 
 async def check_monthly_api_quota(db: AsyncSession, organization_id: str, environment: str | None) -> None:
@@ -612,6 +750,9 @@ async def reconcile_usage(
         return {"organization_id": organization_id, "period": period, "differences": {},
                 "adjustment_id": None, "priced_events": priced, "ledger": _jsonable(truth)}
     record = await lock_record(db, organization_id, period)
+    # Doc 19: AI runs that reserved a unit of this period and haven't finished yet are part of
+    # the counter but not yet in the ledger.
+    truth["ai_runs_executed"] += await _in_flight_ai_runs(db, organization_id, period)
     before = _record_counts(record)
     diffs = {}
     for name, value in truth.items():
@@ -642,6 +783,17 @@ async def reconcile_usage(
     return {"organization_id": organization_id, "period": period, "differences": diffs,
             "adjustment_id": adjustment_id if diffs else None, "priced_events": priced,
             "ledger": _jsonable(truth)}
+
+
+async def _in_flight_ai_runs(db: AsyncSession, organization_id: str, period: str) -> int:
+    from app.models.ai import AIRunORM
+
+    return int((await db.execute(
+        select(func.count()).select_from(AIRunORM).where(
+            AIRunORM.organization_id == organization_id, AIRunORM.quota_period == period,
+            AIRunORM.status.in_(("queued", "running")),
+        )
+    )).scalar_one() or 0)
 
 
 def _jsonable(values: dict) -> dict:

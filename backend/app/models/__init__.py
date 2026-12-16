@@ -49,4 +49,11 @@ from app.models.email import EmailIntegrationORM, EmailMessageORM  # noqa: F401
 from app.models.usage import ModelPriceORM, UsageRecordORM, UsageEventORM  # noqa: F401
 from app.models.password_reset import PasswordResetTokenORM  # noqa: F401
 from app.models.api_request_log import ApiRequestLogORM  # noqa: F401
-from app.models.platform_admin import PlatformAdminORM, PlatformAuditLogORM  # noqa: F401
+from app.models.platform_admin import (  # noqa: F401
+    PlatformAdminORM,
+    PlatformAdminInvitationORM,
+    PlatformApprovalORM,
+    PlatformAuditLogORM,
+)
+from app.models.export import OrganizationExportORM  # noqa: F401
+from app.models.billing import StripeEventORM, UsageAlertORM  # noqa: F401

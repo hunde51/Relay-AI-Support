@@ -13,6 +13,11 @@ refused request consumes nothing. Keys:
 Every key carries a TTL. If Redis is unset or failing the same policy runs
 in process memory (per worker) with a short Redis back-off, mirroring
 ``app/core/login_rate_limit.py``.
+
+Doc 19: production refuses to start without ``REDIS_URL``. A runtime Redis failure keeps
+serving (fail-open is safer than refusing every customer) but logs at error level, counts
+``relayai_rate_limiter_fallback_total``, makes ``/health/ready`` report ``degraded``, and divides
+both limits by ``WEB_CONCURRENCY`` so the total over all workers stays close to the plan.
 """
 from __future__ import annotations
 
@@ -89,8 +94,13 @@ class ApiKeyRateLimiter:
     def _redis_failed(self, exc: Exception) -> None:
         self._redis_down_until = time.monotonic() + REDIS_BACKOFF_SECONDS
         self._redis = None
-        logger.warning("api rate limiter: Redis unavailable (%s); using in-process limiter for %ss",
-                       type(exc).__name__, int(REDIS_BACKOFF_SECONDS))
+        logger.error("api rate limiter: Redis unavailable (%s); in-process fallback for %ss, limits divided by %s",
+                     type(exc).__name__, int(REDIS_BACKOFF_SECONDS), _workers())
+        _mark_fallback("api_key")
+
+    def fallback_active(self) -> bool:
+        """True while a configured Redis is being bypassed after a failure."""
+        return bool(self.redis_url) and time.monotonic() < self._redis_down_until
 
     def _memory_check(self, org_key: str, key_key: str, window: int,
                       org_limit: int, key_limit: int) -> tuple[int, int, int, int]:
@@ -127,6 +137,10 @@ class ApiKeyRateLimiter:
                 self._redis_failed(exc)
                 result = None
         if result is None:
+            # Per-process counters: each worker gets its share of the limit.
+            workers = _workers()
+            org_limit = max(1, org_limit // workers)
+            key_limit = max(1, key_limit // workers)
             result = list(self._memory_check(org_key, key_key, window, org_limit, key_limit))
 
         allowed, scope, org_count, key_count = result
@@ -143,6 +157,23 @@ class ApiKeyRateLimiter:
         """Test helper: forget in-process counters and the Redis back-off."""
         self._counts.clear()
         self._redis_down_until = 0.0
+
+
+def _workers() -> int:
+    try:
+        return max(1, int(getattr(settings, "WEB_CONCURRENCY", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _mark_fallback(limiter: str) -> None:
+    try:
+        from app.core.metrics import rate_limiter_fallback_active, rate_limiter_fallback_total
+
+        rate_limiter_fallback_total.labels(limiter=limiter).inc()
+        rate_limiter_fallback_active.labels(limiter=limiter).set(1)
+    except Exception:  # metrics must never break a request
+        pass
 
 
 _limiter: ApiKeyRateLimiter | None = None

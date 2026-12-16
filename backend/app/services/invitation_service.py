@@ -641,7 +641,8 @@ async def anonymise_old_invitations(db: AsyncSession, now: datetime | None = Non
     return len(rows)
 
 
-async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None) -> int:
+async def purge_closed_organizations(db: AsyncSession, now: datetime | None = None,
+        organization_ids: list[str] | None = None) -> int:
     """Closure purge (30 days, shared rule with docs 13/15/17): delete every invitation of
     closed organizations, one audited commit per organization. Returns the rows deleted."""
     from sqlalchemy import delete
@@ -649,7 +650,7 @@ async def purge_closed_organizations(db: AsyncSession, now: datetime | None = No
     from app.services.knowledge_service import closed_organization_ids
 
     total = 0
-    for org_id in await closed_organization_ids(db, now):
+    for org_id in await closed_organization_ids(db, now, organization_ids):
         result = await db.execute(
             delete(InvitationORM).where(InvitationORM.organization_id == org_id)
             .execution_options(synchronize_session=False)

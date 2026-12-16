@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
+from platform_support import platform_headers, platform_token  # noqa: E402  (doc 20)
 
 PW = "Password123!"
 
@@ -110,12 +111,6 @@ def org(client, outbox):
     }
 
 
-def _platform_token(client) -> str:
-    r = client.post("/platform-admin/api/bootstrap", json={
-        "email": "ops@relay.ai", "name": "Op One", "password": "PlatformPass123!", "bootstrap_secret": "",
-    })
-    assert r.status_code == 201, r.text
-    return r.json()["access_token"]
 
 
 def _audit_actions(session_factory, org_id: str) -> list:
@@ -179,7 +174,7 @@ def test_closure_request_flow(client, org, session_factory):
     assert r.status_code == 422 and code(r) == "confirmation_mismatch"
 
     r = client.post("/organizations/current/closure-request",
-                    json={"confirmation": "acme", "reason": "moving on"}, headers=admin)
+                    json={"confirmation": "acme", "reason": "moving on (doc 20)"}, headers=admin)
     assert r.status_code == 200, r.text
     cur = client.get("/organizations/current", headers=admin).json()
     assert cur["closure_requested_at"] is not None
@@ -269,7 +264,7 @@ def test_role_is_read_from_database_not_token(client, org):
 
 
 def test_platform_admin_and_company_tokens_are_separate(client, org):
-    platform = _platform_token(client)
+    platform = platform_token(client)
     # company admin JWT cannot reach platform routes
     assert client.get("/platform-admin/api/users", headers=H(org["admin"]["access_token"])).status_code == 401
     # platform token is not a company identity
@@ -281,7 +276,7 @@ def test_platform_admin_and_company_tokens_are_separate(client, org):
 
 
 def test_platform_users_listing_and_admin_recovery(client, org, session_factory):
-    platform = H(_platform_token(client))
+    platform = platform_headers(client)
     r = client.get(f"/platform-admin/api/users?company_id={org['id']}", headers=platform)
     assert r.status_code == 200
     body = r.json()
@@ -289,8 +284,21 @@ def test_platform_users_listing_and_admin_recovery(client, org, session_factory)
     assert "password_hash" not in json.dumps(body)
 
     viewer_id = org["viewer"]["user_id"]
-    r = client.post(f"/platform-admin/api/companies/{org['id']}/users/{viewer_id}/recover-admin",
-                    json={"reason": "owner left the company"}, headers=platform)
+    why = {"reason": "owner left the company and no admin remains", "evidence_ref": "SUP-1234"}
+    url = f"/platform-admin/api/companies/{org['id']}/users/{viewer_id}/recover-admin"
+    # Doc 20: only when the company has no active admin.
+    r = client.post(url, json=why, headers=platform)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "active_admin_exists"
+    from app.db.models import UserORM as _U
+    exec_sql = __import__("asyncio").run
+
+    async def _deactivate_admins():
+        from sqlalchemy import update as _upd
+        async with session_factory() as db:
+            await db.execute(_upd(_U).where(_U.organization_id == org["id"], _U.role == "admin").values(is_active=False))
+            await db.commit()
+    exec_sql(_deactivate_admins())
+    r = client.post(url, json=why, headers=platform)
     assert r.status_code == 200, r.text
     from app.db.models import UserORM
     assert db_rows(session_factory, UserORM, UserORM.id == viewer_id)[0].role == "admin"
@@ -298,7 +306,7 @@ def test_platform_users_listing_and_admin_recovery(client, org, session_factory)
     # a user id from another company cannot be recovered under this company
     other = signup(client, "Other", "o@other.example.com")
     r = client.post(f"/platform-admin/api/companies/{org['id']}/users/{other['user_id']}/recover-admin",
-                    json={"reason": "wrong company id"}, headers=platform)
+                    json={"reason": "wrong company id used for recovery", "evidence_ref": "SUP-1"}, headers=platform)
     assert r.status_code == 404
 
 
@@ -589,17 +597,22 @@ def test_suspension_blocks_every_entry_point(client, org, outbox):
     _, pending_token = invite(client, admin["access_token"], outbox, "pending@acme.example.com")
     client.post(f"/members/{org['developer']['user_id']}/deactivate", headers=h)
 
-    platform = H(_platform_token(client))
+    platform = platform_headers(client)
     r = client.post(f"/platform-admin/api/companies/{org['id']}/suspend",
                     json={"reason": "billing dispute"}, headers=platform)
     assert r.status_code == 200, r.text
 
-    assert login(client, "owner@acme.example.com").status_code == 403
+    # Doc 20: the owner keeps a restricted session (status + export); nothing else works.
+    owner_login = login(client, "owner@acme.example.com")
+    assert owner_login.status_code == 200
+    restricted = H(owner_login.json()["access_token"])
+    assert client.get("/organizations/current", headers=restricted).json()["restricted"] is True
+    assert client.get("/tickets", headers=restricted).status_code == 403
     assert client.get("/tickets", headers=h).status_code == 403
     assert client.post("/tickets", json={"title": "t", "message": "m"}, headers=h).status_code == 403
     assert client.get("/v1/tickets/TKT-ANY", headers={"X-API-Key": api_key}).status_code == 403
     assert client.post("/widget/tickets", json={"name": "N", "email": "n@x.example.com", "message": "hi"},
-                       headers={"X-Widget-Key": widget_key}).status_code == 403
+                       headers={"X-Widget-Key": widget_key}).status_code == 503  # doc 20: support_unavailable
     r = accept(client, pending_token)
     assert r.status_code == 403 and code(r) == "organization_unavailable"
     assert client.get(f"/invitations/validate/{pending_token}").json()["valid"] is False

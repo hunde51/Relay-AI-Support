@@ -45,6 +45,7 @@ export const keys = {
   usageHistory:     ["usage", "history"] as const,
   usageAICosts:     ["usage", "ai-costs"] as const,
   usageLimits:      ["usage", "limits"] as const,
+  billing: ["billing"] as const,
 };
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
@@ -550,6 +551,26 @@ export const useOrganizationClosure = () => {
   });
 };
 
+export const useOrganizationExport = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["organization", "export"] as const,
+    queryFn: api.organization.latestExport,
+    enabled,
+    // Poll while an export is being built.
+    refetchInterval: (q) => {
+      const status = q.state.data?.export?.status;
+      return status === "queued" || status === "running" ? 5_000 : false;
+    },
+  });
+
+export const useRequestOrganizationExport = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.organization.requestExport,
+    onSettled: () => qc.invalidateQueries({ queryKey: ["organization", "export"] }),
+  });
+};
+
 export const useValidateInvite = (token: string) =>
   useQuery({
     queryKey: ["invitations", "validate", token] as const,
@@ -645,3 +666,7 @@ export const usePatchPlan = () => {
     },
   });
 };
+
+// ── Billing (doc 19) ──────────────────────────────────────────────────────────
+export const useBilling = () =>
+  useQuery({ queryKey: keys.billing, queryFn: api.billing.get, staleTime: 60_000 });

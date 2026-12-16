@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, make_id, utc_now
@@ -41,6 +41,12 @@ class EmailMessageORM(TimestampMixin, Base):
     subject: Mapped[str] = mapped_column(String, nullable=False)
     body_text: Mapped[str] = mapped_column(Text, nullable=False)
     direction: Mapped[str] = mapped_column(String, default="inbound", nullable=False)  # "inbound" | "outbound"
+    # Doc 19: inbound email refused by the ticket limit (beyond the 10% soft overage). No ticket
+    # yet; maintenance turns it into one, oldest first, once quota is available again.
+    quota_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Doc 20: 'org_suspended' = received while the company was suspended; no ticket. Processed
+    # on restore when younger than 30 days, otherwise kept as history. NULL = normal.
+    inbound_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     integration: Mapped["EmailIntegrationORM"] = relationship(back_populates="messages")
 
@@ -48,6 +54,7 @@ class EmailMessageORM(TimestampMixin, Base):
         Index("ix_email_messages_integration_id", "email_integration_id"),
         Index("ix_email_messages_ticket_id", "ticket_id"),
         Index("ix_email_messages_provider_message_id", "provider_message_id"),
+        Index("ix_email_messages_quota_blocked", "quota_blocked", "created_at"),
     )
 
 

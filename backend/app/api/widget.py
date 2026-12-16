@@ -50,16 +50,20 @@ class WidgetTicketState(BaseModel):
 
 # ── Dependency: resolve widget key from X-Widget-Key header ──────────────────
 
-WIDGET_SUSPENDED_DETAIL = "Account suspended. Contact support."
+WIDGET_SUSPENDED_DETAIL = {
+    "code": "support_unavailable",
+    "message": "Support is temporarily unavailable. Please try again later.",
+}
 
 
 async def _require_active_org(db: AsyncSession, organization_id: str) -> None:
-    """Suspended organizations are blocked on every widget path (as on /v1)."""
+    """Doc 20: a suspended, closing or closed company's widget answers 503 with a neutral,
+    visitor-friendly message (the visitor isn't told the company is suspended)."""
     from app.models.org import OrganizationORM
 
     org = await db.get(OrganizationORM, organization_id)
     if not org or getattr(org, "status", "active") != "active":
-        raise HTTPException(status_code=403, detail=WIDGET_SUSPENDED_DETAIL)
+        raise HTTPException(status_code=503, detail=WIDGET_SUSPENDED_DETAIL)
 
 
 async def _get_widget_key(request: Request, db: AsyncSession = Depends(get_db)) -> dict:

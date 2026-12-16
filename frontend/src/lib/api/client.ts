@@ -627,6 +627,23 @@ export type CurrentOrganization = {
   is_owner: boolean;
   closure_requested_at: string | null;
   created_at: string;
+  /** Doc 20: what RelayAI tells the company while suspended or closing. */
+  customer_message?: string | null;
+  closure_scheduled_for?: string | null;
+  /** True when the owner of a suspended/closing company only has the status/export view. */
+  restricted?: boolean;
+};
+
+export type OrganizationExport = {
+  id: string;
+  status: "queued" | "running" | "ready" | "failed" | "expired";
+  size_bytes: number | null;
+  counts: Record<string, number> | null;
+  error_code: string | null;
+  created_at: string | null;
+  completed_at: string | null;
+  expires_at: string | null;
+  download_url: string | null;
 };
 
 export type LimitKey =
@@ -634,6 +651,7 @@ export type LimitKey =
   | "api_rate_limit"
   | "max_knowledge_docs"
   | "monthly_api_request_limit"
+  | "monthly_ai_run_limit"
   | "max_members";
 export type LimitMap = Record<LimitKey, number | null>;
 
@@ -747,12 +765,31 @@ export type AiCostRow = {
 };
 
 export type UsageLimitItem = {
-  metric: "tickets" | "api_requests" | "api_rate_limit" | "knowledge_docs" | "ai_runs";
+  metric: "tickets" | "api_requests" | "api_rate_limit" | "knowledge_docs" | "ai_runs" | "seats";
+  limit_key: LimitKey;
   used: number | null;
+  /** Effective limit = min(entitlement, company cap); null = unlimited. */
   limit: number | null;
   remaining: number | null;
-  unit: "tickets_per_month" | "requests_per_month" | "requests_per_minute" | "documents" | "runs_per_month";
+  /** Plan default + platform override (doc 18). */
+  entitlement: number | null;
+  /** The owner's own cap, when set. */
+  cap: number | null;
+  unit:
+    | "tickets_per_month"
+    | "requests_per_month"
+    | "requests_per_minute"
+    | "documents"
+    | "runs_per_month"
+    | "seats";
+  percent: number | null;
+  /** ok < 80 % ≤ warning < 100 % ≤ reached (doc 19). */
+  state: "ok" | "warning" | "reached" | "over" | "unlimited" | "n/a";
+  /** Tickets only: widget and email may reach this (limit + 10 %). */
+  inbound_soft_limit?: number | null;
 };
+
+export type CountingRule = { metric: string; rule: string };
 
 export type UsageLimits = {
   period: string;
@@ -765,9 +802,39 @@ export type UsageLimits = {
     max_knowledge_docs: number | null;
     /** Billable /v1 requests per calendar month; null = unlimited. */
     monthly_api_request_limit: number | null;
+    monthly_ai_run_limit: number | null;
+    max_members: number | null;
   };
   remaining: Record<string, number | null>;
   items: UsageLimitItem[];
+  /** Inbound emails kept but not turned into tickets because of the ticket limit. */
+  blocked_emails: number;
+  counting_rules: CountingRule[];
+};
+
+export type SubscriptionStatus =
+  | "trialing"
+  | "active"
+  | "past_due"
+  | "unpaid"
+  | "canceled"
+  | "incomplete"
+  | "incomplete_expired"
+  | "paused";
+
+/** GET /billing (doc 19): readable by every member; writes are owner-only and Stripe mode only. */
+export type BillingInfo = {
+  billing_mode: "manual" | "stripe";
+  plan: string;
+  billing_source: "manual" | "stripe";
+  subscription_status: SubscriptionStatus | null;
+  current_period_end: string | null;
+  trial_end: string | null;
+  grace_until: string | null;
+  stripe_customer_linked: boolean;
+  can_manage: boolean;
+  purchasable_plans: string[];
+  contact: { email: string | null; url: string; message: string } | null;
 };
 
 /** Billing periods are UTC calendar months, YYYY-MM, not in the future. */
@@ -1035,6 +1102,19 @@ export const api = {
       }),
   },
 
+  billing: {
+    get: (): Promise<BillingInfo> => request(`${BASE}/billing`),
+    // Owner only, Stripe mode only: each returns a Stripe-hosted URL to open.
+    checkout: (plan: string): Promise<{ url: string }> =>
+      request(`${BASE}/billing/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan }),
+      }),
+    portal: (): Promise<{ url: string }> =>
+      request(`${BASE}/billing/portal`, { method: "POST" }),
+  },
+
   ai: {
     run: (ticketId: string) =>
       request(`${BASE}/ai/tickets/${ticketId}/run`, { method: "POST" }),
@@ -1262,6 +1342,17 @@ export const api = {
       request<CurrentOrganization>(`${BASE}/organizations/current/closure-request`, {
         method: "DELETE",
       }),
+    // Doc 20: the owner's data export (zip, signed link valid 7 days).
+    latestExport: (): Promise<{ export: OrganizationExport | null }> =>
+      request(`${BASE}/organizations/current/export`),
+    requestExport: (): Promise<OrganizationExport> =>
+      request<OrganizationExport>(`${BASE}/organizations/current/export`, { method: "POST" }),
+    downloadExport: async (downloadUrl: string): Promise<Blob> => {
+      const response = await authFetch(`${BASE}${downloadUrl}`);
+      if (!response.ok)
+        throw new ApiError(response.status, await response.json().catch(() => null));
+      return response.blob();
+    },
   },
 
   usage: {

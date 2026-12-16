@@ -16,10 +16,14 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as PlatformAdminIndexRouteImport } from './routes/platform-admin/index'
 import { Route as PublicIndexRouteImport } from './routes/_public/index'
 import { Route as PlatformAdminUsageRouteImport } from './routes/platform-admin/usage'
+import { Route as PlatformAdminSecurityRouteImport } from './routes/platform-admin/security'
 import { Route as PlatformAdminPlansRouteImport } from './routes/platform-admin/plans'
 import { Route as PlatformAdminLoginRouteImport } from './routes/platform-admin/login'
 import { Route as PlatformAdminCompaniesRouteImport } from './routes/platform-admin/companies'
 import { Route as PlatformAdminAuditRouteImport } from './routes/platform-admin/audit'
+import { Route as PlatformAdminApprovalsRouteImport } from './routes/platform-admin/approvals'
+import { Route as PlatformAdminAdminsRouteImport } from './routes/platform-admin/admins'
+import { Route as PlatformAdminAcceptRouteImport } from './routes/platform-admin/accept'
 import { Route as PublicTermsRouteImport } from './routes/_public/terms'
 import { Route as PublicSignupRouteImport } from './routes/_public/signup'
 import { Route as PublicResetPasswordRouteImport } from './routes/_public/reset-password'
@@ -83,6 +87,11 @@ const PlatformAdminUsageRoute = PlatformAdminUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => PlatformAdminRoute,
 } as any)
+const PlatformAdminSecurityRoute = PlatformAdminSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
 const PlatformAdminPlansRoute = PlatformAdminPlansRouteImport.update({
   id: '/plans',
   path: '/plans',
@@ -101,6 +110,21 @@ const PlatformAdminCompaniesRoute = PlatformAdminCompaniesRouteImport.update({
 const PlatformAdminAuditRoute = PlatformAdminAuditRouteImport.update({
   id: '/audit',
   path: '/audit',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminApprovalsRoute = PlatformAdminApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminAdminsRoute = PlatformAdminAdminsRouteImport.update({
+  id: '/admins',
+  path: '/admins',
+  getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PlatformAdminAcceptRoute = PlatformAdminAcceptRouteImport.update({
+  id: '/accept',
+  path: '/accept',
   getParentRoute: () => PlatformAdminRoute,
 } as any)
 const PublicTermsRoute = PublicTermsRouteImport.update({
@@ -275,10 +299,14 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/platform-admin/accept': typeof PlatformAdminAcceptRoute
+  '/platform-admin/admins': typeof PlatformAdminAdminsRoute
+  '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
   '/platform-admin/audit': typeof PlatformAdminAuditRoute
   '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
   '/platform-admin/login': typeof PlatformAdminLoginRoute
   '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/security': typeof PlatformAdminSecurityRoute
   '/platform-admin/usage': typeof PlatformAdminUsageRoute
   '/platform-admin/': typeof PlatformAdminIndexRoute
   '/customers/$id': typeof AppCustomersIdRoute
@@ -313,10 +341,14 @@ export interface FileRoutesByTo {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/platform-admin/accept': typeof PlatformAdminAcceptRoute
+  '/platform-admin/admins': typeof PlatformAdminAdminsRoute
+  '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
   '/platform-admin/audit': typeof PlatformAdminAuditRoute
   '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
   '/platform-admin/login': typeof PlatformAdminLoginRoute
   '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/security': typeof PlatformAdminSecurityRoute
   '/platform-admin/usage': typeof PlatformAdminUsageRoute
   '/platform-admin': typeof PlatformAdminIndexRoute
   '/customers/$id': typeof AppCustomersIdRoute
@@ -355,10 +387,14 @@ export interface FileRoutesById {
   '/_public/reset-password': typeof PublicResetPasswordRoute
   '/_public/signup': typeof PublicSignupRoute
   '/_public/terms': typeof PublicTermsRoute
+  '/platform-admin/accept': typeof PlatformAdminAcceptRoute
+  '/platform-admin/admins': typeof PlatformAdminAdminsRoute
+  '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
   '/platform-admin/audit': typeof PlatformAdminAuditRoute
   '/platform-admin/companies': typeof PlatformAdminCompaniesRouteWithChildren
   '/platform-admin/login': typeof PlatformAdminLoginRoute
   '/platform-admin/plans': typeof PlatformAdminPlansRoute
+  '/platform-admin/security': typeof PlatformAdminSecurityRoute
   '/platform-admin/usage': typeof PlatformAdminUsageRoute
   '/_public/': typeof PublicIndexRoute
   '/platform-admin/': typeof PlatformAdminIndexRoute
@@ -398,10 +434,14 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/platform-admin/accept'
+    | '/platform-admin/admins'
+    | '/platform-admin/approvals'
     | '/platform-admin/audit'
     | '/platform-admin/companies'
     | '/platform-admin/login'
     | '/platform-admin/plans'
+    | '/platform-admin/security'
     | '/platform-admin/usage'
     | '/platform-admin/'
     | '/customers/$id'
@@ -436,10 +476,14 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/platform-admin/accept'
+    | '/platform-admin/admins'
+    | '/platform-admin/approvals'
     | '/platform-admin/audit'
     | '/platform-admin/companies'
     | '/platform-admin/login'
     | '/platform-admin/plans'
+    | '/platform-admin/security'
     | '/platform-admin/usage'
     | '/platform-admin'
     | '/customers/$id'
@@ -477,10 +521,14 @@ export interface FileRouteTypes {
     | '/_public/reset-password'
     | '/_public/signup'
     | '/_public/terms'
+    | '/platform-admin/accept'
+    | '/platform-admin/admins'
+    | '/platform-admin/approvals'
     | '/platform-admin/audit'
     | '/platform-admin/companies'
     | '/platform-admin/login'
     | '/platform-admin/plans'
+    | '/platform-admin/security'
     | '/platform-admin/usage'
     | '/_public/'
     | '/platform-admin/'
@@ -553,6 +601,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformAdminUsageRouteImport
       parentRoute: typeof PlatformAdminRoute
     }
+    '/platform-admin/security': {
+      id: '/platform-admin/security'
+      path: '/security'
+      fullPath: '/platform-admin/security'
+      preLoaderRoute: typeof PlatformAdminSecurityRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
     '/platform-admin/plans': {
       id: '/platform-admin/plans'
       path: '/plans'
@@ -579,6 +634,27 @@ declare module '@tanstack/react-router' {
       path: '/audit'
       fullPath: '/platform-admin/audit'
       preLoaderRoute: typeof PlatformAdminAuditRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/approvals': {
+      id: '/platform-admin/approvals'
+      path: '/approvals'
+      fullPath: '/platform-admin/approvals'
+      preLoaderRoute: typeof PlatformAdminApprovalsRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/admins': {
+      id: '/platform-admin/admins'
+      path: '/admins'
+      fullPath: '/platform-admin/admins'
+      preLoaderRoute: typeof PlatformAdminAdminsRouteImport
+      parentRoute: typeof PlatformAdminRoute
+    }
+    '/platform-admin/accept': {
+      id: '/platform-admin/accept'
+      path: '/accept'
+      fullPath: '/platform-admin/accept'
+      preLoaderRoute: typeof PlatformAdminAcceptRouteImport
       parentRoute: typeof PlatformAdminRoute
     }
     '/_public/terms': {
@@ -907,19 +983,27 @@ const PlatformAdminCompaniesRouteWithChildren =
   )
 
 interface PlatformAdminRouteChildren {
+  PlatformAdminAcceptRoute: typeof PlatformAdminAcceptRoute
+  PlatformAdminAdminsRoute: typeof PlatformAdminAdminsRoute
+  PlatformAdminApprovalsRoute: typeof PlatformAdminApprovalsRoute
   PlatformAdminAuditRoute: typeof PlatformAdminAuditRoute
   PlatformAdminCompaniesRoute: typeof PlatformAdminCompaniesRouteWithChildren
   PlatformAdminLoginRoute: typeof PlatformAdminLoginRoute
   PlatformAdminPlansRoute: typeof PlatformAdminPlansRoute
+  PlatformAdminSecurityRoute: typeof PlatformAdminSecurityRoute
   PlatformAdminUsageRoute: typeof PlatformAdminUsageRoute
   PlatformAdminIndexRoute: typeof PlatformAdminIndexRoute
 }
 
 const PlatformAdminRouteChildren: PlatformAdminRouteChildren = {
+  PlatformAdminAcceptRoute: PlatformAdminAcceptRoute,
+  PlatformAdminAdminsRoute: PlatformAdminAdminsRoute,
+  PlatformAdminApprovalsRoute: PlatformAdminApprovalsRoute,
   PlatformAdminAuditRoute: PlatformAdminAuditRoute,
   PlatformAdminCompaniesRoute: PlatformAdminCompaniesRouteWithChildren,
   PlatformAdminLoginRoute: PlatformAdminLoginRoute,
   PlatformAdminPlansRoute: PlatformAdminPlansRoute,
+  PlatformAdminSecurityRoute: PlatformAdminSecurityRoute,
   PlatformAdminUsageRoute: PlatformAdminUsageRoute,
   PlatformAdminIndexRoute: PlatformAdminIndexRoute,
 }

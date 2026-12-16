@@ -1,5 +1,6 @@
 """Phase 3 platform admin tests: identity, company lifecycle, plans, key revocation, audit."""
 import pytest
+from platform_support import platform_headers, platform_token  # noqa: E402  (doc 20)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -15,24 +16,22 @@ def _create_company(client, name="TestCo"):
 
 
 def _bootstrap_admin(client):
-    resp = client.post(
-        "/platform-admin/api/bootstrap",
-        json={"email": "ops@relay.ai", "name": "Op One",
-              "password": "PlatformPass123!", "bootstrap_secret": ""},
-    )
-    assert resp.status_code == 201, resp.text
-    return resp.json()["access_token"]
+    """Doc 20: bootstrap returns no token — this signs in and adds a step-up token."""
+    return platform_headers(client)
 
 
-def _admin_headers(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+def _admin_headers(headers: dict) -> dict:
+    return headers
 
 
 # ── Bootstrap and login ───────────────────────────────────────────────────────
 
 def test_bootstrap_creates_admin(client):
-    data = _bootstrap_admin(client)
-    assert data  # access_token returned
+    from platform_support import bootstrap
+
+    r = bootstrap(client)
+    assert r.status_code == 201 and r.json()["role"] == "superadmin"
+    assert "access_token" not in r.json()  # doc 20: sign in next
 
 
 def test_admin_login(client):
@@ -79,7 +78,7 @@ def test_customer_jwt_blocked(client):
     assert client.get("/platform-admin/api/overview", headers=headers).status_code == 401
     assert client.get("/platform-admin/api/companies", headers=headers).status_code == 401
     assert client.post("/platform-admin/api/companies/x/suspend",
-                       json={"reason": "test"}, headers=headers).status_code == 401
+                       json={"reason": "test (doc 20)"}, headers=headers).status_code == 401
 
 
 def test_api_key_blocked(client):
@@ -204,10 +203,10 @@ def test_suspend_already_suspended(client):
     headers = _admin_headers(token)
 
     client.post(f"/platform-admin/api/companies/{org_id}/suspend",
-                json={"reason": "first"}, headers=headers)
+                json={"reason": "first (doc 20)"}, headers=headers)
     resp = client.post(f"/platform-admin/api/companies/{org_id}/suspend",
-                       json={"reason": "again"}, headers=headers)
-    assert resp.status_code == 400
+                       json={"reason": "again (doc 20)"}, headers=headers)
+    assert resp.status_code == 409 and resp.json()["detail"]["code"] == "invalid_status_transition"
 
 
 def test_suspend_requires_reason(client):

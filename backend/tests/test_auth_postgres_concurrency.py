@@ -810,3 +810,259 @@ def test_concurrent_transfer_and_demotion_keep_owner_an_admin(monkeypatch):
                 assert org.owner_user_id == owner["user_id"]
 
     asyncio.run(_with_temp_database(body))
+
+
+# ── Billing, plans and limits (doc 19) ───────────────────────────────────────
+
+async def _cap(client, owner, **limits):
+    r = await client.patch("/settings/plan", json=limits, headers=_bearer(owner))
+    assert r.status_code == 200, r.text
+
+
+def test_parallel_v1_requests_at_the_monthly_quota_never_exceed_it(monkeypatch):
+    from app.core import usage_policy as up
+    from app.core.config import settings
+    from app.models.api_request_log import ApiRequestLogORM
+    from app.models.usage import UsageRecordORM
+
+    monkeypatch.setattr(settings, "REDIS_URL", None)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Quota Race", "owner@quota-race.example.com")).json()
+        await _cap(client, owner, monthly_api_request_limit=5)
+        r = await client.post("/api-keys", json={"name": "live", "environment": "production",
+                                                  "scopes": ["tickets:read"]}, headers=_bearer(owner))
+        key = r.json()["key"]
+        results = await asyncio.gather(*[
+            client.get("/v1/tickets/TKT-NOPE", headers={"X-API-Key": key}) for _ in range(12)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [404] * 5 + [429] * 7, codes
+        async with factory() as db:
+            used = (await db.execute(select(UsageRecordORM.api_requests).where(
+                UsageRecordORM.organization_id == owner["organization_id"],
+                UsageRecordORM.period == up.current_period()))).scalar_one()
+        assert used == 5
+        assert await _count(factory, ApiRequestLogORM, ApiRequestLogORM.billable.is_(True)) == 5
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_parallel_uploads_at_the_document_limit_never_exceed_it(monkeypatch):
+    from app.models.knowledge import KnowledgeDocumentORM
+
+    _queued_dispatch(monkeypatch)
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Docs Race", "owner@docs-race.example.com")).json()
+        await _cap(client, owner, max_knowledge_docs=3)
+        results = await asyncio.gather(*[
+            client.post("/knowledge/documents/upload",
+                        files={"file": (f"d{i}.txt", f"Distinct document number {i}".encode(), "text/plain")},
+                        headers=_bearer(owner))
+            for i in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [201] * 3 + [402] * (CONCURRENCY - 3), codes
+        assert await _count(factory, KnowledgeDocumentORM,
+                            KnowledgeDocumentORM.organization_id == owner["organization_id"]) == 3
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_parallel_ai_runs_at_the_ai_run_limit_never_exceed_it(monkeypatch):
+    from app.core import usage_policy as up
+    from app.core.config import settings
+    from app.models.ai import AIRunORM
+    from app.models.usage import UsageRecordORM
+    from app.services import ai_service
+
+    monkeypatch.setattr(settings, "REDIS_URL", None)
+
+    class Graph:
+        async def ainvoke(self, state):
+            db = state["db"]
+            r = await db.get(AIRunORM, state["ai_run_id"])
+            r.prompt_tokens, r.completion_tokens, r.status = 10, 5, "completed"
+            await db.commit()
+    monkeypatch.setattr(ai_service, "agent_graph", Graph())
+
+    async def body(client, factory):
+        owner = (await _signup(client, "AI Race", "owner@ai-race.example.com")).json()
+        await _cap(client, owner, monthly_ai_run_limit=3)
+        t = (await client.post("/tickets", json={"title": "Help", "message": "Broken"},
+                               headers=_bearer(owner))).json()
+        results = await asyncio.gather(*[
+            client.post(f"/ai/tickets/{t['id']}/run", headers=_bearer(owner)) for _ in range(CONCURRENCY)
+        ])
+        codes = sorted(r.status_code for r in results)
+        assert codes == [200] * 3 + [402] * (CONCURRENCY - 3), codes
+        async with factory() as db:
+            used = (await db.execute(select(UsageRecordORM.ai_runs_executed).where(
+                UsageRecordORM.organization_id == owner["organization_id"],
+                UsageRecordORM.period == up.current_period()))).scalar_one()
+        assert used == 3
+        assert await _count(factory, AIRunORM, AIRunORM.status == "completed") == 3
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_same_stripe_event_delivered_twice_in_parallel_is_applied_once(monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    from app.core.config import settings
+    from app.models.audit import AuditLogORM
+    from app.models.billing import StripeEventORM
+    from app.models.org import OrganizationORM
+
+    secret = "whsec_test_only_not_a_real_secret"
+    monkeypatch.setattr(settings, "BILLING_MODE", "stripe")
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", secret)
+    monkeypatch.setattr(settings, "STRIPE_PRICE_TO_PLAN", "price_pro:pro,price_ent:enterprise")
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "")
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Stripe Race", "owner@stripe-race.example.com")).json()
+        org_id = owner["organization_id"]
+        async with factory() as db:
+            org = await db.get(OrganizationORM, org_id)
+            org.billing_source, org.stripe_customer_id = "stripe", "cus_race"
+            await db.commit()
+        event = {"id": "evt_race_1", "type": "customer.subscription.updated", "created": int(time.time()),
+                 "data": {"object": {"id": "sub_race", "customer": "cus_race", "status": "active",
+                                     "metadata": {"organization_id": org_id},
+                                     "items": {"data": [{"price": {"id": "price_ent"}}]}}}}
+        payload = json.dumps(event).encode()
+        ts = int(time.time())
+        sig = hmac.new(secret.encode(), f"{ts}.".encode() + payload, hashlib.sha256).hexdigest()
+        headers = {"stripe-signature": f"t={ts},v1={sig}", "content-type": "application/json"}
+        results = await asyncio.gather(*[
+            client.post("/stripe/webhook", content=payload, headers=headers) for _ in range(CONCURRENCY)
+        ])
+        assert all(r.status_code == 200 for r in results), [r.text for r in results]
+        statuses = sorted(r.json()["status"] for r in results)
+        assert statuses == ["duplicate"] * (CONCURRENCY - 1) + ["processed"], statuses
+        assert await _count(factory, StripeEventORM, StripeEventORM.event_id == "evt_race_1") == 1
+        assert await _count(factory, AuditLogORM, AuditLogORM.organization_id == org_id,
+                            AuditLogORM.action == "organization.plan_changed") == 1
+        async with factory() as db:
+            assert (await db.get(OrganizationORM, org_id)).plan == "enterprise"
+
+    asyncio.run(_with_temp_database(body))
+
+
+# ── Platform administration (doc 20) ─────────────────────────────────────────
+
+async def _platform_admin(factory, email, role="superadmin"):
+    from app.services import platform_admin_service as svc
+
+    async with factory() as db:
+        admin = await svc.create_admin(db, email, email.split("@")[0], "Platform-pass-123", role=role)
+        return admin.id
+
+
+def test_parallel_approvals_execute_once():
+    """Two other superadmins approve the same request at once: one executes it, the other gets
+    approval_not_pending; the grant is applied once."""
+    from app.core.platform_rbac import PlatformRuleError
+    from app.models.platform_admin import PlatformAdminORM, PlatformApprovalORM, PlatformAuditLogORM
+    from app.services import platform_admin_service as svc
+
+    async def body(client, factory):
+        a = await _platform_admin(factory, "a@relay.ai")
+        b = await _platform_admin(factory, "b@relay.ai")
+        c = await _platform_admin(factory, "c@relay.ai")
+        op = await _platform_admin(factory, "op@relay.ai", role="operator")
+        async with factory() as db:
+            approval = await svc.request_approval(db, {"admin_id": a}, action="admin.grant_superadmin", payload={},
+                                                  target_type="platform_admin", target_id=op, reason="promotion ok")
+            await db.commit()
+            approval_id = approval.id
+
+        async def approve(who):
+            async with factory() as db:
+                try:
+                    await svc.approve(db, {"admin_id": who}, approval_id)
+                    await db.commit()
+                    return "executed"
+                except PlatformRuleError as exc:
+                    await db.rollback()
+                    return exc.code
+
+        outcomes = sorted(await asyncio.gather(approve(b), approve(c)))
+        assert outcomes == ["approval_not_pending", "executed"], outcomes
+        async with factory() as db:
+            row = (await db.execute(select(PlatformApprovalORM).where(PlatformApprovalORM.id == approval_id))).scalar_one()
+            target = (await db.execute(select(PlatformAdminORM).where(PlatformAdminORM.id == op))).scalar_one()
+        assert row.status == "executed" and target.role == "superadmin" and target.token_version == 1
+        assert await _count(factory, PlatformAuditLogORM, PlatformAuditLogORM.action == "approval.approved") == 1
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_parallel_deactivation_of_the_last_two_superadmins_leaves_one():
+    from app.core.platform_rbac import PlatformRuleError
+    from app.models.platform_admin import PlatformAdminORM
+    from app.services import platform_admin_service as svc
+
+    async def body(client, factory):
+        for round_ in range(4):
+            a = await _platform_admin(factory, f"a{round_}@relay.ai")
+            b = await _platform_admin(factory, f"b{round_}@relay.ai")
+
+            async def deactivate(target_id):
+                async with factory() as db:
+                    try:
+                        target = await svc.get_admin_by_id(db, target_id)
+                        await svc.guard_superadmin_removal(db, target)
+                        target.is_active = False
+                        svc.bump_token_version(target)
+                        await db.commit()
+                        return "ok"
+                    except PlatformRuleError as exc:
+                        await db.rollback()
+                        return exc.code
+
+            outcomes = sorted(await asyncio.gather(deactivate(a), deactivate(b)))
+            assert outcomes == ["last_superadmin", "ok"], outcomes
+            assert await _count(factory, PlatformAdminORM, PlatformAdminORM.is_active.is_(True),
+                                PlatformAdminORM.role == "superadmin") == 1
+            async with factory() as db:  # reset for the next round
+                await db.execute(PlatformAdminORM.__table__.update().values(is_active=False))
+                await db.commit()
+
+    asyncio.run(_with_temp_database(body))
+
+
+def test_parallel_final_closure_applies_once():
+    from app.models.org import OrganizationORM
+    from app.models.platform_admin import PlatformAuditLogORM
+    from app.models.ticket import TicketORM
+    from app.services import organization_lifecycle_service as lifecycle
+
+    async def body(client, factory):
+        owner = (await _signup(client, "Closing Race", "o@closing-race.example.com")).json()
+        org_id = owner["organization_id"]
+        for i in range(3):
+            r = await client.post("/tickets", json={"title": f"t{i}", "message": "m"}, headers=_bearer(owner))
+            assert r.status_code == 201, r.text
+        async with factory() as db:
+            await db.execute(OrganizationORM.__table__.update().where(OrganizationORM.id == org_id)
+                             .values(status="closing"))
+            await db.commit()
+
+        async def finalize():
+            async with factory() as db:
+                return await lifecycle.finalize_closure(db, org_id, actor_admin_id=None)
+
+        results = await asyncio.gather(*[finalize() for _ in range(4)])
+        applied = [r for r in results if not r.get("already_closed")]
+        assert len(applied) == 1 and applied[0]["tickets_deleted"] == 3, results
+        assert await _count(factory, TicketORM, TicketORM.organization_id == org_id) == 0
+        assert await _count(factory, PlatformAuditLogORM,
+                            PlatformAuditLogORM.action == "company.closure_finalized") == 1
+
+    asyncio.run(_with_temp_database(body))

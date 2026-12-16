@@ -47,6 +47,10 @@ def organization_response(org: OrganizationORM, current_user: dict | None = None
         "plan": org.plan,
         "region": org.region,
         "closure_requested_at": org.closure_requested_at.isoformat() if org.closure_requested_at else None,
+        # Doc 20: what the company sees while suspended or closing (never the internal reason).
+        "customer_message": org.suspended_customer_message if org.status in ("suspended", "closing") else None,
+        "closure_scheduled_for": org.closure_scheduled_for.isoformat() if org.closure_scheduled_for else None,
+        "restricted": bool(current_user and current_user.get("restricted")),
         "created_at": org.created_at.isoformat(),
     }
 
@@ -120,3 +124,89 @@ async def transfer_ownership(
             emails[user.id] = False
     return {**organization_response(org, current_user), "previous_owner_user_id": previous.id,
             "notification_emails_sent": emails}
+
+
+# ── Data export (doc 20) ─────────────────────────────────────────────────────
+
+def _require_owner(request: Request, current_user: dict) -> None:
+    if not current_user.get("is_owner"):
+        raise api_error(request, 403, "owner_required", "Only the organization owner can export its data.")
+
+
+@router.post("/current/export", status_code=202)
+async def request_data_export(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """Owner only, while the company is active, suspended or closing. One export at a time; the
+    zip (JSON Lines + knowledge files) is downloadable for 7 days with a signed link."""
+    from app.core.platform_rbac import PlatformRuleError
+    from app.services import organization_lifecycle_service as lifecycle
+    from app.services.audit_service import record_audit
+
+    _require_owner(request, current_user)
+    org = await orgs.lock_organization(db, current_user["organization_id"])
+    try:
+        export = await lifecycle.request_export(db, org, current_user["user_id"])
+    except PlatformRuleError:
+        await db.rollback()
+        raise
+    record_audit(db, organization_id=org.id, actor_user_id=current_user["user_id"],
+                 action="organization.export_requested", resource_type="organization_export",
+                 resource_id=export.id)
+    await db.commit()
+    if not lifecycle.dispatch_export(export.id):
+        await lifecycle.build_export(db, export.id)
+    await db.refresh(export)
+    return lifecycle.export_dict(export)
+
+
+@router.get("/current/export")
+async def latest_data_export(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    from app.models.export import OrganizationExportORM
+    from app.services import organization_lifecycle_service as lifecycle
+
+    _require_owner(request, current_user)
+    export = (await db.execute(
+        select(OrganizationExportORM).where(OrganizationExportORM.organization_id == current_user["organization_id"])
+        .order_by(OrganizationExportORM.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return {"export": lifecycle.export_dict(export) if export else None}
+
+
+@router.get("/current/export/{export_id}/download")
+async def download_data_export(
+    export_id: str,
+    request: Request,
+    expires: int,
+    sig: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """The owner's signed download (link valid until the export expires)."""
+    from fastapi.responses import Response
+
+    from app.models.export import OrganizationExportORM
+    from app.services import organization_lifecycle_service as lifecycle
+    from app.services.audit_service import record_audit
+    from app.services.storage_service import read_export_bytes
+
+    _require_owner(request, current_user)
+    export = await db.get(OrganizationExportORM, export_id)
+    if (export is None or export.organization_id != current_user["organization_id"] or export.status != "ready"
+            or not lifecycle.verify_download(export_id, expires, sig)):
+        raise api_error(request, 404, "export_not_found", "This export link is invalid or has expired.")
+    try:
+        content = read_export_bytes(export.storage_key)
+    except (OSError, ValueError):
+        raise api_error(request, 404, "export_not_found", "This export link is invalid or has expired.")
+    record_audit(db, organization_id=export.organization_id, actor_user_id=current_user["user_id"],
+                 action="organization.export_downloaded", resource_type="organization_export", resource_id=export.id)
+    await db.commit()
+    return Response(content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="relayai-export-{export.id}.zip"'})

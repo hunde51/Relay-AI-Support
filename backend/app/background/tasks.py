@@ -78,7 +78,77 @@ async def _knowledge_maintenance_async() -> dict:
             result["invitations_anonymised"] = await invitation_service.anonymise_old_invitations(db)
     except Exception:
         logger.warning("Invitation retention failed", exc_info=True)
+    # Same beat (doc 19): past-due grace expiry → starter; quota_blocked emails → tickets when
+    # quota is available again (oldest first); Stripe event retention (90 days).
+    result.update(await _billing_maintenance_async())
+    # Same beat (doc 20): platform approvals, due closures, exports, held email, audit retention.
+    result.update(await _platform_maintenance_async())
     return result
+
+
+async def _platform_maintenance_async() -> dict:
+    from app.services import email_service
+    from app.services import organization_lifecycle_service as lifecycle
+    from app.services import platform_admin_service as platform
+
+    out: dict = {}
+    for name, step in (
+        ("platform_approvals", platform.run_due_approvals),
+        ("closures", lifecycle.finalize_due_closures),
+        ("exports_expired", lifecycle.purge_expired_exports),
+        ("suspended_emails", email_service.release_suspended_emails),
+        ("audit_retention", platform.purge_old_audit),
+    ):
+        try:
+            async with SessionLocal() as db:
+                out[name] = await step(db)
+        except Exception:
+            logger.warning("Platform maintenance step %s failed", name, exc_info=True)
+            out[name] = "error"
+    return out
+
+
+@celery_app.task(name="app.background.tasks.build_organization_export_task", acks_late=True)
+def build_organization_export_task(export_id: str):
+    """Build one company data export (doc 20); a duplicate delivery does nothing (queued claim)."""
+    async def _run():
+        from app.services import organization_lifecycle_service as lifecycle
+
+        async with SessionLocal() as db:
+            return await lifecycle.build_export(db, export_id)
+    return asyncio.run(_run())
+
+
+async def _billing_maintenance_async() -> dict:
+    from app.services import email_service, stripe_webhook
+
+    out: dict = {}
+    for name, step in (
+        ("grace_expired", stripe_webhook.expire_grace_periods),
+        ("quota_blocked_emails", email_service.release_quota_blocked_emails),
+        ("stripe_events_purged", stripe_webhook.purge_old_events),
+    ):
+        try:
+            async with SessionLocal() as db:
+                out[name] = await step(db)
+        except Exception:
+            logger.warning("Billing maintenance step %s failed", name, exc_info=True)
+            out[name] = "error"
+    return out
+
+
+@celery_app.task(name="app.background.tasks.billing_reconcile_task")
+def billing_reconcile_task():
+    """Daily (doc 19): compare stripe-billed organizations with Stripe and apply mismatches."""
+    async def _run():
+        from app.services.stripe_webhook import reconcile_with_stripe
+
+        async with SessionLocal() as db:
+            result = await reconcile_with_stripe(db)
+        if result["mismatches"] or result["failed"]:
+            logger.warning("stripe reconciliation: %s", result)
+        return result
+    return asyncio.run(_run())
 
 
 @celery_app.task(name="app.background.tasks.deliver_webhook_task", bind=True)
@@ -158,8 +228,9 @@ async def _poll_all_gmail_async() -> dict:
             .where(
                 EmailIntegrationORM.provider == "gmail",
                 EmailIntegrationORM.is_active == True,
-                # Suspended organizations are read-only: no new tickets from mail.
-                OrganizationORM.status == "active",
+                # Doc 20: suspended companies are polled but their mail is held (org_suspended);
+                # closing and closed companies are not polled.
+                OrganizationORM.status.in_(("active", "suspended")),
             )
         )
         integrations = result.scalars().all()
@@ -183,8 +254,9 @@ async def _poll_all_outlook_async() -> dict:
             .where(
                 EmailIntegrationORM.provider == "outlook",
                 EmailIntegrationORM.is_active == True,
-                # Suspended organizations are read-only: no new tickets from mail.
-                OrganizationORM.status == "active",
+                # Doc 20: suspended companies are polled but their mail is held (org_suspended);
+                # closing and closed companies are not polled.
+                OrganizationORM.status.in_(("active", "suspended")),
             )
         )
         integrations = result.scalars().all()

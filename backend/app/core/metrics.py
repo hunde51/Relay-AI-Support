@@ -8,6 +8,13 @@ from prometheus_client import Counter, Gauge, Histogram
 ai_runs_total = Counter("relayai_ai_runs_total", "Total AI runs", ["status"])
 ai_runs_active = Gauge("relayai_ai_runs_active", "AI runs currently in progress")
 tickets_active = Gauge("relayai_tickets_active", "Tickets with status != resolved/closed")
+# Doc 19: Redis-backed limiters running on the in-process fallback.
+rate_limiter_fallback_total = Counter(
+    "relayai_rate_limiter_fallback_total", "Times a limiter switched to the in-process fallback", ["limiter"]
+)
+rate_limiter_fallback_active = Gauge(
+    "relayai_rate_limiter_fallback_active", "1 while a limiter runs on the in-process fallback", ["limiter"]
+)
 request_duration = Histogram(
     "relayai_http_request_duration_seconds",
     "HTTP request duration in seconds",

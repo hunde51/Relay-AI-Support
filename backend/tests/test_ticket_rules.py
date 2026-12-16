@@ -89,7 +89,7 @@ def webhooks(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_ai(monkeypatch):
-    async def _noop(db, ticket_id):
+    async def _noop(db, ticket_id, **_kwargs):
         return {}
     monkeypatch.setattr("app.services.widget_service.run_ai_on_ticket", _noop)
 
@@ -615,10 +615,16 @@ def test_ticket_limit_on_every_path_and_test_env_not_counted(client, org, sessio
     assert r.json()["detail"]["limit"] == 2 and r.json()["detail"]["current"] == 2
     r = client.post("/v1/tickets", json={"title": "t", "message": "m"}, headers=K(live_key))
     assert r.status_code == 402 and code(r) == "ticket_limit_exceeded"
+    # Doc 19: customer channels (widget, email) may go 10 % (at least 1) over the limit, so the
+    # widget gets one more ticket; past that the visitor sees a neutral 503, never "upgrade".
+    wkey = widget_key(client, org["h"])
     r = client.post("/widget/tickets", json={"name": "J", "email": "j@x.io", "message": "m"},
-                    headers={"X-Widget-Key": widget_key(client, org["h"])})
-    assert r.status_code == 402
-    assert tickets_created(session_factory, org["id"]) == 2
+                    headers={"X-Widget-Key": wkey})
+    assert r.status_code == 201
+    r = client.post("/widget/tickets", json={"name": "J", "email": "j@x.io", "message": "again"},
+                    headers={"X-Widget-Key": wkey})
+    assert r.status_code == 503 and code(r) == "support_unavailable"
+    assert tickets_created(session_factory, org["id"]) == 3
 
 
 def test_widget_and_v1_paths_count_tickets(client, org, session_factory):
