@@ -35,16 +35,16 @@ import { Route as PublicDocsRouteImport } from './routes/_public/docs'
 import { Route as PublicContactRouteImport } from './routes/_public/contact'
 import { Route as PublicAboutRouteImport } from './routes/_public/about'
 import { Route as AppUsageRouteImport } from './routes/_app/usage'
-import { Route as AppTicketsRouteImport } from './routes/_app/tickets'
 import { Route as AppTeamRouteImport } from './routes/_app/team'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppKnowledgeBaseRouteImport } from './routes/_app/knowledge-base'
 import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
-import { Route as AppCustomersRouteImport } from './routes/_app/customers'
 import { Route as AppApiKeysRouteImport } from './routes/_app/api-keys'
 import { Route as AppAiInsightsRouteImport } from './routes/_app/ai-insights'
 import { Route as PublicDocsIndexRouteImport } from './routes/_public/docs/index'
+import { Route as AppTicketsIndexRouteImport } from './routes/_app/tickets.index'
+import { Route as AppCustomersIndexRouteImport } from './routes/_app/customers.index'
 import { Route as PlatformAdminCompaniesIdRouteImport } from './routes/platform-admin/companies.$id'
 import { Route as PublicDocsSecurityRouteImport } from './routes/_public/docs/security'
 import { Route as PublicDocsQuickstartRouteImport } from './routes/_public/docs/quickstart'
@@ -182,11 +182,6 @@ const AppUsageRoute = AppUsageRouteImport.update({
   path: '/usage',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTicketsRoute = AppTicketsRouteImport.update({
-  id: '/tickets',
-  path: '/tickets',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppTeamRoute = AppTeamRouteImport.update({
   id: '/team',
   path: '/team',
@@ -212,11 +207,6 @@ const AppDashboardRoute = AppDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCustomersRoute = AppCustomersRouteImport.update({
-  id: '/customers',
-  path: '/customers',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppApiKeysRoute = AppApiKeysRouteImport.update({
   id: '/api-keys',
   path: '/api-keys',
@@ -231,6 +221,16 @@ const PublicDocsIndexRoute = PublicDocsIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => PublicDocsRoute,
+} as any)
+const AppTicketsIndexRoute = AppTicketsIndexRouteImport.update({
+  id: '/tickets/',
+  path: '/tickets/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCustomersIndexRoute = AppCustomersIndexRouteImport.update({
+  id: '/customers/',
+  path: '/customers/',
+  getParentRoute: () => AppRoute,
 } as any)
 const PlatformAdminCompaniesIdRoute =
   PlatformAdminCompaniesIdRouteImport.update({
@@ -265,14 +265,14 @@ const PublicDocsApiReferenceRoute = PublicDocsApiReferenceRouteImport.update({
   getParentRoute: () => PublicDocsRoute,
 } as any)
 const AppTicketsIdRoute = AppTicketsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => AppTicketsRoute,
+  id: '/tickets/$id',
+  path: '/tickets/$id',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppCustomersIdRoute = AppCustomersIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => AppCustomersRoute,
+  id: '/customers/$id',
+  path: '/customers/$id',
+  getParentRoute: () => AppRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -281,13 +281,11 @@ export interface FileRoutesByFullPath {
   '/platform-admin': typeof PlatformAdminRouteWithChildren
   '/ai-insights': typeof AppAiInsightsRoute
   '/api-keys': typeof AppApiKeysRoute
-  '/customers': typeof AppCustomersRouteWithChildren
   '/dashboard': typeof AppDashboardRoute
   '/integrations': typeof AppIntegrationsRoute
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
   '/team': typeof AppTeamRoute
-  '/tickets': typeof AppTicketsRouteWithChildren
   '/usage': typeof AppUsageRoute
   '/about': typeof PublicAboutRoute
   '/contact': typeof PublicContactRoute
@@ -317,6 +315,8 @@ export interface FileRoutesByFullPath {
   '/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/docs/security': typeof PublicDocsSecurityRoute
   '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
+  '/customers/': typeof AppCustomersIndexRoute
+  '/tickets/': typeof AppTicketsIndexRoute
   '/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -324,13 +324,11 @@ export interface FileRoutesByTo {
   '/accept-invite': typeof AcceptInviteRoute
   '/ai-insights': typeof AppAiInsightsRoute
   '/api-keys': typeof AppApiKeysRoute
-  '/customers': typeof AppCustomersRouteWithChildren
   '/dashboard': typeof AppDashboardRoute
   '/integrations': typeof AppIntegrationsRoute
   '/knowledge-base': typeof AppKnowledgeBaseRoute
   '/settings': typeof AppSettingsRoute
   '/team': typeof AppTeamRoute
-  '/tickets': typeof AppTicketsRouteWithChildren
   '/usage': typeof AppUsageRoute
   '/about': typeof PublicAboutRoute
   '/contact': typeof PublicContactRoute
@@ -359,6 +357,8 @@ export interface FileRoutesByTo {
   '/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/docs/security': typeof PublicDocsSecurityRoute
   '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
+  '/customers': typeof AppCustomersIndexRoute
+  '/tickets': typeof AppTicketsIndexRoute
   '/docs': typeof PublicDocsIndexRoute
 }
 export interface FileRoutesById {
@@ -369,13 +369,11 @@ export interface FileRoutesById {
   '/platform-admin': typeof PlatformAdminRouteWithChildren
   '/_app/ai-insights': typeof AppAiInsightsRoute
   '/_app/api-keys': typeof AppApiKeysRoute
-  '/_app/customers': typeof AppCustomersRouteWithChildren
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/knowledge-base': typeof AppKnowledgeBaseRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/team': typeof AppTeamRoute
-  '/_app/tickets': typeof AppTicketsRouteWithChildren
   '/_app/usage': typeof AppUsageRoute
   '/_public/about': typeof PublicAboutRoute
   '/_public/contact': typeof PublicContactRoute
@@ -406,6 +404,8 @@ export interface FileRoutesById {
   '/_public/docs/quickstart': typeof PublicDocsQuickstartRoute
   '/_public/docs/security': typeof PublicDocsSecurityRoute
   '/platform-admin/companies/$id': typeof PlatformAdminCompaniesIdRoute
+  '/_app/customers/': typeof AppCustomersIndexRoute
+  '/_app/tickets/': typeof AppTicketsIndexRoute
   '/_public/docs/': typeof PublicDocsIndexRoute
 }
 export interface FileRouteTypes {
@@ -416,13 +416,11 @@ export interface FileRouteTypes {
     | '/platform-admin'
     | '/ai-insights'
     | '/api-keys'
-    | '/customers'
     | '/dashboard'
     | '/integrations'
     | '/knowledge-base'
     | '/settings'
     | '/team'
-    | '/tickets'
     | '/usage'
     | '/about'
     | '/contact'
@@ -452,6 +450,8 @@ export interface FileRouteTypes {
     | '/docs/quickstart'
     | '/docs/security'
     | '/platform-admin/companies/$id'
+    | '/customers/'
+    | '/tickets/'
     | '/docs/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -459,13 +459,11 @@ export interface FileRouteTypes {
     | '/accept-invite'
     | '/ai-insights'
     | '/api-keys'
-    | '/customers'
     | '/dashboard'
     | '/integrations'
     | '/knowledge-base'
     | '/settings'
     | '/team'
-    | '/tickets'
     | '/usage'
     | '/about'
     | '/contact'
@@ -494,6 +492,8 @@ export interface FileRouteTypes {
     | '/docs/quickstart'
     | '/docs/security'
     | '/platform-admin/companies/$id'
+    | '/customers'
+    | '/tickets'
     | '/docs'
   id:
     | '__root__'
@@ -503,13 +503,11 @@ export interface FileRouteTypes {
     | '/platform-admin'
     | '/_app/ai-insights'
     | '/_app/api-keys'
-    | '/_app/customers'
     | '/_app/dashboard'
     | '/_app/integrations'
     | '/_app/knowledge-base'
     | '/_app/settings'
     | '/_app/team'
-    | '/_app/tickets'
     | '/_app/usage'
     | '/_public/about'
     | '/_public/contact'
@@ -540,6 +538,8 @@ export interface FileRouteTypes {
     | '/_public/docs/quickstart'
     | '/_public/docs/security'
     | '/platform-admin/companies/$id'
+    | '/_app/customers/'
+    | '/_app/tickets/'
     | '/_public/docs/'
   fileRoutesById: FileRoutesById
 }
@@ -734,13 +734,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppUsageRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/tickets': {
-      id: '/_app/tickets'
-      path: '/tickets'
-      fullPath: '/tickets'
-      preLoaderRoute: typeof AppTicketsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/team': {
       id: '/_app/team'
       path: '/team'
@@ -776,13 +769,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDashboardRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/customers': {
-      id: '/_app/customers'
-      path: '/customers'
-      fullPath: '/customers'
-      preLoaderRoute: typeof AppCustomersRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/api-keys': {
       id: '/_app/api-keys'
       path: '/api-keys'
@@ -803,6 +789,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/docs/'
       preLoaderRoute: typeof PublicDocsIndexRouteImport
       parentRoute: typeof PublicDocsRoute
+    }
+    '/_app/tickets/': {
+      id: '/_app/tickets/'
+      path: '/tickets'
+      fullPath: '/tickets/'
+      preLoaderRoute: typeof AppTicketsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/customers/': {
+      id: '/_app/customers/'
+      path: '/customers'
+      fullPath: '/customers/'
+      preLoaderRoute: typeof AppCustomersIndexRouteImport
+      parentRoute: typeof AppRoute
     }
     '/platform-admin/companies/$id': {
       id: '/platform-admin/companies/$id'
@@ -848,69 +848,49 @@ declare module '@tanstack/react-router' {
     }
     '/_app/tickets/$id': {
       id: '/_app/tickets/$id'
-      path: '/$id'
+      path: '/tickets/$id'
       fullPath: '/tickets/$id'
       preLoaderRoute: typeof AppTicketsIdRouteImport
-      parentRoute: typeof AppTicketsRoute
+      parentRoute: typeof AppRoute
     }
     '/_app/customers/$id': {
       id: '/_app/customers/$id'
-      path: '/$id'
+      path: '/customers/$id'
       fullPath: '/customers/$id'
       preLoaderRoute: typeof AppCustomersIdRouteImport
-      parentRoute: typeof AppCustomersRoute
+      parentRoute: typeof AppRoute
     }
   }
 }
 
-interface AppCustomersRouteChildren {
-  AppCustomersIdRoute: typeof AppCustomersIdRoute
-}
-
-const AppCustomersRouteChildren: AppCustomersRouteChildren = {
-  AppCustomersIdRoute: AppCustomersIdRoute,
-}
-
-const AppCustomersRouteWithChildren = AppCustomersRoute._addFileChildren(
-  AppCustomersRouteChildren,
-)
-
-interface AppTicketsRouteChildren {
-  AppTicketsIdRoute: typeof AppTicketsIdRoute
-}
-
-const AppTicketsRouteChildren: AppTicketsRouteChildren = {
-  AppTicketsIdRoute: AppTicketsIdRoute,
-}
-
-const AppTicketsRouteWithChildren = AppTicketsRoute._addFileChildren(
-  AppTicketsRouteChildren,
-)
-
 interface AppRouteChildren {
   AppAiInsightsRoute: typeof AppAiInsightsRoute
   AppApiKeysRoute: typeof AppApiKeysRoute
-  AppCustomersRoute: typeof AppCustomersRouteWithChildren
   AppDashboardRoute: typeof AppDashboardRoute
   AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppKnowledgeBaseRoute: typeof AppKnowledgeBaseRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppTeamRoute: typeof AppTeamRoute
-  AppTicketsRoute: typeof AppTicketsRouteWithChildren
   AppUsageRoute: typeof AppUsageRoute
+  AppCustomersIdRoute: typeof AppCustomersIdRoute
+  AppTicketsIdRoute: typeof AppTicketsIdRoute
+  AppCustomersIndexRoute: typeof AppCustomersIndexRoute
+  AppTicketsIndexRoute: typeof AppTicketsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAiInsightsRoute: AppAiInsightsRoute,
   AppApiKeysRoute: AppApiKeysRoute,
-  AppCustomersRoute: AppCustomersRouteWithChildren,
   AppDashboardRoute: AppDashboardRoute,
   AppIntegrationsRoute: AppIntegrationsRoute,
   AppKnowledgeBaseRoute: AppKnowledgeBaseRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppTeamRoute: AppTeamRoute,
-  AppTicketsRoute: AppTicketsRouteWithChildren,
   AppUsageRoute: AppUsageRoute,
+  AppCustomersIdRoute: AppCustomersIdRoute,
+  AppTicketsIdRoute: AppTicketsIdRoute,
+  AppCustomersIndexRoute: AppCustomersIndexRoute,
+  AppTicketsIndexRoute: AppTicketsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { TicketStatus } from "@/lib/api/client";
 import { CreateTicketModal } from "@/dashboards/developer/components/tickets/CreateTicketModal";
 
-export const Route = createFileRoute("/_app/tickets")({
+export const Route = createFileRoute("/_app/tickets/")({
   head: () => ({
     meta: [
       { title: "Tickets — AI SupportOps Hub" },

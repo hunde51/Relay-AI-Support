@@ -11,7 +11,7 @@ const STATUS_FILTERS: { value: CustomerStatus | "all"; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
-export const Route = createFileRoute("/_app/customers")({
+export const Route = createFileRoute("/_app/customers/")({
   head: () => ({
     meta: [
       { title: "Customers — AI SupportOps Hub" },

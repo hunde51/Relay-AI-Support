@@ -5,13 +5,32 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.background.celery_app import celery_app
-from app.db.database import SessionLocal
+from app.db.database import SessionLocal, engine
 from app.db.models import AIRunORM, EmailIntegrationORM
 from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
 from app.core import knowledge_policy as kp
 
 logger = logging.getLogger(__name__)
+
+
+def _run_async(coro):
+    """Run a task's coroutine on its own event loop, with no DB connection shared across loops.
+
+    asyncpg connections belong to the event loop that opened them, and every task call
+    runs a new ``asyncio.run`` loop in a long-lived worker process. Reusing a pooled
+    connection from an earlier task's (closed) loop fails with "another operation is in
+    progress", so a pool left behind is dropped first and this task's connections are
+    closed while its loop is still running.
+    """
+    async def _wrapped():
+        await engine.dispose(close=False)
+        try:
+            return await coro
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_wrapped())
 
 
 async def _process_ai_run_async(ai_run_id: str) -> dict:
@@ -116,7 +135,7 @@ def build_organization_export_task(export_id: str):
 
         async with SessionLocal() as db:
             return await lifecycle.build_export(db, export_id)
-    return asyncio.run(_run())
+    return _run_async(_run())
 
 
 async def _billing_maintenance_async() -> dict:
@@ -148,7 +167,7 @@ def billing_reconcile_task():
         if result["mismatches"] or result["failed"]:
             logger.warning("stripe reconciliation: %s", result)
         return result
-    return asyncio.run(_run())
+    return _run_async(_run())
 
 
 @celery_app.task(name="app.background.tasks.deliver_webhook_task", bind=True)
@@ -160,7 +179,7 @@ def deliver_webhook_task(self, delivery_id: str):
         from app.services.webhook_service import deliver_webhook
         async with SessionLocal() as db:
             return await deliver_webhook(db, delivery_id)
-    return asyncio.run(_run())
+    return _run_async(_run())
 
 
 @celery_app.task(name="app.background.tasks.webhook_maintenance_task")
@@ -171,7 +190,7 @@ def webhook_maintenance_task():
         from app.services.webhook_service import run_maintenance
         async with SessionLocal() as db:
             return await run_maintenance(db)
-    return asyncio.run(_run())
+    return _run_async(_run())
 
 
 @celery_app.task(
@@ -183,7 +202,7 @@ def webhook_maintenance_task():
     max_retries=3,
 )
 def process_ai_run_task(self, ai_run_id: str):
-    return asyncio.run(_process_ai_run_async(ai_run_id))
+    return _run_async(_process_ai_run_async(ai_run_id))
 
 
 @celery_app.task(
@@ -201,7 +220,7 @@ def process_document_ingestion_task(self, job_id: str):
     ``queued`` before the retry is scheduled, and a run starts only after an
     atomic queued→processing claim, so duplicate deliveries do nothing.
     """
-    outcome = asyncio.run(_process_document_ingestion_async(job_id))
+    outcome = _run_async(_process_document_ingestion_async(job_id))
     if outcome.retry_in is not None:
         raise self.retry(countdown=outcome.retry_in, max_retries=kp.MAX_AUTO_RETRIES + 1)
     return {"status": outcome.status, "job_id": job_id, "error_code": outcome.error_code}
@@ -210,14 +229,14 @@ def process_document_ingestion_task(self, job_id: str):
 @celery_app.task(name="app.background.tasks.cleanup_knowledge_document_task")
 def cleanup_knowledge_document_task(document_id: str):
     """Retry the external cleanup of a ``deleting`` document (idempotent)."""
-    return {"document_id": document_id, "status": asyncio.run(_cleanup_knowledge_document_async(document_id))}
+    return {"document_id": document_id, "status": _run_async(_cleanup_knowledge_document_async(document_id))}
 
 
 @celery_app.task(name="app.background.tasks.knowledge_maintenance_task")
 def knowledge_maintenance_task():
     """Knowledge: stale jobs, due cleanups, stale indexes, expired version files, closure
     purges. Tickets: expired Idempotency-Key records (doc 14)."""
-    return asyncio.run(_knowledge_maintenance_async())
+    return _run_async(_knowledge_maintenance_async())
 
 
 async def _poll_all_gmail_async() -> dict:
@@ -281,7 +300,7 @@ async def _poll_all_outlook_async() -> dict:
     max_retries=2,
 )
 def poll_gmail_task(self):
-    return asyncio.run(_poll_all_gmail_async())
+    return _run_async(_poll_all_gmail_async())
 
 
 @celery_app.task(
@@ -293,7 +312,7 @@ def poll_gmail_task(self):
     max_retries=2,
 )
 def poll_outlook_task(self):
-    return asyncio.run(_poll_all_outlook_async())
+    return _run_async(_poll_all_outlook_async())
 
 
 @celery_app.task(
@@ -314,7 +333,7 @@ def archive_old_usage_records():
             logger.info("usage retention: %s", report)
             return {"archived_records": 0, "archived_events": 0, **report}
 
-    return asyncio.run(_run())
+    return _run_async(_run())
 
 
 async def _reconcile_usage_async() -> dict:
@@ -345,4 +364,4 @@ async def _reconcile_usage_async() -> dict:
 @celery_app.task(name="app.background.tasks.reconcile_usage_task")
 def reconcile_usage_task():
     """Daily: recompute current and previous period totals from the ledgers (doc 16)."""
-    return asyncio.run(_reconcile_usage_async())
+    return _run_async(_reconcile_usage_async())

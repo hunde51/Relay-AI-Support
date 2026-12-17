@@ -598,3 +598,48 @@ Tasks 1–3 of the follow-up all need a running Qdrant server. The state on 2026
    - Alpha's ticket draft cites `[1] refund_policy.pdf (p.2)`.
    - Beta's same question shows no Alpha content.
    - After the document is deleted, search is empty.
+
+### 15.6 Results after Qdrant and a worker were started (2026-12-17)
+
+The user started `docker compose up -d qdrant` (Qdrant **1.13.6**, healthz passed, no
+collections) and one Celery worker (`celery -A app.background.celery_app worker`, 12
+processes, connected to `redis://localhost:6379/0`).
+
+**Task 1: live end to end, PASSED.** Command:
+```
+RUN_LIVE_RAG=1 LIVE_GEMINI_API_KEY=<key> LIVE_QDRANT_URL=http://localhost:6333 \
+  LLM_MODEL=gemini-flash-lite-latest venv/bin/python -m pytest -q -s tests/test_rag_live.py
+```
+`gemini-flash-lite-latest` was used for this test only, as the user approved; the default
+`LLM_MODEL` is unchanged. Result: **3 passed** in 32 s.
+- `test_live_end_to_end_two_companies`:
+  - Alpha's real AI run completed (`draft_only`, risk `medium`). The draft:
+    *"Yes, you can still get a refund within 30 days of purchase for unused items [1]. After 30
+    days, we can offer store credit instead of a refund [1]."*
+  - The test asserts that reference `[1]` is Alpha's document with `page_start == 2`, and that
+    the reply contains "30".
+  - Beta's run completed (`escalate`). None of Beta's references point to Alpha's document.
+  - **This meets the Step 5 acceptance criterion:** a company's upload was answered correctly
+    from its own document, with a `[N]` citation, and no other company's content appeared.
+- `test_live_retrieval_two_companies`: Alpha's top result is the refund policy, p.2, score
+  0.6866. No cross-company results.
+- `test_live_threshold_calibration`: the scores are identical to §10. Lowest relevant/indirect
+  score 0.6398, highest irrelevant 0.6278, similar-document top-1 5/5. The 0.63 threshold
+  stands.
+
+**Task 3: stack rollout, DONE (nothing to rebuild).**
+- `knowledge stale-report` on the dev database and Qdrant:
+  - current signatures `gemini-embedding-001@768#ae89d6a92bd3` and
+    `recursive-character-v2:800:120:cc32aa2a`;
+  - all totals 0 (the dev database has no knowledge documents).
+- `knowledge reindex-stale`: queued 0 of 0.
+- The docker Qdrant has **no** legacy `knowledge_base` collection; that collection exists only
+  in the old local path store `backend/.qdrant`. So there is nothing to drop on the server.
+  - If a `knowledge_base` collection ever appears on a server, the earliest drop date is 7 days
+    after the first zero report: **2026-12-24**.
+  - Command: `venv/bin/python -m app.cli knowledge drop-collection knowledge_base --confirm`.
+- The payload-index check runs on the first real upload, which creates the
+  `kb_gemini-embedding-001_768_…` collection (see Task 2).
+
+**Task 2: manual end to end in the running stack.** Pending the user's portal check (§15.5
+step 4).
