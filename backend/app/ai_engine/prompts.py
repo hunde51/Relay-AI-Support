@@ -158,7 +158,7 @@ async def render_and_validate(
 
     try:
         validated = model(**parsed)
-        return validated.dict()
+        return validated.model_dump()
     except ValidationError:
         return fallback or {}
 

@@ -509,6 +509,124 @@ class TestRenderAndValidate:
         assert records[0].node == "classify_ticket" and records[0].response_length == 29
         assert "SECRET" not in caplog.text
 
+    @pytest.mark.asyncio
+    async def test_validated_output_uses_model_dump_without_deprecation(self):
+        """Doc 21 follow-up: Pydantic v2 ``model_dump`` replaces the deprecated ``.dict()``."""
+        import warnings
+
+        from langchain_core.messages import AIMessage
+
+        from app.ai_engine.prompts import ClassifyOutput, render_and_validate
+
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(
+            content='{"category": "general", "intent": "hello", "confidence": 0.5}'))
+        with patch("app.ai_engine.prompts.get_llm", return_value=llm), warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            out = await render_and_validate("p", ClassifyOutput, {})
+        assert out == {"category": "general", "intent": "hello", "confidence": 0.5}
+
+
+class TestSafeRunError:
+    """Doc 21 follow-up: a failed AI run always stores a non-empty, safe error."""
+
+    @staticmethod
+    def _wrapped_provider_error(code: int, message: str) -> Exception:
+        """A google-genai error wrapped like langchain-google-genai wraps it."""
+        from google.genai import errors as genai_errors
+
+        cause = genai_errors.ClientError(code, {"error": {"code": code, "message": message}})
+        wrapper_cls = type("ChatGoogleGenerativeAIError", (RuntimeError,),
+                           {"__module__": "langchain_google_genai.chat_models"})
+        wrapped = wrapper_cls(f"Error calling model: {message}")
+        wrapped.__cause__ = cause
+        return wrapped
+
+    def test_timeouts_are_never_empty(self):
+        import asyncio
+
+        import httpx
+
+        from app.services.ai_service import safe_run_error
+
+        msg = "ai_timeout: The AI provider did not respond in time."
+        assert str(TimeoutError()) == ""
+        assert safe_run_error(TimeoutError()) == msg
+        assert safe_run_error(asyncio.TimeoutError()) == msg
+        assert safe_run_error(httpx.ReadTimeout("")) == msg
+        wrapped = ValueError("wrapper")
+        wrapped.__cause__ = httpx.ConnectTimeout("")
+        assert safe_run_error(wrapped) == msg
+
+    def test_provider_text_is_never_stored(self):
+        from app.services.ai_service import safe_run_error
+
+        quota = self._wrapped_provider_error(429, "You exceeded your current quota, project SECRET-ID")
+        assert safe_run_error(quota) == "ai_rate_limited: The AI provider's quota or rate limit was reached."
+        bad = self._wrapped_provider_error(400, "API key not valid: SECRET-KEY")
+        out = safe_run_error(bad)
+        assert out == "ai_provider_error: The AI provider returned an error."
+        assert "SECRET" not in out
+
+    def test_connection_errors(self):
+        import httpx
+
+        from app.services.ai_service import safe_run_error
+
+        msg = "ai_unavailable: The AI provider could not be reached."
+        assert safe_run_error(ConnectionRefusedError()) == msg
+        assert safe_run_error(httpx.ConnectError("")) == msg
+
+    def test_other_errors_keep_their_message_or_class_name(self):
+        from app.services.ai_service import safe_run_error
+
+        assert safe_run_error(RuntimeError("model error")) == "model error"
+        assert safe_run_error(KeyError()) == "ai_run_failed: KeyError"
+        assert safe_run_error(RuntimeError("   ")) == "ai_run_failed: RuntimeError"
+        assert len(safe_run_error(RuntimeError("x" * 5000))) == 500
+
+
+@pytest.mark.parametrize("raised, expected", [
+    (TimeoutError(), "ai_timeout: The AI provider did not respond in time."),
+    (RuntimeError(""), "ai_run_failed: RuntimeError"),
+])
+def test_failed_ai_run_stores_non_empty_safe_error(client, session_factory, monkeypatch, raised, expected):
+    """A run whose graph raised an exception with an empty message used to store ``error=""``."""
+    import asyncio
+
+    from app.models.ai import AIRunORM
+    from app.services import ai_service
+
+    owner = client.post("/organizations", json={
+        "org_name": "Timeout Co", "admin_email": "owner@timeout.example.com", "admin_name": "Owner",
+        "password": "Password123!",
+    })
+    assert owner.status_code == 201, owner.text
+    owner = owner.json()
+    ticket = client.post("/tickets", json={"title": "Refund", "message": "Can I get a refund?"},
+                         headers={"Authorization": f"Bearer {owner['access_token']}"})
+    assert ticket.status_code in (200, 201), ticket.text
+
+    class Graph:
+        async def ainvoke(self, state):
+            raise raised
+
+    monkeypatch.setattr(ai_service, "agent_graph", Graph())
+
+    async def _go():
+        async with session_factory() as db:
+            db.add(AIRunORM(id="AIR-EMPTY-ERR", ticket_id=ticket.json()["id"],
+                            organization_id=owner["organization_id"], status="running",
+                            model_name="gemini-flash-latest"))
+            await db.commit()
+            out = await ai_service.process_ai_run(db, "AIR-EMPTY-ERR")
+            row = await db.get(AIRunORM, "AIR-EMPTY-ERR")
+            return out, row.status, row.error
+
+    out, status, error = asyncio.run(_go())
+    assert status == "failed" and out["status"] == "failed"
+    assert error == out["error"] == expected
+
 
 def test_llm_has_request_timeout_and_bounded_retries():
     """Doc 21: a stalled Gemini call must not hang an AI run forever."""

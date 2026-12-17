@@ -424,6 +424,7 @@ The full suite was run with the same command and isolation as the baseline:
 | After stages 2–3 | 814 | 25 | 47 |
 | After all stages (venv now has `stripe==17.1.0`) | **890** | **0** | 49 (47 + the 2 opt-in live tests) |
 | After the live verification (threshold 0.63, LLM timeout, +1 live test) | **893** | **0** | 50 (47 + the 3 opt-in live tests) |
+| Follow-up 2026-12-17 (§15: `model_dump`, safe AI-run error, +7 tests) | **900** | **0** | 50 (47 + the 3 opt-in live tests) |
 
 The 25 baseline failures were all `tests/test_billing_rules.py`. The cause was the environment:
 `venv` lacked `stripe`. After `stripe==17.1.0` was installed into `venv` (with the user's
@@ -464,17 +465,136 @@ approval), that file passes 61/61. New failures compared with the baseline (`com
 
 ## 14. Open items
 
-- **Live AI run end to end.** Blocked by the Gemini free-tier daily quota for
-  `gemini-flash-latest`. Re-run `tests/test_rag_live.py -k end_to_end` after the reset or with a
-  paid key.
+- **Live AI run end to end, manual check in the running stack, and the stack rollout** (§15.5).
+  These are blocked because no Qdrant server is running on this machine. The chat-quota problem
+  has a workaround: the user approved `gemini-flash-lite-latest` for the live test only.
 - **Search outage after deploy.** Every existing document becomes embedding-stale until
   rebuilt; follow §9. The dev database has no ingestion jobs.
 - **Embedding quota.** Rebuilds and searches use the embedding quota. On the free tier, plan the
   rebuild rate (20 per maintenance tick) against the daily limit.
-- **Qdrant versions.** qdrant-client 1.18 vs server 1.13.6 (see §10).
-- **Empty AI-run error.** `ai_service.process_ai_run` stores `str(exc)`, which is empty for a
-  timeout, so a timed-out run shows an empty `error`. This is outside RAG and was left
-  unchanged.
+- **Qdrant versions.** qdrant-client 1.18 vs server 1.13.6 (see §10). A proposal is in §15.4;
+  nothing is changed until the user decides.
+- ~~**Empty AI-run error.**~~ Fixed on 2026-12-17 (§15.2).
 - **Out of scope for Step 5:** OCR, PII redaction before ingestion, re-ranking, cross-document
   chunk deduplication, HNSW tuning, a Qdrant readiness check, and a restore-old-version
   endpoint.
+
+## 15. Follow-up (2026-12-17)
+
+### 15.1 Pydantic deprecation
+
+`prompts.render_and_validate` now returns `validated.model_dump()`; it used the deprecated
+`.dict()`.
+
+**Test:** `test_rag.py::TestRenderAndValidate::test_validated_output_uses_model_dump_without_deprecation`
+turns `DeprecationWarning` into an error and still passes.
+
+### 15.2 Failed AI runs always store a safe, non-empty error
+
+`ai_service.process_ai_run` used to store `str(exc)`. That string is empty for a timeout, so a
+timed-out run showed `error=""`, and for a provider error it was the provider's raw text.
+
+It now calls `ai_service.safe_run_error(exc)`. This walks `__cause__` and `__context__` like
+`classify_embedding_error` and stores the first matching message:
+
+| Failure | Stored `error` |
+|---|---|
+| Timeout (`TimeoutError`, `asyncio.TimeoutError`, httpx `*Timeout`) | `ai_timeout: The AI provider did not respond in time.` |
+| Connection failure | `ai_unavailable: The AI provider could not be reached.` |
+| Provider (`google.*` / `langchain_google_genai.*`) 429 | `ai_rate_limited: The AI provider's quota or rate limit was reached.` |
+| Any other provider error | `ai_provider_error: The AI provider returned an error.` |
+
+Provider text is never stored. Any other error keeps its message, capped at 500 characters.
+An empty message becomes `ai_run_failed: <ExceptionClass>`.
+
+The exception class is logged as `ai.run.failed`.
+
+**Tests:**
+- `test_rag.py::TestSafeRunError`, 4 unit tests;
+- `test_rag.py::test_failed_ai_run_stores_non_empty_safe_error`, which runs `process_ai_run`
+  for a timeout and for an empty `RuntimeError`.
+
+### 15.3 Frontend type check
+
+`node_modules/.bin/tsc --noEmit -p .` in `frontend/` reports **4 errors**, none in
+`src/routes/_app/knowledge-base.tsx` or any other knowledge file. These are the same 4
+pre-existing errors doc 13 recorded:
+
+| File | Errors |
+|---|---|
+| `src/dashboards/admin/components/layout/AdminAppShell.tsx` | 1 |
+| `src/dashboards/public/index.ts` | 2 |
+| `src/lib/errors/index.ts` | 1 |
+
+### 15.4 Qdrant client/server version gap (proposal, not applied)
+
+**Situation:**
+- `docker-compose.yml` runs `qdrant/qdrant:v1.13.6`.
+- `pyproject.toml` requires `qdrant-client>=1.18.0`; 1.18.0 is installed and 1.20.1 is the
+  newest.
+- Every API this code uses already exists in 1.13: `query_points` (1.10), keyword
+  `is_tenant` indexes (1.11), `count` and filter delete. That is why the server check passed
+  10/10, with only a version warning.
+
+**Recommendation: upgrade the server, not the client.**
+1. Set the image to `qdrant/qdrant:v1.18.x` (the same minor version as the client), and pin
+   the client to `qdrant-client>=1.18,<1.19` so the two can't drift apart again.
+2. Qdrant only guarantees that storage written by the previous minor version can be read.
+   1.13 → 1.18 therefore means either upgrading one minor version at a time (1.14, 1.15, 1.16,
+   1.17, 1.18) on the existing volume, or starting from a fresh volume. A fresh volume is
+   simplest here:
+   - the only collection on 1.13 is the legacy `knowledge_base`, which holds
+     `text-embedding-004` vectors that can no longer be queried;
+   - current builds are rebuilt by `knowledge reindex-stale` (§9).
+3. After the switch, re-run the server check (`ensure_collection`, payload indexes,
+   `is_tenant`) and the RAG test files.
+
+**The alternative, pinning the client to `<1.14`,** is not recommended. It downgrades a
+library the code was tested with, and it still leaves an old server.
+
+**Decision pending: user.**
+
+### 15.5 Live and stack verification: blocked on a Qdrant server
+
+Tasks 1–3 of the follow-up all need a running Qdrant server. The state on 2026-12-17:
+- **Gemini key.** Embeddings (`gemini-embedding-001`@768) work. `gemini-flash-latest` still
+  returns 429 (free-tier daily quota). `gemini-flash-lite-latest` and `gemini-3.5-flash-lite`
+  answer in about 2 s. The user approved `LLM_MODEL=gemini-flash-lite-latest` for the live
+  test **only**; the default `LLM_MODEL` is unchanged.
+- **Running stack.** This is not the docker stack. It is `fastapi dev` reading `backend/.env`,
+  with Postgres and Redis on localhost and `QDRANT_URL=http://localhost:6333`. Nothing listens
+  on 6333.
+- **Celery worker.** None is running. With `REDIS_URL` set, uploaded documents are dispatched
+  to Redis and stay `queued`.
+- **Docker.** The agent's user gets "permission denied" from Docker.
+- **Who starts Qdrant.** The user chose to start Qdrant themselves.
+
+**Steps once Qdrant is up** (`docker compose up -d qdrant` from the repo root):
+
+1. **Start one Celery worker** from `backend/`:
+   ```
+   venv/bin/celery -A app.background.celery_app worker -l info
+   ```
+2. **Task 1, live test:**
+   ```
+   RUN_LIVE_RAG=1 LIVE_GEMINI_API_KEY=<key> LIVE_QDRANT_URL=http://localhost:6333 \
+     LLM_MODEL=gemini-flash-lite-latest venv/bin/python -m pytest -q -s tests/test_rag_live.py
+   ```
+   - Expected: Alpha's draft mentions 30 days and cites `[1]`, the refund policy p.2.
+   - Beta cites nothing from Alpha.
+3. **Task 3, rollout:**
+   - Run `venv/bin/python -m app.cli knowledge stale-report`.
+   - Run `knowledge reindex-stale` until `embedding_stale=0` and `rebuild_failed=0`.
+   - Check `GET http://localhost:6333/collections/<kb_gemini-embedding-001_768_…>`:
+     - 4 keyword payload indexes;
+     - `metadata.organization_id` with `is_tenant=true`;
+     - vector size 768.
+   - **Legacy collection removal:** no earlier than 7 days after `stale-report` first shows 0,
+     run `venv/bin/python -m app.cli knowledge drop-collection knowledge_base --confirm`. The
+     command refuses while any live build or active job still depends on it.
+   - The dev database has 0 ingestion jobs (§4), so the first report is expected to show 0.
+4. **Task 2, manual end to end** against `http://localhost:8000` and the portal:
+   - Alpha uploads a refund-policy PDF, which reaches `ingested` with no Ingest click.
+   - Alpha's ticket draft cites `[1] refund_policy.pdf (p.2)`.
+   - Beta's same question shows no Alpha content.
+   - After the document is deleted, search is empty.

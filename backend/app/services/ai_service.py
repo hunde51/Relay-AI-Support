@@ -24,6 +24,40 @@ def _utc_now():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+_RUN_ERROR_MAX_CHARS = 500
+_PROVIDER_MODULES = ("google", "langchain_google_genai")
+
+
+def safe_run_error(exc: BaseException) -> str:
+    """A non-empty, customer-safe ``ai_runs.error`` for a failed run (doc 21).
+
+    Provider, timeout and connection failures get a fixed message, so raw provider text
+    (quota details, request ids) is never stored. Other errors keep their own message;
+    one with an empty message (``str(TimeoutError())`` is ``""``) gets its class name.
+    """
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    provider_error = False
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        name = type(e).__name__
+        if isinstance(e, TimeoutError) or "Timeout" in name:
+            return "ai_timeout: The AI provider did not respond in time."
+        if isinstance(e, ConnectionError) or name in ("ConnectError", "NetworkError", "RemoteProtocolError"):
+            return "ai_unavailable: The AI provider could not be reached."
+        if type(e).__module__.split(".")[0] in _PROVIDER_MODULES:
+            provider_error = True
+            if getattr(e, "code", None) == 429:
+                return "ai_rate_limited: The AI provider's quota or rate limit was reached."
+        e = e.__cause__ or e.__context__
+    if provider_error:
+        return "ai_provider_error: The AI provider returned an error."
+    message = str(exc).strip()
+    if message:
+        return message[:_RUN_ERROR_MAX_CHARS]
+    return f"ai_run_failed: {type(exc).__name__}"
+
+
 def _build_initial_state(ticket, ai_run) -> AgentState:
     return {
         # Required inputs
@@ -152,8 +186,9 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
             await db.rollback()
             await db.refresh(ai_run)
         ai_run.status = "failed"
-        ai_run.error = str(e)
+        ai_run.error = safe_run_error(e)
         ai_run.completed_at = _utc_now()
+        logger.warning("ai.run.failed", extra={"ai_run_id": ai_run.id, "error_class": type(e).__name__})
         try:
             await _release_reservation(db, ai_run.id)
         except Exception:
