@@ -616,7 +616,7 @@ def test_failed_ai_run_stores_non_empty_safe_error(client, session_factory, monk
     async def _go():
         async with session_factory() as db:
             db.add(AIRunORM(id="AIR-EMPTY-ERR", ticket_id=ticket.json()["id"],
-                            organization_id=owner["organization_id"], status="running",
+                            organization_id=owner["organization_id"], status="queued",  # claimed by process_ai_run (doc 24)
                             model_name="gemini-flash-latest"))
             await db.commit()
             out = await ai_service.process_ai_run(db, "AIR-EMPTY-ERR")

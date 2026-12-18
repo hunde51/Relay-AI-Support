@@ -1,12 +1,13 @@
 import asyncio
 import logging
-from datetime import UTC, datetime
+
 
 from sqlalchemy import select
 
 from app.background.celery_app import celery_app
+from app.core.config import settings
 from app.db.database import SessionLocal, engine
-from app.db.models import AIRunORM, EmailIntegrationORM
+from app.db.models import EmailIntegrationORM
 from app.models.org import OrganizationORM
 from app.services.ai_service import process_ai_run
 from app.core import knowledge_policy as kp
@@ -34,16 +35,17 @@ def _run_async(coro):
 
 
 async def _process_ai_run_async(ai_run_id: str) -> dict:
+    """One attempt of a queued run. The claim inside ``process_ai_run`` makes a duplicate
+    delivery a no-op; a failed run is never restarted from here (doc 24)."""
     async with SessionLocal() as db:
-        run = await db.execute(select(AIRunORM).where(AIRunORM.id == ai_run_id))
-        ai_run = run.scalar_one_or_none()
-        if ai_run and ai_run.status == "failed":
-            ai_run.status = "running"
-            ai_run.error = None
-            ai_run.completed_at = None
-            ai_run.started_at = datetime.now(UTC).replace(tzinfo=None)
-            await db.commit()
-        return await process_ai_run(db, ai_run_id)
+        return await process_ai_run(db, ai_run_id, allow_retry=True)
+
+
+async def _ai_maintenance_async() -> dict:
+    from app.services.ai_run_service import run_maintenance
+
+    async with SessionLocal() as db:
+        return await run_maintenance(db)
 
 
 async def _process_document_ingestion_async(job_id: str):
@@ -196,13 +198,30 @@ def webhook_maintenance_task():
 @celery_app.task(
     name="app.background.tasks.process_ai_run_task",
     bind=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_jitter=True,
-    max_retries=3,
+    # Doc 24 (D13, D16): the message is acknowledged only after the attempt, and a worker that
+    # dies puts it back. Retries are decided per error (process_ai_run) and re-sent explicitly;
+    # there is no blind autoretry. The lease (AI_RUN_LEASE_SECONDS) outlives time_limit.
+    acks_late=True,
+    reject_on_worker_lost=True,
+    soft_time_limit=settings.AI_RUN_SOFT_TIME_LIMIT_SECONDS,
+    time_limit=settings.AI_RUN_TIME_LIMIT_SECONDS,
 )
 def process_ai_run_task(self, ai_run_id: str):
-    return _run_async(_process_ai_run_async(ai_run_id))
+    from app.services.ai_run_service import dispatch
+
+    outcome = _run_async(_process_ai_run_async(ai_run_id))
+    delay = outcome.get("retry_in") or outcome.get("requeue_in")
+    if delay:
+        # Lost if the broker is down: the run stays queued and the dispatcher re-sends it.
+        dispatch(ai_run_id, countdown=delay)
+    return outcome
+
+
+@celery_app.task(name="app.background.tasks.ai_maintenance_task")
+def ai_maintenance_task():
+    """Every minute (doc 24): stop runs of inactive organizations, skip stale automatic runs,
+    recover expired leases, re-send queued runs nobody picked up."""
+    return _run_async(_ai_maintenance_async())
 
 
 @celery_app.task(

@@ -347,7 +347,8 @@ def test_process_ai_run_commits_usage(client, org, session_factory, monkeypatch)
     def make_run(run_id):
         async def _go():
             async with session_factory() as db:
-                db.add(AIRunORM(id=run_id, ticket_id=t["id"], organization_id=org["id"], status="running",
+                # queued: process_ai_run claims it (doc 24)
+                db.add(AIRunORM(id=run_id, ticket_id=t["id"], organization_id=org["id"], status="queued",
                                 model_name="gemini-1.5-flash"))
                 await db.commit()
         run(_go())

@@ -1,0 +1,341 @@
+"""AI run lifecycle (doc 24 — LangGraph rebuild phase P2; docs/recovery/langgraph-all.md §10.3, §20).
+
+A run moves ``queued → running → completed | failed | skipped | canceled``:
+
+- ``enqueue``: one transaction. Automatic triggers are skipped (with an ``ai_skipped`` ticket
+  event) when the organization is inactive, AI is disabled, the ticket is closed or the ticket hit
+  its hourly cap. A ticket has at most one active run: a new trigger while a run is ``queued`` does
+  nothing (the run will read the newest message), while ``running`` it sets ``rerun_requested``.
+  Otherwise one unit of the monthly AI-run limit is reserved and a ``queued`` run is inserted.
+- ``claim``: compare-and-set ``queued → running`` with ``attempt + 1`` and a lease. A duplicate
+  broker delivery finds the run no longer ``queued`` and stops.
+- ``run_maintenance`` (every minute): expired leases are re-queued or failed, stale queued runs are
+  re-sent to the broker, old automatic runs are skipped, runs of inactive organizations stop.
+
+The graph itself is run by ``ai_service.process_ai_run``.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.ticket_policy import Actor
+from app.models.ai import AIRunORM
+from app.models.base import utc_now
+from app.repositories import ticket_repository
+
+logger = logging.getLogger(__name__)
+
+MANUAL = "manual"
+AUTOMATIC_TRIGGERS = ("widget_ticket", "widget_message", "api_ticket", "api_message", "email", "rerun")
+TRIGGERS = (MANUAL, *AUTOMATIC_TRIGGERS)
+# Not a trigger: ``ai_runs`` rows that only group portal tool calls (tool_service) use "tool_api"
+# and start as ``skipped``.
+ACTIVE_STATUSES = ("queued", "running")
+IDEMPOTENCY_KEY_MAX = 255
+# Seconds before a retry of a failed attempt (attempt 1 → 30 s, 2 → 60 s, …).
+RETRY_BASE_SECONDS = 30
+ORG_BUSY_RETRY_SECONDS = 20
+MAINTENANCE_BATCH = 100
+
+
+def run_payload(run: AIRunORM, **extra) -> dict:
+    """The response shape of ``POST /ai/tickets/{id}/run`` (unchanged keys + extras)."""
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "final_decision": run.final_decision,
+        "confidence": run.confidence,
+        "risk_level": run.risk_level,
+        "error": run.error,
+        **extra,
+    }
+
+
+def retry_delay(attempt: int) -> int:
+    return RETRY_BASE_SECONDS * (2 ** max(0, attempt - 1))
+
+
+def dispatch(run_id: str, *, countdown: int | None = None) -> bool:
+    """Hand a run to the broker (queue ``ai``). False when the broker is unreachable: the run
+    stays ``queued`` and the dispatcher sends it again later."""
+    from app.background.tasks import process_ai_run_task
+
+    try:
+        process_ai_run_task.apply_async(args=[run_id], countdown=countdown)
+        return True
+    except Exception:
+        logger.warning("ai.run.dispatch_failed", extra={"run_id": run_id}, exc_info=True)
+        return False
+
+
+async def _active_run(db: AsyncSession, ticket_id: str) -> AIRunORM | None:
+    return (await db.execute(
+        select(AIRunORM)
+        .where(AIRunORM.ticket_id == ticket_id, AIRunORM.status.in_(ACTIVE_STATUSES))
+        .order_by(AIRunORM.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )).scalar_one_or_none()
+
+
+async def _automatic_skip_reason(db: AsyncSession, ticket) -> str | None:
+    from app.models.org import OrganizationORM, OrganizationSettingsORM
+
+    org_status = (await db.execute(
+        select(OrganizationORM.status).where(OrganizationORM.id == ticket.organization_id)
+    )).scalar_one_or_none()
+    if org_status != "active":
+        return "org_inactive"
+    ai_enabled = (await db.execute(
+        select(OrganizationSettingsORM.ai_enabled).where(OrganizationSettingsORM.organization_id == ticket.organization_id)
+    )).scalar_one_or_none()
+    if ai_enabled is False:
+        return "ai_disabled"
+    if ticket.status == "closed":
+        return "ticket_closed"
+    since = utc_now() - timedelta(hours=1)
+    recent = (await db.execute(
+        select(func.count()).select_from(AIRunORM).where(
+            AIRunORM.ticket_id == ticket.id, AIRunORM.trigger.in_(AUTOMATIC_TRIGGERS), AIRunORM.created_at >= since,
+        )
+    )).scalar_one()
+    if recent >= settings.AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR:
+        return "ticket_rate_limited"
+    return None
+
+
+async def _record_skip(db: AsyncSession, ticket, reason: str, extra: dict | None = None) -> dict:
+    ticket_repository.add_event(db, ticket, Actor.system(), "ai_skipped", None, None, {"reason": reason, **(extra or {})})
+    await db.commit()
+    logger.info("ai.run.skipped", extra={"ticket_id": ticket.id, "org": ticket.organization_id, "reason": reason})
+    return {"skipped": True, "reason": reason, "ticket_id": ticket.id}
+
+
+async def enqueue(
+    db: AsyncSession,
+    ticket_id: str,
+    *,
+    trigger: str = MANUAL,
+    requested_by_user_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict:
+    """Start (or join) the ticket's AI run. Callers have already checked the ticket's tenant.
+
+    Over the AI-run limit a manual run raises 402 ``ai_run_limit_exceeded``; an automatic one is
+    skipped with an ``ai_skipped`` event (doc 19, unchanged).
+    """
+    from app.core.billing_policy import BillingRuleError
+    from app.services.usage_service import reserve_ai_run
+
+    if trigger not in TRIGGERS:
+        raise ValueError(f"unknown AI run trigger: {trigger}")
+    automatic = trigger != MANUAL
+    ticket = await ticket_repository.get_by_id(db, ticket_id)
+    if not ticket:
+        return {"error": "Ticket not found"}
+    organization_id = ticket.organization_id
+
+    if idempotency_key:
+        replay = (await db.execute(select(AIRunORM).where(
+            AIRunORM.organization_id == organization_id, AIRunORM.idempotency_key == idempotency_key,
+        ))).scalar_one_or_none()
+        if replay is not None:
+            return run_payload(replay, idempotent_replay=True)
+
+    if automatic:
+        reason = await _automatic_skip_reason(db, ticket)
+        if reason:
+            return await _record_skip(db, ticket, reason)
+
+    active = await _active_run(db, ticket_id)
+    if active is not None:
+        if active.status == "running" and not active.rerun_requested:
+            active.rerun_requested = True
+        await db.commit()
+        return run_payload(active, coalesced=True)
+
+    try:
+        quota_period = await reserve_ai_run(db, organization_id, getattr(ticket, "environment", None))
+    except BillingRuleError as exc:
+        if not automatic:
+            raise
+        ticket = await ticket_repository.get_by_id(db, ticket_id)   # reserve_ai_run rolled back
+        return await _record_skip(db, ticket, exc.code, {"limit": exc.extra.get("limit")})
+
+    now = utc_now()
+    run = AIRunORM(
+        ticket_id=ticket_id,
+        organization_id=organization_id,
+        status="queued",
+        trigger=trigger,
+        requested_by_user_id=requested_by_user_id,
+        idempotency_key=idempotency_key,
+        model_name=settings.LLM_MODEL,          # the model actually configured (F-34)
+        quota_period=quota_period,
+        max_attempts=settings.AI_RUN_MAX_ATTEMPTS,
+        available_at=now,
+    )
+    db.add(run)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A concurrent trigger created the ticket's active run first (unique index): join it.
+        await db.rollback()
+        active = await _active_run(db, ticket_id)
+        if active is None:
+            raise
+        await db.commit()
+        return run_payload(active, coalesced=True)
+    await db.refresh(run)
+
+    if settings.REDIS_URL:
+        # Never run inline when a broker exists: if it is down, the run stays queued and the
+        # dispatcher sends it later (F-28).
+        return run_payload(run, task_queued=dispatch(run.id))
+
+    # No broker (development and tests only: production refuses to start without REDIS_URL).
+    from app.services.ai_service import process_ai_run
+
+    return await process_ai_run(db, run.id)
+
+
+@dataclass
+class Claim:
+    run: AIRunORM | None
+    reason: str | None = None      # not_found | not_queued | org_busy
+
+
+async def claim(db: AsyncSession, run_id: str, *, respect_org_cap: bool) -> Claim:
+    """``queued → running`` exactly once (compare-and-set), with ``attempt + 1`` and a lease."""
+    run = await db.get(AIRunORM, run_id, populate_existing=True)
+    if run is None:
+        return Claim(None, "not_found")
+    if run.status != "queued":
+        await db.rollback()
+        return Claim(None, "not_queued")
+    if respect_org_cap:
+        busy = (await db.execute(select(func.count()).select_from(AIRunORM).where(
+            AIRunORM.organization_id == run.organization_id, AIRunORM.status == "running",
+        ))).scalar_one()
+        if busy >= settings.AI_MAX_CONCURRENT_RUNS_PER_ORG:
+            await db.rollback()
+            return Claim(None, "org_busy")
+    now = utc_now()
+    result = await db.execute(
+        update(AIRunORM)
+        .where(AIRunORM.id == run_id, AIRunORM.status == "queued")
+        .values(status="running", attempt=AIRunORM.attempt + 1,
+                started_at=func.coalesce(AIRunORM.started_at, now),
+                lease_expires_at=now + timedelta(seconds=settings.AI_RUN_LEASE_SECONDS),
+                error=None, error_code=None)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        return Claim(None, "not_queued")
+    await db.commit()
+    return Claim(await db.get(AIRunORM, run_id, populate_existing=True))
+
+
+async def enqueue_rerun(db: AsyncSession, run: AIRunORM) -> None:
+    """A trigger arrived while ``run`` was running: start a fresh run for the ticket."""
+    try:
+        await enqueue(db, run.ticket_id, trigger="rerun")
+    except Exception:
+        logger.warning("ai.run.rerun_failed", extra={"run_id": run.id}, exc_info=True)
+
+
+# ── Maintenance (every minute) ────────────────────────────────────────────────
+
+async def _release(db: AsyncSession, run_id: str) -> None:
+    from app.services.usage_service import release_ai_run
+
+    await release_ai_run(db, run_id)
+
+
+async def run_maintenance(db: AsyncSession) -> dict:
+    """Recover runs that no worker will finish. Each step commits on its own."""
+    from app.models.org import OrganizationORM
+
+    now = utc_now()
+    out = {"canceled_inactive": 0, "skipped_backlog": 0, "reaped_requeued": 0, "reaped_failed": 0,
+           "dispatched": 0}
+    to_dispatch: list[str] = []
+
+    # 1. Organizations that are no longer active: stop their runs (doc 20).
+    rows = (await db.execute(
+        select(AIRunORM.id).join(OrganizationORM, OrganizationORM.id == AIRunORM.organization_id)
+        .where(AIRunORM.status.in_(ACTIVE_STATUSES), OrganizationORM.status != "active")
+        .limit(MAINTENANCE_BATCH)
+    )).scalars().all()
+    for run_id in rows:
+        await _release(db, run_id)
+        await db.execute(update(AIRunORM).where(AIRunORM.id == run_id, AIRunORM.status.in_(ACTIVE_STATUSES))
+                         .values(status="failed", error="organization_inactive", error_code="org_inactive",
+                                 completed_at=now, lease_expires_at=None)
+                         .execution_options(synchronize_session=False))
+        out["canceled_inactive"] += 1
+    await db.commit()
+
+    # 2. Automatic runs queued for too long: the answer would be stale (§23.3).
+    cutoff = now - timedelta(seconds=settings.AI_MAX_QUEUE_AGE_SECONDS)
+    stale = (await db.execute(
+        select(AIRunORM).where(AIRunORM.status == "queued", AIRunORM.trigger.in_(AUTOMATIC_TRIGGERS),
+                               AIRunORM.created_at < cutoff).limit(MAINTENANCE_BATCH)
+    )).scalars().all()
+    for run in stale:
+        ticket = await ticket_repository.get_by_id(db, run.ticket_id)
+        await _release(db, run.id)
+        run.status, run.error_code, run.completed_at = "skipped", "queue_backlog", now
+        run.error = "ai_skipped: the run waited too long in the queue."
+        if ticket is not None:
+            ticket_repository.add_event(db, ticket, Actor.system(), "ai_skipped", None, None,
+                                        {"reason": "queue_backlog", "ai_run_id": run.id})
+        out["skipped_backlog"] += 1
+    await db.commit()
+
+    # 3. Expired leases: the worker died. Re-queue while attempts remain, else fail.
+    # Running runs are few (bounded by worker concurrency), so the lease is checked in Python;
+    # a run without a lease (started before P2) gets one counted from started_at.
+    lease = timedelta(seconds=settings.AI_RUN_LEASE_SECONDS)
+    running = (await db.execute(
+        select(AIRunORM).where(AIRunORM.status == "running").order_by(AIRunORM.started_at).limit(MAINTENANCE_BATCH * 5)
+    )).scalars().all()
+    expired = [run for run in running
+               if (run.lease_expires_at or ((run.started_at or now) + lease)) < now][:MAINTENANCE_BATCH]
+    for run in expired:
+        if run.attempt < run.max_attempts:
+            run.status, run.error_code, run.lease_expires_at, run.available_at = "queued", "lease_expired", None, now
+            to_dispatch.append(run.id)
+            out["reaped_requeued"] += 1
+        else:
+            await _release(db, run.id)
+            run.status, run.error_code, run.completed_at, run.lease_expires_at = "failed", "lease_expired", now, None
+            run.error = "ai_run_failed: the worker stopped and no attempts are left."
+            out["reaped_failed"] += 1
+    await db.commit()
+
+    # 4. Queued runs nobody picked up (lost broker message, broker was down): send again.
+    resend_before = now - timedelta(seconds=settings.AI_DISPATCH_AFTER_SECONDS)
+    lost = (await db.execute(
+        select(AIRunORM).where(AIRunORM.status == "queued",
+                               func.coalesce(AIRunORM.available_at, AIRunORM.created_at) < resend_before)
+        .limit(MAINTENANCE_BATCH)
+    )).scalars().all()
+    for run in lost:
+        run.available_at = now
+        to_dispatch.append(run.id)
+    await db.commit()
+
+    for run_id in dict.fromkeys(to_dispatch):
+        out["dispatched"] += int(dispatch(run_id))
+    if any(out.values()):
+        logger.info("ai.run.maintenance", extra=out)
+    return out

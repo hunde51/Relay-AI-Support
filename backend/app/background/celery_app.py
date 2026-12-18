@@ -21,7 +21,14 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     task_track_started=True,
     worker_prefetch_multiplier=1,
+    # Doc 24 (D13): AI runs have their own queue and worker, so they never wait behind
+    # ingestion, webhooks or maintenance (and vice versa). Everything else stays on "celery".
+    task_routes={"app.background.tasks.process_ai_run_task": {"queue": "ai"}},
     beat_schedule={
+        "ai-maintenance-every-1m": {
+            "task": "app.background.tasks.ai_maintenance_task",
+            "schedule": 60.0,  # reaper, dispatcher, stale and inactive runs (doc 24)
+        },
         "poll-gmail-every-60s": {
             "task": "app.background.tasks.poll_gmail_task",
             "schedule": 60.0,

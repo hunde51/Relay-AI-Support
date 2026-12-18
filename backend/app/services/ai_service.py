@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -7,7 +7,6 @@ from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, AuditLogORM
 from app.ai_engine.graph import agent_graph
 from app.ai_engine.state import AgentState
 from app.repositories import ticket_repository
-from app.repositories import ticket_repository as ticket_service_repo
 from app.db.models import OrganizationSettingsORM
 from app.core.config import settings
 from app.core.ws_manager import manager
@@ -67,6 +66,7 @@ def _build_initial_state(ticket, ai_run) -> AgentState:
         "organization_id": ai_run.organization_id or "",
         "environment": getattr(ticket, "environment", None) or "production",
         "ai_run_id": ai_run.id,
+        "run_attempt": ai_run.attempt,  # persist_ai_run completes only this attempt (doc 24)
         "db": None,  # injected per execution path
         # Ticket fields (refreshed by load_ticket_context node)
         "title": ticket.title,
@@ -104,51 +104,83 @@ def _build_initial_state(ticket, ai_run) -> AgentState:
     }
 
 
-async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
-    result = await db.execute(select(AIRunORM).where(AIRunORM.id == ai_run_id))
-    ai_run = result.scalar_one_or_none()
-    if not ai_run:
-        return {"error": "AI run not found"}
+_RETRYABLE_CODES = ("ai_timeout", "ai_unavailable", "ai_rate_limited")
+_DB_TRANSIENT = ("OperationalError", "InterfaceError", "ConnectionDoesNotExistError",
+                 "CannotConnectNowError", "TooManyConnectionsError")
+
+
+def run_error_code(exc: BaseException) -> tuple[str, bool]:
+    """(error code, retryable) for a failed attempt (doc langgraph-all §21.2).
+
+    Retryable: provider timeouts, connection errors and rate limits, transient database errors,
+    and the Celery soft time limit. Everything else (provider 4xx, programming errors, tenant
+    errors) is permanent and is never retried.
+    """
+    name = type(exc).__name__
+    if name == "SoftTimeLimitExceeded":
+        return "ai_run_deadline", True
+    if name in _DB_TRANSIENT:
+        return "db_unavailable", True
+    message = safe_run_error(exc)
+    code = message.split(":", 1)[0] if ":" in message else "ai_run_failed"
+    if code not in ("ai_timeout", "ai_unavailable", "ai_rate_limited", "ai_provider_error",
+                    "ai_run_failed", "ticket_unavailable"):
+        code = "ai_run_failed"
+    return code, code in _RETRYABLE_CODES
+
+
+class RunNoLongerActive(RuntimeError):
+    """The run was canceled, reaped or finished by another attempt while this attempt ran."""
+
+
+async def _end_run(db: AsyncSession, ai_run: AIRunORM, error: str, code: str) -> dict:
+    """Fail a claimed run before the graph started and give back its reservation."""
+    ai_run.status, ai_run.error, ai_run.error_code = "failed", error, code
+    ai_run.completed_at, ai_run.lease_expires_at = _utc_now(), None
+    await _release_reservation(db, ai_run.id)
+    await db.commit()
+    return {"error": error}
+
+
+async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool = False) -> dict:
+    """Run one attempt of a queued AI run (doc 24).
+
+    The run is claimed first (``queued → running``, compare-and-set): a duplicate broker delivery
+    or a re-sent message for a run that is already running or finished does nothing.
+    ``allow_retry`` (the Celery task only) puts a run that failed for a retryable reason back to
+    ``queued`` while attempts remain and returns ``retry_in``; the task re-sends it.
+    """
+    from app.services import ai_run_service
+
+    claimed = await ai_run_service.claim(db, ai_run_id, respect_org_cap=allow_retry)
+    if claimed.run is None:
+        if claimed.reason == "not_found":
+            return {"error": "AI run not found"}
+        current = await db.get(AIRunORM, ai_run_id, populate_existing=True)
+        if claimed.reason == "org_busy":
+            return ai_run_service.run_payload(current, requeue_in=ai_run_service.ORG_BUSY_RETRY_SECONDS)
+        logger.info("ai.run.duplicate_delivery", extra={"ai_run_id": ai_run_id, "status": current.status})
+        return ai_run_service.run_payload(current, duplicate_delivery=True)
+    ai_run = claimed.run
+    attempt = ai_run.attempt
 
     # Scoped by the run's organization: a run can never load another tenant's ticket (F-03).
     ticket = await ticket_repository.get_by_id_scoped(db, ai_run.ticket_id, ai_run.organization_id or "")
     if not ticket:
-        ai_run.status = "failed"
-        ai_run.error = "Ticket not found"
-        ai_run.completed_at = _utc_now()
-        await _release_reservation(db, ai_run.id)
-        await db.commit()
-        return {"error": "Ticket not found"}
+        return await _end_run(db, ai_run, "Ticket not found", "ticket_unavailable")
 
     # Doc 20: no AI for a suspended, closing or closed company (queued runs are canceled).
-    if ticket.organization_id:
-        from app.models.org import OrganizationORM as _Org
+    from app.models.org import OrganizationORM as _Org
 
-        org_status = (await db.execute(select(_Org.status).where(_Org.id == ticket.organization_id))).scalar_one_or_none()
-        if org_status != "active":
-            ai_run.status = "failed"
-            ai_run.error = "organization_inactive"
-            ai_run.completed_at = _utc_now()
-            await _release_reservation(db, ai_run.id)
-            await db.commit()
-            return {"error": "organization_inactive"}
+    org_status = (await db.execute(select(_Org.status).where(_Org.id == ai_run.organization_id))).scalar_one_or_none()
+    if org_status != "active":
+        return await _end_run(db, ai_run, "organization_inactive", "org_inactive")
 
     # Respect organization-level AI enablement (feature flag)
-    if ticket.organization_id:
-        res = await db.execute(select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == ticket.organization_id))
-        org_settings = res.scalar_one_or_none()
-        if org_settings and not org_settings.ai_enabled:
-            ai_run.status = "failed"
-            ai_run.error = "AI disabled for organization"
-            ai_run.completed_at = _utc_now()
-            await _release_reservation(db, ai_run.id)
-            await db.commit()
-            return {"error": "AI disabled for organization"}
-
-    ai_run.status = "running"
-    if not ai_run.started_at:
-        ai_run.started_at = _utc_now()
-    await db.commit()
+    res = await db.execute(select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == ai_run.organization_id))
+    org_settings = res.scalar_one_or_none()
+    if org_settings and not org_settings.ai_enabled:
+        return await _end_run(db, ai_run, "AI disabled for organization", "ai_disabled")
 
     from app.core.metrics import ai_runs_total, ai_runs_active
     from app.services.usage_service import record_ai_run as _record_ai_run
@@ -157,8 +189,9 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
     initial_state = _build_initial_state(ticket, ai_run)
     initial_state["db"] = db
 
-    usage_org_id = ai_run.organization_id or ticket.organization_id
+    usage_org_id = ai_run.organization_id
     usage_environment = getattr(ticket, "environment", None) or "production"
+    extra: dict = {}
     try:
         await agent_graph.ainvoke(initial_state)
         # persist_ai_run node already committed; refresh to get final state
@@ -181,35 +214,53 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
                 completion_tokens=ai_run.completion_tokens or 0,
                 environment=usage_environment,
                 succeeded=ai_run.status == "completed",
-                attempt=ai_run.started_at.isoformat() if ai_run.started_at else None,
+                attempt=str(attempt),
                 quota_reserved=reserved,
             )
             await db.commit()
-    except Exception as e:
-        if not db.is_active:
-            await db.rollback()
+        if ai_run.rerun_requested and ai_run.status == "completed":
+            await ai_run_service.enqueue_rerun(db, ai_run)
             await db.refresh(ai_run)
-        ai_run.status = "failed"
-        ai_run.error = safe_run_error(e)
-        ai_run.completed_at = _utc_now()
-        logger.warning("ai.run.failed", extra={"ai_run_id": ai_run.id, "error_class": type(e).__name__})
-        try:
-            await _release_reservation(db, ai_run.id)
-        except Exception:
-            logger.exception("usage: could not release the AI-run reservation of %s", ai_run.id)
+    except RunNoLongerActive:
+        # Canceled or reaped while running: its new state stands, nothing of this attempt is kept.
+        await db.rollback()
+        await db.refresh(ai_run)
+        logger.info("ai.run.finalize_conflict", extra={"ai_run_id": ai_run_id, "status": ai_run.status})
+    except Exception as e:
+        # Nothing this attempt flushed but did not commit is kept (doc langgraph-all F-20).
+        await db.rollback()
+        ai_run = await db.get(AIRunORM, ai_run_id, populate_existing=True)
+        code, retryable = run_error_code(e)
+        logger.warning("ai.run.failed", extra={"ai_run_id": ai_run_id, "error_class": type(e).__name__,
+                                               "error_code": code, "attempt": attempt})
+        if ai_run.status != "running" or ai_run.attempt != attempt:
+            return ai_run_service.run_payload(ai_run)       # canceled or reaped meanwhile
+        failed_tokens = (max(0, ai_run.prompt_tokens or 0), max(0, ai_run.completion_tokens or 0))
+        if allow_retry and retryable and attempt < ai_run.max_attempts:
+            delay = ai_run_service.retry_delay(attempt)
+            ai_run.status, ai_run.error, ai_run.error_code = "queued", safe_run_error(e), code
+            ai_run.lease_expires_at, ai_run.available_at = None, _utc_now() + timedelta(seconds=delay)
+            extra["retry_in"] = delay
+        else:
+            ai_run.status, ai_run.error, ai_run.error_code = "failed", safe_run_error(e), code
+            ai_run.completed_at, ai_run.lease_expires_at = _utc_now(), None
+            try:
+                await _release_reservation(db, ai_run.id)
+            except Exception:
+                logger.exception("usage: could not release the AI-run reservation of %s", ai_run.id)
         if usage_org_id:
             try:
-                # Tokens spent by a failed run are recorded, never billed.
+                # Tokens spent by a failed attempt are recorded, never billed.
                 await _record_ai_run(
                     db,
                     organization_id=usage_org_id,
                     ai_run_id=ai_run.id,
                     model=ai_run.model_name,
-                    prompt_tokens=max(0, ai_run.prompt_tokens or 0),
-                    completion_tokens=max(0, ai_run.completion_tokens or 0),
+                    prompt_tokens=failed_tokens[0],
+                    completion_tokens=failed_tokens[1],
                     environment=usage_environment,
                     succeeded=False,
-                    attempt=ai_run.started_at.isoformat() if ai_run.started_at else None,
+                    attempt=str(attempt),
                 )
             except Exception:
                 logger.exception("usage: could not record failed AI run %s", ai_run.id)
@@ -219,14 +270,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
     finally:
         ai_runs_active.dec()
 
-    return {
-        "run_id": ai_run.id,
-        "status": ai_run.status,
-        "final_decision": ai_run.final_decision,
-        "confidence": ai_run.confidence,
-        "risk_level": ai_run.risk_level,
-        "error": ai_run.error,
-    }
+    return ai_run_service.run_payload(ai_run, **extra)
 
 
 async def _release_reservation(db: AsyncSession, ai_run_id: str) -> None:
@@ -235,66 +279,26 @@ async def _release_reservation(db: AsyncSession, ai_run_id: str) -> None:
     await release_ai_run(db, ai_run_id)
 
 
-async def run_ai_on_ticket(db: AsyncSession, ticket_id: str, *, automatic: bool = False) -> dict:
-    """Start an AI run (doc 19: reserves one unit of ``monthly_ai_run_limit`` first).
+async def run_ai_on_ticket(
+    db: AsyncSession,
+    ticket_id: str,
+    *,
+    automatic: bool = False,
+    trigger: str | None = None,
+    requested_by_user_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict:
+    """Start or join the ticket's AI run (doc 24: ``ai_run_service.enqueue``).
 
     Over the limit: a manual run → 402 ``ai_run_limit_exceeded``; an automatic run (widget
     tickets and follow-ups) is skipped and recorded as an ``ai_skipped`` event on the ticket —
     the ticket itself is unaffected.
     """
-    from app.core.billing_policy import BillingRuleError
-    from app.services.usage_service import reserve_ai_run
+    from app.services import ai_run_service
 
-    ticket = await ticket_repository.get_by_id(db, ticket_id)
-    if not ticket:
-        return {"error": "Ticket not found"}
-    organization_id = ticket.organization_id
-    try:
-        quota_period = await reserve_ai_run(db, organization_id, getattr(ticket, "environment", None))
-    except BillingRuleError as exc:
-        if not automatic:
-            raise
-        ticket = await ticket_repository.get_by_id(db, ticket_id)
-        ticket_service_repo.add_event(db, ticket, Actor.system(), "ai_skipped", None, None,
-                                      {"reason": exc.code, "limit": exc.extra.get("limit")})
-        await db.commit()
-        logger.info("AI run skipped ticket=%s org=%s: %s", ticket_id, organization_id, exc.code)
-        return {"skipped": True, "reason": exc.code, "ticket_id": ticket_id}
-
-    ai_run = AIRunORM(
-        ticket_id=ticket_id,
-        organization_id=organization_id,
-        status="queued" if settings.REDIS_URL else "running",
-        started_at=_utc_now() if not settings.REDIS_URL else None,
-        model_name="gemini-1.5-flash",
-        quota_period=quota_period,
-    )
-    db.add(ai_run)
-    await db.commit()
-    await db.refresh(ai_run)
-
-    if settings.REDIS_URL:
-        from app.background.tasks import process_ai_run_task
-
-        try:
-            process_ai_run_task.delay(ai_run.id)
-            return {
-                "run_id": ai_run.id,
-                "status": ai_run.status,
-                "final_decision": ai_run.final_decision,
-                "confidence": ai_run.confidence,
-                "risk_level": ai_run.risk_level,
-                "error": ai_run.error,
-                "task_queued": True,
-            }
-        except Exception:
-            ai_run.status = "running"
-            if not ai_run.started_at:
-                ai_run.started_at = _utc_now()
-            await db.commit()
-            return await process_ai_run(db, ai_run.id)
-
-    return await process_ai_run(db, ai_run.id)
+    trigger = trigger or ("widget_message" if automatic else ai_run_service.MANUAL)
+    return await ai_run_service.enqueue(db, ticket_id, trigger=trigger, requested_by_user_id=requested_by_user_id,
+                                        idempotency_key=idempotency_key)
 
 
 async def get_runs_for_ticket(db: AsyncSession, ticket_id: str) -> list:

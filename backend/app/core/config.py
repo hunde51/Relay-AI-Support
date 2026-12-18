@@ -84,6 +84,20 @@ class Settings(BaseSettings):
     LLM_MODEL: str = "gemini-flash-latest"
     # Per request; without it a stalled Gemini call hangs an AI run forever (doc 21).
     LLM_REQUEST_TIMEOUT_SECONDS: float = 60.0
+    # AI run lifecycle (doc 24, LangGraph P2; D13, D16). A run is claimed with a lease that
+    # outlives the worker's hard time limit; an expired lease means the worker died.
+    AI_RUN_SOFT_TIME_LIMIT_SECONDS: int = 300
+    AI_RUN_TIME_LIMIT_SECONDS: int = 330
+    AI_RUN_LEASE_SECONDS: int = 360
+    AI_RUN_MAX_ATTEMPTS: int = 3
+    # Automatic (non-manual) runs per ticket per rolling hour; more are skipped with an event.
+    AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR: int = 6
+    # Runs of one organization running at the same time; extra claims wait and retry.
+    AI_MAX_CONCURRENT_RUNS_PER_ORG: int = 3
+    # Automatic runs still queued after this long are skipped (no stale answers).
+    AI_MAX_QUEUE_AGE_SECONDS: int = 900
+    # A queued run not picked up after this long is sent to the broker again.
+    AI_DISPATCH_AFTER_SECONDS: int = 120
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration

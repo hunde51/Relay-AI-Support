@@ -890,10 +890,12 @@ def test_parallel_ai_runs_at_the_ai_run_limit_never_exceed_it(monkeypatch):
     async def body(client, factory):
         owner = (await _signup(client, "AI Race", "owner@ai-race.example.com")).json()
         await _cap(client, owner, monthly_ai_run_limit=3)
-        t = (await client.post("/tickets", json={"title": "Help", "message": "Broken"},
-                               headers=_bearer(owner))).json()
+        # One ticket per request: concurrent runs on one ticket coalesce into one run (doc 24),
+        # so the quota race needs separate tickets.
+        tickets = [(await client.post("/tickets", json={"title": f"Help {i}", "message": "Broken"},
+                                      headers=_bearer(owner))).json() for i in range(CONCURRENCY)]
         results = await asyncio.gather(*[
-            client.post(f"/ai/tickets/{t['id']}/run", headers=_bearer(owner)) for _ in range(CONCURRENCY)
+            client.post(f"/ai/tickets/{t['id']}/run", headers=_bearer(owner)) for t in tickets
         ])
         codes = sorted(r.status_code for r in results)
         assert codes == [200] * 3 + [402] * (CONCURRENCY - 3), codes

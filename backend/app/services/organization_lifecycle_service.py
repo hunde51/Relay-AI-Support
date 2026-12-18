@@ -136,20 +136,25 @@ async def suspend(db: AsyncSession, ctx: dict, company_id: str, *, reason: str, 
 
 
 async def _stop_background_work(db: AsyncSession, company_id: str) -> dict:
-    """Cancel knowledge jobs and queued AI runs (running ones stop at their next check)."""
+    """Cancel knowledge jobs and the organization's queued and running AI runs.
+
+    A running run's worker cannot complete it any more (doc 24: ``persist_ai_run`` completes only
+    a run that is still ``running``), so nothing it produced is kept.
+    """
     from app.models.ai import AIRunORM
     from app.services.knowledge_service import cancel_organization_jobs
 
     jobs = await cancel_organization_jobs(db, company_id)
     queued = (await db.execute(select(AIRunORM.id).where(
-        AIRunORM.organization_id == company_id, AIRunORM.status == "queued"))).scalars().all()
+        AIRunORM.organization_id == company_id, AIRunORM.status.in_(("queued", "running"))))).scalars().all()
     if queued:
         from app.services.usage_service import release_ai_run
 
         for run_id in queued:
             await release_ai_run(db, run_id)
         await db.execute(update(AIRunORM).where(AIRunORM.id.in_(queued))
-                         .values(status="failed", error="organization_inactive", completed_at=utc_now())
+                         .values(status="failed", error="organization_inactive", error_code="org_inactive",
+                                 completed_at=utc_now(), lease_expires_at=None)
                          .execution_options(synchronize_session=False))
     return {"knowledge_jobs_canceled": jobs, "ai_runs_canceled": len(queued)}
 

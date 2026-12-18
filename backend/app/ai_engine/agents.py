@@ -681,16 +681,28 @@ async def determine_approval_required(state: AgentState) -> AgentState:
 # ── Node 13 ───────────────────────────────────────────────────────────────────
 
 async def persist_ai_run(state: AgentState) -> AgentState:
-    db = state["db"]
+    """Complete the run only if this attempt still owns it (doc 24, interim until P7).
 
-    result = await db.execute(select(AIRunORM).where(AIRunORM.id == state["ai_run_id"]))
-    ai_run = result.scalar_one_or_none()
-    if ai_run:
-        ai_run.status = "completed"
-        ai_run.final_decision = state["decision"]
-        ai_run.confidence = str(state.get("decision_confidence", ""))
-        ai_run.risk_level = state.get("risk_level", "")
-        ai_run.completed_at = _utc_now()
+    A run canceled (organization suspended), reaped (lease expired) or claimed by a newer attempt
+    is left alone: this attempt's uncommitted rows are rolled back and RunNoLongerActive is raised.
+    """
+    from sqlalchemy import update
+
+    from app.services.ai_service import RunNoLongerActive
+
+    db = state["db"]
+    result = await db.execute(
+        update(AIRunORM)
+        .where(AIRunORM.id == state["ai_run_id"], AIRunORM.status == "running",
+               AIRunORM.attempt == state.get("run_attempt", 0))
+        .values(status="completed", final_decision=state["decision"],
+                confidence=str(state.get("decision_confidence", "")),
+                risk_level=state.get("risk_level", ""), completed_at=_utc_now(), lease_expires_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        raise RunNoLongerActive(state["ai_run_id"])
 
     await db.commit()
 

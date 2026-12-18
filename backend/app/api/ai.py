@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,11 +98,21 @@ async def invoke_tool_api(
 @router.post("/tickets/{ticket_id}/run")
 async def run_ai(
     ticket_id: str,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_RUN)),
 ):
+    """Start (or join) the ticket's AI run. A ticket has one active run: while it is queued or
+    running, the response is that run with ``coalesced: true`` (doc 24). A repeated
+    ``Idempotency-Key`` returns the run it created."""
+    from app.services.ai_run_service import IDEMPOTENCY_KEY_MAX
+
     await _assert_ticket_org(db, ticket_id, current_user["organization_id"])
-    return await ai_service.run_ai_on_ticket(db, ticket_id)
+    key = (idempotency_key or "").strip() or None
+    if key is not None and (len(key) > IDEMPOTENCY_KEY_MAX or not key.isprintable()):
+        raise HTTPException(status_code=422, detail=f"Idempotency-Key must be 1-{IDEMPOTENCY_KEY_MAX} visible characters.")
+    return await ai_service.run_ai_on_ticket(db, ticket_id, requested_by_user_id=current_user["user_id"],
+                                             idempotency_key=key)
 
 
 @router.get("/tickets/{ticket_id}/runs")

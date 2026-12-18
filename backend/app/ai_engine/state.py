@@ -11,6 +11,7 @@ class AgentState(TypedDict):
     organization_id: str
     environment: str  # "test" | "production" — the ticket's data environment
     ai_run_id: str
+    run_attempt: int        # the claimed attempt; only it may complete the run (doc 24)
     # injected so nodes can write steps to DB in real-time
     db: AsyncSession
 

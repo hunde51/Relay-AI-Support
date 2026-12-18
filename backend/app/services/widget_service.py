@@ -74,15 +74,18 @@ async def create_widget_ticket(
     # Generate session token for the visitor
     session_token = create_session(ticket.id, organization_id)
 
-    # Queue AI run (fire and forget). Doc 19: skipped (ticket event) over the AI-run limit.
-    await run_ai_on_ticket(db, ticket.id, automatic=True)
-
-    return {
+    # Read the response before starting the AI run: the run may roll the session back, which
+    # expires every loaded object (doc 24).
+    response = {
         "ticket_id": ticket.id,
         "session_token": session_token,
         "status": ticket.status,
         "created_at": ticket.created_at.isoformat() if hasattr(ticket.created_at, "isoformat") else str(ticket.created_at),
     }
+
+    # Queue AI run (fire and forget). Doc 19: skipped (ticket event) over the AI-run limit.
+    await run_ai_on_ticket(db, response["ticket_id"], automatic=True, trigger="widget_ticket")
+    return response
 
 
 async def add_widget_message(
@@ -100,14 +103,16 @@ async def add_widget_message(
         organization_id=organization_id,
         actor=Actor.customer(ticket.customer_id if ticket else None),
     )
-    if msg:
-        # Queue a new AI run on the follow-up (skipped over the AI-run limit, doc 19)
-        await run_ai_on_ticket(db, ticket_id, automatic=True)
-    return {
+    # Read the response before starting the AI run (it may roll the session back, doc 24).
+    response = {
         "message_id": msg.id if msg else None,
         "body": body,
         "created_at": msg.created_at.isoformat() if msg and hasattr(msg.created_at, "isoformat") else "",
     }
+    if msg:
+        # Queue a new AI run on the follow-up (skipped over the AI-run limit, doc 19)
+        await run_ai_on_ticket(db, ticket_id, automatic=True, trigger="widget_message")
+    return response
 
 
 def check_widget_origin(widget_key: WidgetKeyORM, origin: str | None) -> bool:

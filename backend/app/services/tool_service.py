@@ -18,6 +18,7 @@ from app.db.models import (
     TicketORM,
     UserORM,
 )
+from app.models.base import utc_now
 from app.services import rag_service, ticket_service
 
 
@@ -493,7 +494,12 @@ async def invoke_tool(
                 "Cannot start an AI run without organization_id "
                 "(tenant attribution required)"
             )
-        new_run = AIRunORM(organization_id=org_for_run, ticket_id=ticket_id or "")
+        # A container for a tool call made outside an AI run (portal tool API). It is not an AI
+        # run: it starts finished, so it never counts as the ticket's active run and is never
+        # dispatched or claimed by the run lifecycle (doc 24).
+        now = utc_now()
+        new_run = AIRunORM(organization_id=org_for_run, ticket_id=ticket_id or "", status="skipped",
+                           trigger="tool_api", error_code="tool_invocation", started_at=now, completed_at=now)
         db.add(new_run)
         await db.flush()
         ai_run_id = new_run.id
