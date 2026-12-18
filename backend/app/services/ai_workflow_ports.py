@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 
 from app.ai_engine.workflow.context import ContextBudget, RetrievalUnavailable, TicketUnavailable
+from app.ai_engine.workflow.markers import find_markers
 from app.ai_engine.workflow.redaction import redact
 from app.ai_engine.workflow.state import (
     CustomerSignals, OrgAIPolicy, TicketSnapshot, TITLE_MAX_CHARS, Turn,
@@ -86,6 +87,8 @@ def build_snapshot(ticket: TicketORM, newest_first: list[TicketMessageORM], publ
         latest_customer_text=latest_customer or fallback or None,
         context_cursor=newest_first[0].id if newest_first else None,
         redactions=redactions,
+        # Only the customer's own words: agent and AI replies are not untrusted input.
+        injection_markers=find_markers([title] + [t.text for t in kept if t.role == "customer"]),
     )
 
 
@@ -202,7 +205,8 @@ class RagRetrievalPort:
         self._sessions = sessions or _default_sessions()
         self._retry_delay = retry_delay
 
-    async def search(self, *, organization_id: str, environment: str, query: str, top_k: int) -> list[dict]:
+    async def search(self, *, organization_id: str, environment: str, query: str, top_k: int):
+        """``rag_service.SearchOutcome`` (results + number of live indexes)."""
         from app.services import rag_service
 
         if not organization_id:
@@ -210,7 +214,7 @@ class RagRetrievalPort:
         for attempt in (1, 2):
             try:
                 async with self._sessions() as db:
-                    results = await rag_service.search_knowledge(
+                    outcome = await rag_service.search_knowledge_detailed(
                         query, top_k=top_k, organization_id=organization_id, environment=environment, db=db)
             except Exception as exc:
                 code, retryable = classify_retrieval_error(exc)
@@ -222,5 +226,5 @@ class RagRetrievalPort:
                 continue
             # rag_service.search_knowledge filters by organization and environment in Qdrant and
             # re-checks every hit (organization, environment, live index) itself.
-            return results
+            return outcome
         raise RetrievalUnavailable("search_unavailable", retryable=True)

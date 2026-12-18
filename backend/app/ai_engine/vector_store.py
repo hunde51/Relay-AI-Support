@@ -139,7 +139,8 @@ def get_qdrant_client():
     if qdrant_url:
         key = ("url", qdrant_url)
         if key not in _clients:
-            _clients[key] = QdrantClient(url=qdrant_url, api_key=qdrant_api_key or None)
+            _clients[key] = QdrantClient(url=qdrant_url, api_key=qdrant_api_key or None,
+                                         timeout=int(getattr(settings, "QDRANT_TIMEOUT_SECONDS", 10)))
         return _clients[key]
     if env == "production":
         raise RuntimeError("QDRANT_URL must be configured in production environments")

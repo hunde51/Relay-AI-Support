@@ -28,7 +28,7 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | D2 | Checkpointing and human-in-the-loop | No checkpointer, no `interrupt()`; approvals in the database | Proposed | P7 |
 | D3 | Where persistence happens | Side-effect-free graph; one finalize transaction in a service | **Approved** (owner go-ahead for P3, 2026-12-18) | P3 |
 | D4 | Routing | Deterministic `core/ai_policy.py`; LLM signals only add caution | Proposed | P5 |
-| D5 | LLM calls per run | 2 (+≤1 repair, optional grounding check) | Proposed | P4 |
+| D5 | LLM calls per run | 2 (+≤1 repair, optional grounding check) | **Approved** (owner go-ahead for P4, 2026-12-18) | P4 |
 | D6 | Proposal storage | Evolve `ai_suggested_actions` in place; keep existing status values | Proposed | P7 |
 | D7 | Staleness | Message cursor + ticket status + cited document version | Proposed | P7 |
 | D8 | Execution | One transaction via non-committing ticket-service primitives | Proposed | P8 |

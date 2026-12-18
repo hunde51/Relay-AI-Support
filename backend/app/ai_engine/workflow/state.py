@@ -62,6 +62,7 @@ class TicketSnapshot(Frozen):
     latest_customer_text: str | None
     context_cursor: str | None                           # id of the newest public message read
     redactions: int = 0                                  # how many values were masked (never which)
+    injection_markers: tuple[str, ...] = ()              # found in the customer's text (markers.py)
 
 
 class CustomerSignals(Frozen):
@@ -94,7 +95,7 @@ class TicketAnalysis(Frozen):
     requested_action: RequestedAction
     sentiment: Sentiment
     urgency: Urgency
-    language: str = Field(pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
+    language: str = Field(pattern=r"^(?:[a-z]{2}(?:-[A-Z]{2})?|und)$")   # "und" = undetermined
     missing_information: tuple[str, ...] = Field(default=(), max_length=5)
     is_spam: bool = False
     recommends_human: bool = False

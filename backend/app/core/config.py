@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None
     QDRANT_PATH: str = ".qdrant"
+    # Per request to a Qdrant server (doc 26); without it the library default applies.
+    QDRANT_TIMEOUT_SECONDS: int = 10
 
     # Knowledge base / RAG (doc 21). D1: embedding model and the shape of its vectors.
     EMBEDDING_PROVIDER: str = "google-genai"
@@ -74,6 +76,10 @@ class Settings(BaseSettings):
     # paraphrased questions scored >= 0.6398, irrelevant ones <= 0.6278. Re-run the live
     # calibration (tests/test_rag_live.py) whenever the embedding model changes.
     KNOWLEDGE_SCORE_THRESHOLD: float = 0.63
+    # Doc 26 (LangGraph P4): evidence at or above this top score is "sufficient", between the
+    # threshold and this value "weak" (never answered automatically). PLACEHOLDER until the P9
+    # calibration; the calibrated relevant/irrelevant gap at 0.63 is only 0.012 (D6 above).
+    KNOWLEDGE_STRONG_SCORE: float = 0.70
     KNOWLEDGE_CONTEXT_MAX_CHARS: int = 6000
     KNOWLEDGE_MAX_PDF_PAGES: int = 500
     # D4: DOCX archive limits (checked at upload, stage 4).

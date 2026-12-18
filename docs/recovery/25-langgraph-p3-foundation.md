@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Date** | 2026-12-18 |
-| **Branch / base commit** | `recovery/relayai-stabilization` @ `202aa7f` (P0–P1 committed; P2 and P3 uncommitted) |
+| **Branch / base commit** | `recovery/relayai-stabilization` @ `f8549a5` (P0–P2 committed; P3 staged, not committed) |
 | **Plan** | `docs/recovery/langgraph-all.md` §26 P3, §9.5, §11, §13, §16, §24.5 |
 | **Decisions applied** | D1 (keep LangGraph) and D3 (side-effect-free graph, persistence in the service), approved with the P3 go-ahead on 2026-12-18 |
 | **Migration** | None |
@@ -91,7 +91,18 @@ The mini end-to-end run uses the real ticket port and a fake LLM that waits 0.3 
 
 ### 3.1 Full suite vs the P0 baseline
 
-<!-- p3-results -->
+The same command and isolation as the P0 baseline (doc 22 §2) was compared with `comm` against `baselines/22-p0-pytest-baseline.txt`.
+
+| Run | passed | failed | skipped |
+|---|---|---|---|
+| P0 baseline (`a1ce931`) | 904 | 0 | 50 |
+| After P1 | 918 | 0 | 50 |
+| After P2 | 941 | 0 | 50 |
+| After P3 | **963** | **0** | 50 |
+
+- Baseline tests that no longer pass: **none**.
+- New test ids: 59 (14 from P1, 23 from P2, 22 from P3).
+- `backend/uploads` and `backend/.qdrant` have the same sha256 before and after.
 
 ---
 

@@ -67,7 +67,7 @@ class PolicyConfigPort(Protocol):
 
 class RetrievalPort(Protocol):
     async def search(self, *, organization_id: str, environment: str, query: str,
-                     top_k: int) -> list[dict]: ...
+                     top_k: int) -> "SearchOutcome": ...   # rag_service.SearchOutcome
 
 
 class LLMGateway(Protocol):
@@ -102,3 +102,23 @@ def assert_same_tenant(state: dict, context: WorkflowContext) -> None:
         raise TenantMismatch("workflow state and runtime context name different tenants")
     if state.get("run_id") != context.run_id:
         raise TenantMismatch("workflow state and runtime context name different runs")
+
+
+def default_settings(model: str | None = None) -> WorkflowSettings:
+    """Settings snapshot from ``core.config`` for one run."""
+    from app.ai_engine.workflow.prompts import prompt_versions
+    from app.core.config import settings
+
+    return WorkflowSettings(
+        graph_version=_graph_version(),
+        prompt_versions=prompt_versions(),
+        model=model or settings.LLM_MODEL,
+        knowledge_score_threshold=float(settings.KNOWLEDGE_SCORE_THRESHOLD),
+        knowledge_strong_score=float(settings.KNOWLEDGE_STRONG_SCORE),
+    )
+
+
+def _graph_version() -> str:
+    from app.ai_engine.workflow.graph import GRAPH_VERSION
+
+    return GRAPH_VERSION

@@ -291,11 +291,12 @@ def test_retrieval_port_retries_transient_errors_once(session_factory, monkeypat
             if isinstance(outcome, BaseException):
                 raise outcome
             return outcome
-        monkeypatch.setattr(rag_service, "search_knowledge", fake)
+        monkeypatch.setattr(rag_service, "search_knowledge_detailed", fake)   # doc 26: detailed search
 
     port = RagRetrievalPort(session_factory, retry_delay=0)
-    scripted(ConnectionError("down"), [{"chunk_id": "c1"}])
-    assert run(port.search(organization_id="ORG-1", environment="test", query="q", top_k=5)) == [{"chunk_id": "c1"}]
+    found = rag_service.SearchOutcome([{"chunk_id": "c1"}], 1)
+    scripted(ConnectionError("down"), found)
+    assert run(port.search(organization_id="ORG-1", environment="test", query="q", top_k=5)) == found
     assert len(calls) == 2 and calls[0]["organization_id"] == "ORG-1" and calls[0]["environment"] == "test"
 
     calls.clear()
@@ -449,11 +450,12 @@ def test_graph_topology_matches_the_design():
 
 
 def test_placeholder_nodes_refuse_to_run():
-    from app.ai_engine.workflow.graph import build_workflow
+    from app.ai_engine.workflow import nodes
     from app.ai_engine.workflow.nodes import NotYetImplemented
 
-    with pytest.raises(NotYetImplemented):
-        run(build_workflow().ainvoke(dict(STATE), context=make_context()))
+    for name in ("apply_policy", "generate_proposal", "decide_approval", "build_outcome"):   # P5/P6 still to come
+        with pytest.raises(NotYetImplemented):
+            run(getattr(nodes, name)(dict(STATE), Runtime(make_context())))
 
 
 def test_fan_out_runs_branches_in_parallel_and_reducers_merge(client, session_factory, monkeypatch):

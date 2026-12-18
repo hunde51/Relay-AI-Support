@@ -571,6 +571,16 @@ def _query_points(client, collection: str, vector: list[float], flt, limit: int,
         raise
 
 
+@dataclass(frozen=True)
+class SearchOutcome:
+    """Results plus the number of live index builds searched (doc 26). ``live_indexes == 0``
+    means the organization has no searchable knowledge at all (``kb_empty``), as opposed to
+    knowledge that did not match (``below_threshold``)."""
+
+    results: list[dict]
+    live_indexes: int
+
+
 async def search_knowledge(
     query: str,
     top_k: int = kp.TOP_K_DEFAULT,
@@ -582,6 +592,23 @@ async def search_knowledge(
     db: AsyncSession | None = None,
     source_id: str | None = None,
 ) -> list[dict]:
+    """Vector similarity search; see ``search_knowledge_detailed`` (same rules, results only)."""
+    outcome = await search_knowledge_detailed(
+        query, top_k, organization_id, source_filter, score_threshold, environment, db=db, source_id=source_id)
+    return outcome.results
+
+
+async def search_knowledge_detailed(
+    query: str,
+    top_k: int = kp.TOP_K_DEFAULT,
+    organization_id: str | None = None,
+    source_filter: str | None = None,
+    score_threshold: float | None = None,
+    environment: str = "production",
+    *,
+    db: AsyncSession | None = None,
+    source_id: str | None = None,
+) -> SearchOutcome:
     """Vector similarity search — STRICTLY organization- and environment-scoped.
 
     organization_id is REQUIRED. A missing org_id raises ValueError instead of
@@ -616,7 +643,7 @@ async def search_knowledge(
     else:
         live = await live_indexes(db, organization_id, environment, source_id)
     if not live:
-        return []
+        return SearchOutcome([], 0)
 
     from qdrant_client.models import Filter
 
@@ -675,7 +702,7 @@ async def search_knowledge(
                 **position,
             },
         })
-    return results
+    return SearchOutcome(results, len(live))
 
 
 # ── Context construction (doc 21, stage 7) ───────────────────────────────────
