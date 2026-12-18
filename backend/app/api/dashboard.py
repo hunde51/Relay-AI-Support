@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_user
 from app.db.database import get_db
+from app.models.ai import AISuggestedActionORM
 from app.db.models import (
     AIRunORM,
     ApiKeyORM,
@@ -78,8 +79,11 @@ async def get_summary(
     ).scalar_one()
     auto_resolved = (
         await db.execute(
-            select(func.count()).select_from(AIRunORM).where(
-                AIRunORM.organization_id == org_id, AIRunORM.final_decision == "resolve"
+            select(func.count()).select_from(AISuggestedActionORM).where(
+                # Doc 30 (F-31): proposals the AI actually executed on its own (P10), not the
+                # v1 graph's "resolve" decision, which was only a suggestion.
+                AISuggestedActionORM.organization_id == org_id, AISuggestedActionORM.approval_status == "executed",
+                AISuggestedActionORM.decision_mode == "auto",
             )
         )
     ).scalar_one()
@@ -218,8 +222,11 @@ async def get_ai_performance(
     ).scalar_one()
     auto_resolved = (
         await db.execute(
-            select(func.count()).select_from(AIRunORM).where(
-                AIRunORM.organization_id == org_id, AIRunORM.final_decision == "resolve"
+            select(func.count()).select_from(AISuggestedActionORM).where(
+                # Doc 30 (F-31): proposals the AI actually executed on its own (P10), not the
+                # v1 graph's "resolve" decision, which was only a suggestion.
+                AISuggestedActionORM.organization_id == org_id, AISuggestedActionORM.approval_status == "executed",
+                AISuggestedActionORM.decision_mode == "auto",
             )
         )
     ).scalar_one()

@@ -2,7 +2,7 @@ import json
 import logging
 import re
 from typing import Any
-from app.services.tool_service import ToolTargetNotFound, invoke_tool
+from app.services.tool_service import ToolNotAvailable, ToolTargetNotFound, invoke_tool
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,9 @@ async def handle_llm_tool_requests(state, llm_text: str) -> dict:
             ticket_id = state.get("ticket_id")
             try:
                 res = await invoke_tool(db, ai_run_id, ticket_id, name, arguments=args)
+            except ToolNotAvailable:
+                # Doc 30 (C1): the model may read, never change the ticket.
+                res = {"error": "tool_not_available"}
             except ToolTargetNotFound as exc:
                 # Model-chosen arguments named a record outside this tenant
                 # (e.g. prompt injection): refuse the call, keep the run alive.

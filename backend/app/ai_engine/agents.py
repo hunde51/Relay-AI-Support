@@ -29,6 +29,7 @@ from app.core.ws_manager import manager
 from app.db.models import AIStepORM, TicketORM, TicketMessageORM, CustomerORM, AIRunORM, AISuggestedActionORM, AIResponseORM, NotificationORM
 from app.services.rag_service import build_context, search_knowledge
 from app.services.tool_service import TOOL_REGISTRY, invoke_tool
+from app.models.ai import PROPOSAL_TYPE_OF
 
 
 def _utc_now():
@@ -121,6 +122,7 @@ async def _emit(
     db = state["db"]
     orm = AIStepORM(
         ai_run_id=state["ai_run_id"],
+        organization_id=state["organization_id"],
         step_name=step_name,
         status=status,
         input_summary=json.dumps(input_summary or _build_input_summary(state, step_name)),
@@ -478,6 +480,7 @@ customer instead of guessing. Reply with the message text only."""
     db = state["db"]
     response = AIResponseORM(
         ai_run_id=state["ai_run_id"],
+        organization_id=state["organization_id"],
         ticket_id=state["ticket_id"],
         body=text,
         citations={"chunk_ids": citations, "references": references},
@@ -513,6 +516,7 @@ promises. Reply with the question text only."""
     db = state["db"]
     response = AIResponseORM(
         ai_run_id=state["ai_run_id"],
+        organization_id=state["organization_id"],
         ticket_id=state["ticket_id"],
         body=text,
         citations=[],
@@ -552,6 +556,7 @@ Reply with JSON only:
     db = state["db"]
     response = AIResponseORM(
         ai_run_id=state["ai_run_id"],
+        organization_id=state["organization_id"],
         ticket_id=state["ticket_id"],
         body=parsed["internal_note"],
         citations=[],
@@ -613,8 +618,11 @@ async def create_suggested_action(state: AgentState) -> AgentState:
 
     action = AISuggestedActionORM(
         ai_run_id=state["ai_run_id"],
+        organization_id=state["organization_id"],
+        environment=state.get("environment") or "production",
         ticket_id=state["ticket_id"],
         action_type=state["decision"],
+        proposal_type=PROPOSAL_TYPE_OF.get(state["decision"]),
         payload={
             "response": state.get("response", ""),
             "citations": state.get("citations", []),

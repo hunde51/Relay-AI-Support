@@ -25,23 +25,23 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | ID | Decision | Recommendation | Status | Needed before |
 |---|---|---|---|---|
 | D1 | Orchestrator | Keep LangGraph 1.2.2 | **Approved** (owner go-ahead for P3, 2026-12-18) | P3 |
-| D2 | Checkpointing and human-in-the-loop | No checkpointer, no `interrupt()`; approvals in the database | Proposed | P7 |
+| D2 | Checkpointing and human-in-the-loop | No checkpointer, no `interrupt()`; approvals in the database | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
 | D3 | Where persistence happens | Side-effect-free graph; one finalize transaction in a service | **Approved** (owner go-ahead for P3, 2026-12-18) | P3 |
 | D4 | Routing | Deterministic `core/ai_policy.py`; LLM signals only add caution | **Approved** (owner go-ahead for P5, 2026-12-18) | P5 |
 | D5 | LLM calls per run | 2 (+≤1 repair, optional grounding check) | **Approved** (owner go-ahead for P4, 2026-12-18) | P4 |
-| D6 | Proposal storage | Evolve `ai_suggested_actions` in place; keep existing status values | Proposed | P7 |
-| D7 | Staleness | Message cursor + ticket status + cited document version | Proposed | P7 |
-| D8 | Execution | One transaction via non-committing ticket-service primitives | Proposed | P8 |
+| D6 | Proposal storage | Evolve `ai_suggested_actions` in place; keep existing status values | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
+| D7 | Staleness | Message cursor + ticket status + cited document version | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
+| D8 | Execution | One transaction via non-committing ticket-service primitives | **Approved** (owner go-ahead for P8, 2026-12-18) | P8 |
 | D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | **Approved** (owner go-ahead for P5, 2026-12-18) | P10 |
-| D10 | Edited proposals | Sent as the editing agent with `ai_assisted` metadata | Proposed | P8 |
+| D10 | Edited proposals | Sent as the editing agent with `ai_assisted` metadata | **Approved** (owner go-ahead for P8, 2026-12-18) | P8 |
 | D11 | Widget | Receives only customer-visible messages, no AI steps | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
 | D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Owner decision** | P11 |
 | D13 | Queues | Dedicated Celery `ai` queue and worker | **Approved** (owner, 2026-12-18) | **P2** |
 | D14 | Tracing | Optional self-hosted OpenTelemetry; no LangSmith with customer data | Proposed | P12 |
-| D15 | Migration | v2 next to v1 behind `AI_WORKFLOW_VERSION` | Proposed | P7 |
+| D15 | Migration | v2 next to v1 behind `AI_WORKFLOW_VERSION` | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
 | D16 | Retries and time limits | One retry owner per dependency; run deadline 300 s / 330 s | **Approved** (owner, 2026-12-18) | **P2** |
-| D17 | Billing | `completed`, `needs_review`, `no_action` are billable; `skipped`, `failed`, `canceled` release the reservation | **Owner decision** | P7 |
-| D18 | Tool API | Read-only. P1: controlled tools only propose; P8: write tools removed | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
+| D17 | Billing | `completed`, `needs_review`, `no_action` are billable; `skipped`, `failed`, `canceled` release the reservation | **Approved** (owner, 2026-12-18) | P7 |
+| D18 | Tool API | Read-only. P1: controlled tools only propose; P8: write tools removed | **Approved** (owner go-ahead for P1, 2026-12-18); **done in P8** (doc 30) | **P1**, P8 |
 
 **Minimum approvals to start P1 and P2:** D11, D13, D16, D18.
 

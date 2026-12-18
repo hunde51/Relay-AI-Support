@@ -59,9 +59,25 @@ async def escalate_ticket(db: AsyncSession, ticket_id: str, *, organization_id: 
     """Raise priority one level, move open/waiting tickets to in_progress, recompute the SLA."""
     actor = actor or Actor.system()
     ticket = await load_locked(db, ticket_id, organization_id)
+    fx = Effects(ticket.organization_id)
+    try:
+        changed = await escalate_tx(db, fx, ticket, actor)
+    except TicketRuleError:
+        await db.rollback()
+        raise
+    if not changed:
+        await db.commit()                                   # releases the row lock
+        return ticket                                       # already critical and in progress
+    await commit(db, fx, ticket)
+    return ticket
+
+
+async def escalate_tx(db: AsyncSession, fx: Effects, ticket, actor: Actor) -> bool:
+    """The rules of ``escalate_ticket`` on a ticket the caller has locked; **does not commit**
+    (doc langgraph-all §18.6). False when there is nothing to escalate. Raises
+    ``TicketRuleError``; the caller rolls back."""
     status = ticket.status
     if status in tp.DONE_STATUSES:
-        await db.rollback()  # expires ``ticket``: use the captured status below
         raise TicketRuleError(
             "invalid_status_transition", 409,
             message=f"A {status} ticket cannot be escalated.",
@@ -71,10 +87,8 @@ async def escalate_ticket(db: AsyncSession, ticket_id: str, *, organization_id: 
     new_priority = tp.escalated_priority(old_priority)
     new_status = tp.IN_PROGRESS if old_status in (tp.OPEN, tp.WAITING) else old_status
     if new_priority == old_priority and new_status == old_status:
-        await db.commit()
-        return ticket  # already critical and in progress: nothing to escalate
+        return False
 
-    fx = Effects(ticket.organization_id)
     ticket.priority = new_priority
     ticket.status = new_status
     ticket.sla_due_at = tp.sla_due(ticket.created_at, new_priority)
@@ -90,5 +104,4 @@ async def escalate_ticket(db: AsyncSession, ticket_id: str, *, organization_id: 
     await fx.webhook(db, ticket, "ticket.updated", extra, changes)
     await fx.webhook(db, ticket, "ticket.escalated", extra, changes)
     fx.broadcast({"event": "ticket_escalated", "ticket_id": ticket.id, "status": new_status, "priority": new_priority})
-    await commit(db, fx, ticket)
-    return ticket
+    return True

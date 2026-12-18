@@ -7,7 +7,6 @@ from sqlalchemy import func, select
 from app.core.ws_manager import manager
 from app.db.models import (
     AIResponseORM,
-    AISuggestedActionORM,
     AIToolCallORM,
     AIRunORM,
     CustomerORM,
@@ -20,6 +19,10 @@ from app.db.models import (
 )
 from app.models.base import utc_now
 from app.services import rag_service, ticket_service
+
+
+class ToolNotAvailable(Exception):
+    """The tool may not be invoked (doc 30, D18): it would change a ticket."""
 
 
 class ToolTargetNotFound(LookupError):
@@ -255,51 +258,6 @@ async def _handler_get_organization_settings(db, args: dict):
     }
 
 
-async def _handler_check_policy(db, args: dict):
-    org_id = args.get("organization_id")
-    category = (args.get("category") or "").lower()
-    sentiment = (args.get("sentiment") or "").lower()
-    risk_level = (args.get("risk_level") or "medium").lower()
-    confidence = float(args.get("confidence") or 0.5)
-    amount = args.get("amount")
-
-    approval_reasons: list[str] = []
-    if category in {"billing", "account"}:
-        approval_reasons.append("category_requires_review")
-    if sentiment in {"angry", "frustrated"}:
-        approval_reasons.append("customer_sentiment_requires_review")
-    if confidence < 0.85:
-        approval_reasons.append("low_confidence")
-    if risk_level in {"medium", "high"}:
-        approval_reasons.append("risk_level_requires_review")
-    if amount is not None:
-        approval_reasons.append("value_sensitive_action")
-
-    org_settings = None
-    if org_id:
-        result = await db.execute(
-            select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == org_id)
-        )
-        org_settings = result.scalar_one_or_none()
-        if org_settings and not org_settings.ai_enabled:
-            approval_reasons.append("ai_disabled_for_organization")
-
-    requires_approval = bool(approval_reasons)
-    if org_settings and org_settings.auto_resolve_enabled and confidence >= float(org_settings.human_approval_threshold or 0.85):
-        requires_approval = False
-        approval_reasons = []
-
-    return {
-        "requires_approval": requires_approval,
-        "reasons": approval_reasons,
-        "policy": {
-            "ai_enabled": None if not org_settings else org_settings.ai_enabled,
-            "auto_resolve_enabled": None if not org_settings else org_settings.auto_resolve_enabled,
-            "human_approval_threshold": None if not org_settings else org_settings.human_approval_threshold,
-        },
-    }
-
-
 async def _ticket_environment(db, ticket_id: str | None) -> str:
     if not ticket_id:
         return "production"
@@ -448,7 +406,6 @@ register_tool("get_ticket_timeline", _handler_get_ticket_timeline, tool_type="re
 register_tool("get_customer_profile", _handler_get_customer_profile, tool_type="read", description="Fetch a customer profile and ticket counts.")
 register_tool("get_customer_ticket_history", _handler_get_customer_ticket_history, tool_type="read", description="Fetch historical tickets for a customer.")
 register_tool("get_organization_settings", _handler_get_organization_settings, tool_type="read", description="Fetch AI, notification, and integration settings for an org.")
-register_tool("check_policy", _handler_check_policy, tool_type="read", description="Check whether a proposed action requires human approval.")
 register_tool("search_knowledge", _handler_search_knowledge, tool_type="read", description="Search the knowledge base.")
 register_tool("draft_customer_reply", _handler_draft_customer_reply, tool_type="write", description="Draft a customer-facing response.")
 register_tool("create_internal_note", _handler_create_internal_note, tool_type="write", description="Create an internal note on a ticket.")
@@ -467,7 +424,6 @@ async def invoke_tool(
     arguments: dict | None = None,
     requester_user_id: str | None = None,
     confidence: float | None = None,
-    force_execute: bool = False,
 ) -> dict:
     """Persist a tool call, execute the handler, update the call record, and stream events.
 
@@ -478,6 +434,8 @@ async def invoke_tool(
     entry = TOOL_REGISTRY.get(tool_name)
     if not entry:
         raise RuntimeError(f"Unknown tool: {tool_name}")
+    if tool_name not in AVAILABLE_TOOLS:
+        raise ToolNotAvailable(tool_name)
 
     if not ai_run_id:
         # Organization is required — the run must be tenant-attributed.
@@ -519,50 +477,8 @@ async def invoke_tool(
     # Data environment comes from the ticket, never from the caller: a test
     # ticket's tools only see test knowledge (doc 12).
     arguments["environment"] = await _ticket_environment(db, ticket_id or arguments.get("ticket_id"))
-    tool_type = entry.get("type", "read")
 
-    if tool_type == "controlled":
-        # Doc langgraph-all F-01 / D18: a controlled tool never executes from a caller's request,
-        # whatever ``confidence`` it sends. It becomes a pending action that needs approval
-        # (ai:approve). Only the approved-action executor passes force_execute.
-        if not force_execute:
-            action = AISuggestedActionORM(
-                ai_run_id=ai_run_id,
-                ticket_id=ticket_id or "",
-                action_type=tool_name,
-                payload={"arguments": arguments},
-                risk_level="high",
-                requires_approval=True,
-            )
-            db.add(action)
-            await db.flush()
-            await db.commit()
-
-            call = AIToolCallORM(
-                ai_run_id=ai_run_id,
-                step_id=None,
-                tool_name=tool_name,
-                arguments=arguments,
-                result={"suggested_action_id": action.id},
-                status="suggested",
-            )
-            db.add(call)
-            await db.commit()
-
-            await manager.stream_tool_call(
-                run_org_id or "",
-                ticket_id or "",
-                {
-                    "id": call.id,
-                    "tool_name": tool_name,
-                    "status": "suggested",
-                    "suggested_action_id": action.id,
-                    "arguments": arguments,
-                },
-            )
-            return {"suggested_action_id": action.id}
-
-    call = AIToolCallORM(ai_run_id=ai_run_id, step_id=None, tool_name=tool_name, arguments=arguments, status="running")
+    call = AIToolCallORM(ai_run_id=ai_run_id, organization_id=tenant_org, step_id=None, tool_name=tool_name, arguments=arguments, status="running")
     db.add(call)
     await db.flush()
 
@@ -585,3 +501,14 @@ async def invoke_tool(
         await manager.stream_tool_call(run_org_id or "", ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "failed", "error": str(e)})
         raise
 
+
+# Doc 30 (D18, C1): the tools anyone may invoke — over HTTP (``/ai/tools``) or from the v1 graph.
+# All read; ``draft_customer_reply`` only drafts text for a person and changes nothing. The write
+# and controlled handlers stay registered (doc-14 tests call them directly) until P13 removes
+# them; they are no longer reachable through ``invoke_tool``: AI proposals are executed only by
+# ``ai_command_service``. ``check_policy`` was removed: the AI policy is
+# ``core.ai_policy``.
+AVAILABLE_TOOLS = frozenset({
+    "get_ticket", "get_ticket_messages", "get_ticket_timeline", "get_customer_profile",
+    "get_customer_ticket_history", "get_organization_settings", "search_knowledge", "draft_customer_reply",
+})

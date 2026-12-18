@@ -101,3 +101,26 @@ def validate(draft: ProposalDraft | None, evidence: Evidence, ticket: TicketSnap
         return Validation(passed=False, issues=(block("validator_error"),))
     unique = tuple(dict.fromkeys(issues))
     return Validation(passed=not any(i.severity == "block" for i in unique), issues=unique)
+
+
+def validate_edit(body: str, proposal_type: str, cited_indices: set[int], known_text: str) -> Validation:
+    """Checks for a person's edit of a proposal (doc 30, §19.4): the same structure, leak and
+    warning rules as a draft; ``[N]`` markers must refer to documents the original cited.
+    Missing citations are not required — the editor takes responsibility for the wording."""
+    draft = ProposalDraft(proposal_type=proposal_type, body=(body or "")[:4_000], self_confidence=1.0,
+                          generated_by="template")
+    try:
+        issues = _structure(draft) if len(body or "") <= 4_000 else [block("too_long")]
+        issues += _leaks(draft)
+        if proposal_type in CUSTOMER_VISIBLE:
+            if cited_markers(draft.body) - set(cited_indices):
+                issues.append(block("citation_out_of_range"))
+            known = (known_text or "").lower()
+            if any(email.lower() not in known for email in _EMAIL.findall(draft.body)):
+                issues.append(warn("foreign_email"))
+            if any(pattern.search(draft.body) for pattern in _COMMITMENTS):
+                issues.append(warn("commitment_phrase"))
+    except Exception:
+        return Validation(passed=False, issues=(block("validator_error"),))
+    unique = tuple(dict.fromkeys(issues))
+    return Validation(passed=not any(i.severity == "block" for i in unique), issues=unique)

@@ -73,7 +73,8 @@ class DbRunJournal:
         try:
             async with self._sessions() as db:
                 db.add(AIStepORM(
-                    ai_run_id=self.run_id, step_name=node, status=status, output=record,
+                    ai_run_id=self.run_id, organization_id=self.organization_id, step_name=node, status=status,
+                    output=record, attempt=self.attempt, duration_ms=duration_ms,
                     started_at=started_at, completed_at=started_at + timedelta(milliseconds=duration_ms),
                     error=error_code,
                 ))

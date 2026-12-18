@@ -113,23 +113,25 @@ def actions_of(session_factory, run_id: str) -> list:
 
 # ── F-01: the tool API never executes a controlled tool ──────────────────────────────────────
 
-def test_controlled_tool_with_confidence_only_creates_a_pending_action(client, session_factory, outbox):
+def test_tool_api_changes_nothing_even_with_confidence(client, session_factory, outbox):
+    """F-01, final form (doc 30, D18): write and controlled tools are gone from the HTTP tool API,
+    whatever ``confidence`` a caller sends; executing a proposal still needs ai:approve."""
+    from ai_fakes import seed_proposal
+
     owner = signup(client, "Tool Co", "owner@tool.example.com")
     dev = join(client, owner, outbox, "dev@tool.example.com", "developer")
     tid = new_ticket(client, owner)
 
     r = client.post("/ai/tools/send_customer_reply/invoke", headers=dev["h"], json={
         "ticket_id": tid, "arguments": {"body": "Your refund is approved"}, "confidence": 1.0})
-    assert r.status_code == 200, r.text
-    action_id = r.json()["suggested_action_id"]
+    assert r.status_code == 404, r.text
     r = client.post("/ai/tools/resolve_ticket/invoke", headers=dev["h"], json={"ticket_id": tid, "confidence": 1.0})
-    assert r.status_code == 200 and "suggested_action_id" in r.json(), r.text
+    assert r.status_code == 404, r.text
 
     messages = client.get(f"/tickets/{tid}/messages", headers=owner["h"]).json()
     assert not any(m["body"] == "Your refund is approved" for m in messages)
     assert client.get(f"/tickets/{tid}", headers=owner["h"]).json()["status"] == "open"
-    action = with_session(session_factory, lambda db: db.get(AISuggestedActionORM, action_id))
-    assert action.approval_status == "pending" and action.requires_approval is True
+    action_id = seed_proposal(session_factory, owner["organization_id"], tid, status="approved")
     # Executing still needs ai:approve, which developers do not have.
     assert client.post(f"/ai/actions/{action_id}/execute", headers=dev["h"]).status_code == 403
 
@@ -326,23 +328,23 @@ def test_approval_threshold_is_validated_and_changes_are_audited(client, session
 
 # ── F-26 / F-33: execution is claimed once, keeps the approver, restores on failure ──────────
 
-def _approved_reply(client, org: dict, body: str) -> tuple[str, str]:
+def _approved_reply(client, session_factory, org: dict, body: str) -> tuple[str, str]:
+    from ai_fakes import seed_proposal
+
     tid = new_ticket(client, org)
-    r = client.post("/ai/tools/send_customer_reply/invoke", headers=org["h"],
-                    json={"ticket_id": tid, "arguments": {"body": body}})
-    action_id = r.json()["suggested_action_id"]
+    action_id = seed_proposal(session_factory, org["organization_id"], tid, body=body)
     assert client.post(f"/ai/actions/{action_id}/approve", headers=org["h"]).status_code == 200
     return tid, action_id
 
 
 def test_execution_keeps_the_approver_and_is_not_repeated(client, session_factory):
     org = signup(client, "Exec Co", "owner@exec.example.com")
-    tid, action_id = _approved_reply(client, org, "Done, please retry.")
+    tid, action_id = _approved_reply(client, session_factory, org, "Done, please retry.")
     before = with_session(session_factory, lambda db: db.get(AISuggestedActionORM, action_id))
 
     assert client.post(f"/ai/actions/{action_id}/execute", headers=org["h"]).status_code == 200
     second = client.post(f"/ai/actions/{action_id}/execute", headers=org["h"])
-    assert second.status_code == 400 and "already been executed" in second.json()["detail"]
+    assert second.status_code == 409 and second.json()["detail"]["code"] == "proposal_already_executed"
 
     after = with_session(session_factory, lambda db: db.get(AISuggestedActionORM, action_id))
     assert after.approval_status == "executed"
@@ -354,7 +356,7 @@ def test_execution_keeps_the_approver_and_is_not_repeated(client, session_factor
 
 def test_an_action_being_executed_cannot_be_executed_again(client, session_factory):
     org = signup(client, "Claim Co", "owner@claim.example.com")
-    tid, action_id = _approved_reply(client, org, "Second copy must not be sent.")
+    tid, action_id = _approved_reply(client, session_factory, org, "Second copy must not be sent.")
 
     async def _claim(db):
         (await db.get(AISuggestedActionORM, action_id)).approval_status = "executing"
@@ -362,23 +364,25 @@ def test_an_action_being_executed_cannot_be_executed_again(client, session_facto
     with_session(session_factory, _claim)
 
     r = client.post(f"/ai/actions/{action_id}/execute", headers=org["h"])
-    assert r.status_code == 400 and "already being executed" in r.json()["detail"]
+    # Doc 30: execution is one transaction now; a row left "executing" by the P1 code is refused.
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_not_executable"
     assert not any(m["body"] == "Second copy must not be sent."
                    for m in client.get(f"/tickets/{tid}/messages", headers=org["h"]).json())
 
 
 def test_failed_execution_restores_the_previous_status(client, session_factory, monkeypatch):
-    from app.services import ai_service
+    from app.services import ai_command_service
 
     org = signup(client, "Fail Co", "owner@fail.example.com")
-    _tid, action_id = _approved_reply(client, org, "Will fail.")
+    _tid, action_id = _approved_reply(client, session_factory, org, "Will fail.")
 
     async def boom(*args, **kwargs):
         raise RuntimeError("delivery exploded")
 
-    monkeypatch.setattr(ai_service, "_perform_action", boom)
+    monkeypatch.setattr(ai_command_service, "_apply", boom)
     r = client.post(f"/ai/actions/{action_id}/execute", headers=org["h"])
-    assert r.status_code == 400 and "delivery exploded" in r.json()["detail"]
+    # Doc 30: an unexpected error rolls the whole execution back; nothing of it is kept.
+    assert r.status_code == 500 and "delivery exploded" not in r.text
     assert with_session(session_factory, lambda db: db.get(AISuggestedActionORM, action_id)).approval_status == "approved"
 
     async def _audit(db):

@@ -295,10 +295,10 @@ async def finalize_closure(db: AsyncSession, company_id: str, *, actor_admin_id:
     integration_ids = select(EmailIntegrationORM.id).where(EmailIntegrationORM.organization_id == company_id)
     counts["email_messages_deleted"] = await _count_delete(db, delete(EmailMessageORM).where(
         (EmailMessageORM.email_integration_id.in_(integration_ids)) | (EmailMessageORM.ticket_id.in_(ticket_ids))))
-    await _count_delete(db, delete(AIToolCallORM).where(AIToolCallORM.ai_run_id.in_(run_ids)))
-    await _count_delete(db, delete(AIStepORM).where(AIStepORM.ai_run_id.in_(run_ids)))
-    await _count_delete(db, delete(AISuggestedActionORM).where(AISuggestedActionORM.ai_run_id.in_(run_ids)))
-    await _count_delete(db, delete(AIResponseORM).where(AIResponseORM.ai_run_id.in_(run_ids)))
+    # Doc 29: every AI table carries organization_id; delete by it, and by run as a safety net.
+    for model in (AIToolCallORM, AIStepORM, AISuggestedActionORM, AIResponseORM):
+        await _count_delete(db, delete(model).where(
+            (model.organization_id == company_id) | model.ai_run_id.in_(run_ids)))
     counts["ai_runs_deleted"] = await _count_delete(db, delete(AIRunORM).where(AIRunORM.organization_id == company_id))
     await _count_delete(db, delete(TicketTagORM).where(TicketTagORM.ticket_id.in_(ticket_ids)))
     await _count_delete(db, delete(TicketAssignmentORM).where(TicketAssignmentORM.ticket_id.in_(ticket_ids)))

@@ -94,3 +94,73 @@ class RecordingJournal:
 
     async def step(self, **kwargs):
         self.steps.append(kwargs)
+
+
+def seed_proposal(session_factory, organization_id: str, ticket_id: str, **kw) -> str:
+    """Insert a proposal the way ``finalize_run`` saves one (doc 29), fresh for the ticket's
+    current state, plus the run it belongs to. Returns the proposal id."""
+    return asyncio.run(seed_proposal_async(session_factory, organization_id, ticket_id, **kw))
+
+
+async def seed_proposal_async(session_factory, organization_id: str, ticket_id: str, *, kind: str = "customer_reply",
+                              body: str = "Open Settings → Data → Export.", status: str = "pending", **fields) -> str:
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.ai import AIRunORM, AISuggestedActionORM
+    from app.models.base import utc_now
+    from app.models.ticket import TicketMessageORM, TicketORM
+    from app.services.ai_workflow_runner import ACTION_TYPE
+
+    async def _seed():
+        async with session_factory() as db:
+            ticket = await db.get(TicketORM, ticket_id)
+            newest = (await db.execute(
+                select(TicketMessageORM.id).where(TicketMessageORM.ticket_id == ticket_id,
+                                                  TicketMessageORM.is_internal == False)  # noqa: E712
+                .order_by(TicketMessageORM.created_at.desc(), TicketMessageORM.id.desc()).limit(1)
+            )).scalar_one_or_none()
+            run = AIRunORM(organization_id=organization_id, ticket_id=ticket_id, status="completed",
+                           trigger="manual", final_decision=kind)
+            db.add(run)
+            await db.flush()
+            payload = {"response": body, "citations": [], "references": [], "escalation_team": "",
+                       "escalation_note": body if kind == "escalation" else "", "validation_issues": [],
+                       "then_status": None, "generated_by": "llm", **fields.pop("payload", {})}
+            values = dict(
+                ai_run_id=run.id, organization_id=organization_id, environment=ticket.environment,
+                ticket_id=ticket_id, action_type=ACTION_TYPE.get(kind, kind), payload=payload, risk_level="low",
+                requires_approval=True, approval_status=status, proposal_type=kind,
+                approval_reasons=["A1:not_automated"], context_cursor_message_id=newest,
+                context_ticket_status=ticket.status, expires_at=utc_now() + timedelta(hours=72),
+            )
+            values.update(fields)
+            proposal = AISuggestedActionORM(**values)
+            db.add(proposal)
+            await db.commit()
+            return proposal.id
+
+    return await _seed()
+
+
+def seed_document(session_factory, organization_id: str, document_id: str, version_id: str) -> None:
+    """A live knowledge document whose active version is ``version_id`` — what a proposal's
+    citation must still point at to be executable (doc 30, ``evidence_changed``)."""
+    from app.models.knowledge import KnowledgeDocumentORM, KnowledgeDocumentVersionORM, KnowledgeSourceORM
+
+    async def _seed():
+        async with session_factory() as db:
+            source = KnowledgeSourceORM(organization_id=organization_id, name=f"src-{document_id}")
+            db.add(source)
+            await db.flush()
+            db.add(KnowledgeDocumentORM(id=document_id, organization_id=organization_id, source_id=source.id,
+                                        title="Export guide", content_type="text/plain", status="ingested",
+                                        active_version_id=version_id))
+            await db.flush()
+            db.add(KnowledgeDocumentVersionORM(id=version_id, organization_id=organization_id,
+                                               document_id=document_id, version_number=1, status="ingested",
+                                               content_type="text/plain"))
+            await db.commit()
+
+    asyncio.run(_seed())

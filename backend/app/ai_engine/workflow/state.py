@@ -203,6 +203,10 @@ class RunOutcome(TypedDict):
     evidence_refs: list[dict]                            # ids, versions, scores; never text
     context_cursor: str | None
     versions: dict[str, str]                             # graph, prompts, policy, model
+    # For finalize (P7, doc 29): staleness and expiry of the proposal; codes only, never text.
+    ticket_status: str | None
+    proposal_ttl_hours: int
+    validation_codes: list[str]
 
 
 class RunInput(TypedDict):

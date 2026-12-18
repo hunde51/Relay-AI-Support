@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,9 +52,11 @@ async def _assert_run_access(db: AsyncSession, run_id: str, current_user: dict) 
 async def list_tools(current_user: dict = Depends(require_portal_user)):
     from app.services.tool_service import TOOL_REGISTRY
 
+    from app.services.tool_service import AVAILABLE_TOOLS
+
     return [
         {"name": k, "type": v.get("type", "read"), "description": v.get("description", "")}
-        for k, v in TOOL_REGISTRY.items()
+        for k, v in TOOL_REGISTRY.items() if k in AVAILABLE_TOOLS
     ]
 
 
@@ -64,8 +67,13 @@ async def invoke_tool_api(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_RUN)),
 ):
-    from app.services.tool_service import invoke_tool
+    from app.services.tool_service import AVAILABLE_TOOLS, invoke_tool
 
+    # Doc 30 (D18): over HTTP the tool API only reads. People change tickets through the ticket
+    # endpoints (attributed to them); the AI changes them only through approved proposals.
+    if tool_name not in AVAILABLE_TOOLS:
+        raise HTTPException(status_code=404, detail={"code": "tool_not_available",
+                                                     "message": "This tool is not available over the API."})
     org_id = current_user["organization_id"]
     ai_run_id = payload.get("ai_run_id")
     ticket_id = payload.get("ticket_id")
@@ -115,6 +123,20 @@ async def run_ai(
                                              idempotency_key=key)
 
 
+def _run_v2_fields(run: AIRunORM) -> dict:
+    """Doc 29: additive run fields (null for v1 runs). The outcome record holds codes only."""
+    return {"trigger": run.trigger, "attempt": run.attempt, "error_code": run.error_code,
+            "graph_version": run.graph_version, "policy_version": run.policy_version,
+            "model_name": run.model_name, "outcome": run.outcome}
+
+
+def _proposal_fields(a: AISuggestedActionORM) -> dict:
+    """Doc 29: additive proposal fields (null or defaults for v1 proposals)."""
+    return {"proposal_type": a.proposal_type, "approval_reasons": a.approval_reasons, "expires_at": a.expires_at,
+            "revision": a.revision, "parent_id": a.parent_id, "superseded_by_id": a.superseded_by_id,
+            "decision_mode": a.decision_mode, "error_code": a.error_code}
+
+
 @router.get("/tickets/{ticket_id}/runs")
 async def list_runs(
     ticket_id: str,
@@ -122,7 +144,7 @@ async def list_runs(
     current_user: dict = Depends(require_portal_user),
 ):
     await _assert_ticket_org(db, ticket_id, current_user["organization_id"])
-    runs = await ai_service.get_runs_for_ticket(db, ticket_id)
+    runs = await ai_service.get_runs_for_ticket(db, ticket_id, current_user["organization_id"])
     result_list = []
     for r in runs:
         resp_result = await db.execute(
@@ -141,6 +163,7 @@ async def list_runs(
             "created_at": r.created_at,
             "response_body": response.body if response else None,
             "citations": response.citations if response else None,
+            **_run_v2_fields(r),
         })
     return result_list
 
@@ -169,6 +192,7 @@ async def get_run(
         "created_at": run.created_at,
         "response_body": response.body if response else None,
         "citations": response.citations if response else None,
+        **_run_v2_fields(run),
     }
 
 
@@ -230,7 +254,7 @@ async def get_steps(
     current_user: dict = Depends(require_portal_user),
 ):
     await _assert_run_access(db, run_id, current_user)
-    steps = await ai_service.get_run_steps(db, run_id)
+    steps = await ai_service.get_run_steps(db, run_id, current_user["organization_id"])
     return [
         {
             "id": s.id,
@@ -251,7 +275,7 @@ async def get_suggested_actions(
     current_user: dict = Depends(require_portal_user),
 ):
     await _assert_ticket_org(db, ticket_id, current_user["organization_id"])
-    actions = await ai_service.get_suggested_actions(db, ticket_id)
+    actions = await ai_service.get_suggested_actions(db, ticket_id, current_user["organization_id"])
     return [
         {
             "id": a.id,
@@ -264,6 +288,7 @@ async def get_suggested_actions(
             "approved_at": a.approved_at,
             "rejected_at": a.rejected_at,
             "created_at": a.created_at,
+            **_proposal_fields(a),
         }
         for a in actions
     ]
@@ -276,7 +301,7 @@ async def get_run_suggested_actions(
     current_user: dict = Depends(require_portal_user),
 ):
     await _assert_run_access(db, run_id, current_user)
-    actions = await ai_service.get_suggested_actions_for_run(db, run_id)
+    actions = await ai_service.get_suggested_actions_for_run(db, run_id, current_user["organization_id"])
     return [
         {
             "id": a.id,
@@ -292,63 +317,106 @@ async def get_run_suggested_actions(
             "rejected_by_user_id": a.rejected_by_user_id,
             "rejected_at": a.rejected_at,
             "created_at": a.created_at,
+            **_proposal_fields(a),
         }
         for a in actions
     ]
 
 
-async def _assert_action_org(db: AsyncSession, action_id: str, org_id: str) -> AISuggestedActionORM:
-    res = await db.execute(select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id))
-    act = res.scalar_one_or_none()
-    if not act:
-        raise HTTPException(status_code=404, detail="Action not found")
-    # Fail closed: the action's tenant (via its AI run, else its ticket) must be
-    # known AND equal the caller's. Ticket-less actions used to pass unchecked.
-    if await ai_service._get_action_org_id(db, act) != org_id:
-        raise HTTPException(status_code=404, detail="Action not found")
-    return act
+class ApproveBody(BaseModel):
+    execute: bool = False            # approve and execute in one transaction (doc 30)
+
+
+class RejectBody(BaseModel):
+    reason_code: str | None = None   # incorrect | incomplete | tone | policy | not_needed | other
+    comment: str | None = None
+
+
+class EditBody(BaseModel):
+    body: str
+
+
+def _idempotency_key(value: str | None) -> str | None:
+    value = (value or "").strip()
+    return value[:255] or None
 
 
 @router.post("/actions/{action_id}/approve")
 async def approve_action(
     action_id: str,
-    payload: dict | None = None,
+    payload: ApproveBody | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_ACTIONS_APPROVE)),
 ):
-    await _assert_action_org(db, action_id, current_user["organization_id"])
-    action = await ai_service.approve_action(db, action_id, current_user["user_id"])
-    if not action:
-        raise HTTPException(status_code=404, detail="Action not found or unauthorized")
-    return {"id": action.id, "approval_status": action.approval_status}
+    from app.services import ai_command_service as commands
+
+    out = await commands.approve(db, action_id, organization_id=current_user["organization_id"],
+                                 user_id=current_user["user_id"], execute=bool(payload and payload.execute),
+                                 idempotency_key=_idempotency_key(idempotency_key))
+    body = {"id": out.proposal.id, "approval_status": out.proposal.approval_status}
+    if out.result is not None:
+        body["result"] = out.result
+    return body
 
 
 @router.post("/actions/{action_id}/reject")
 async def reject_action(
     action_id: str,
-    payload: dict | None = None,
+    payload: RejectBody | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_ACTIONS_APPROVE)),
 ):
-    await _assert_action_org(db, action_id, current_user["organization_id"])
-    action = await ai_service.reject_action(db, action_id, current_user["user_id"])
-    if not action:
-        raise HTTPException(status_code=404, detail="Action not found or unauthorized")
-    return {"id": action.id, "approval_status": action.approval_status}
+    from app.services import ai_command_service as commands
+
+    out = await commands.reject(db, action_id, organization_id=current_user["organization_id"],
+                                user_id=current_user["user_id"], reason_code=payload.reason_code if payload else None,
+                                comment=payload.comment if payload else None)
+    return {"id": out.proposal.id, "approval_status": out.proposal.approval_status}
+
+
+@router.post("/actions/{action_id}/edit")
+async def edit_action(
+    action_id: str,
+    payload: EditBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_permission(Permission.AI_ACTIONS_APPROVE)),
+):
+    from app.services import ai_command_service as commands
+
+    out = await commands.edit(db, action_id, organization_id=current_user["organization_id"],
+                              user_id=current_user["user_id"], body=payload.body)
+    p = out.proposal
+    return {"id": p.id, "parent_id": p.parent_id, "revision": p.revision, "approval_status": p.approval_status,
+            "warnings": list(out.warnings)}
 
 
 @router.post("/actions/{action_id}/execute")
 async def execute_action(
     action_id: str,
     payload: dict | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_ACTIONS_APPROVE)),
 ):
-    await _assert_action_org(db, action_id, current_user["organization_id"])
-    result = await ai_service.execute_suggested_action(db, action_id, current_user["user_id"])
-    if result.get("error"):
-        raise HTTPException(status_code=400, detail=result["error"])
-    return result
+    from app.services import ai_command_service as commands
+
+    out = await commands.execute(db, action_id, organization_id=current_user["organization_id"],
+                                 user_id=current_user["user_id"], idempotency_key=_idempotency_key(idempotency_key))
+    return out.result
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(
+    run_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_permission(Permission.AI_RUN)),
+):
+    from app.services import ai_run_service
+
+    run = await ai_run_service.cancel(db, run_id, organization_id=current_user["organization_id"],
+                                      user_id=current_user["user_id"])
+    return ai_run_service.run_payload(run)
 
 
 @router.get("/tickets/{ticket_id}/audits")

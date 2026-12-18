@@ -252,6 +252,33 @@ async def enqueue_rerun(db: AsyncSession, run: AIRunORM) -> None:
         logger.warning("ai.run.rerun_failed", extra={"run_id": run.id}, exc_info=True)
 
 
+async def cancel(db: AsyncSession, run_id: str, *, organization_id: str, user_id: str | None) -> AIRunORM:
+    """``POST /ai/runs/{id}/cancel`` (doc 30, §19.9). A queued run is canceled; a running one too,
+    and its worker's finalize then finds the run no longer its own and keeps nothing. The quota
+    reservation is given back (D17)."""
+    from app.core.ticket_policy import TicketRuleError
+    from app.services.audit_service import record_audit
+
+    run = (await db.execute(select(AIRunORM).where(AIRunORM.id == run_id, AIRunORM.organization_id == organization_id)
+                            .with_for_update())).scalar_one_or_none()
+    if run is None:
+        await db.rollback()
+        raise TicketRuleError("ai_run_not_found", 404, message="The AI run does not exist.")
+    if run.status not in ACTIVE_STATUSES:
+        status = run.status
+        await db.rollback()
+        raise TicketRuleError("ai_run_not_active", 409, message="Only queued or running AI runs can be canceled.",
+                              status=status)
+    previous, now = run.status, utc_now()
+    run.status, run.canceled_at, run.completed_at, run.lease_expires_at = "canceled", now, now, None
+    run.error_code, run.rerun_requested = "canceled", False
+    await _release(db, run.id)
+    record_audit(db, organization_id=organization_id, actor_user_id=user_id, action="ai_run_cancel",
+                 resource_type="ai_run", resource_id=run.id, metadata={"ticket_id": run.ticket_id, "from": previous})
+    await db.commit()
+    return await db.get(AIRunORM, run_id, populate_existing=True)
+
+
 # ── Maintenance (every minute) ────────────────────────────────────────────────
 
 async def _release(db: AsyncSession, run_id: str) -> None:
@@ -332,6 +359,29 @@ async def run_maintenance(db: AsyncSession) -> dict:
     for run in lost:
         run.available_at = now
         to_dispatch.append(run.id)
+    await db.commit()
+
+    # 5. Proposals (doc 30, §19.6, §19.9): expire those past their lifetime; cancel those of
+    # closed tickets and of inactive organizations. Approval and execution check the same
+    # conditions themselves, so this only keeps the lists tidy.
+    from app.models.ai import AISuggestedActionORM
+    from app.models.ticket import TicketORM
+
+    undecided = AISuggestedActionORM.approval_status.in_(("pending", "approved"))
+    for reason, status, condition in (
+        ("expired", "expired", AISuggestedActionORM.expires_at <= now),
+        ("ticket_closed", "canceled", AISuggestedActionORM.ticket_id.in_(
+            select(TicketORM.id).where(TicketORM.status == "closed"))),
+        ("org_inactive", "canceled", AISuggestedActionORM.organization_id.in_(
+            select(OrganizationORM.id).where(OrganizationORM.status != "active"))),
+    ):
+        ids = (await db.execute(select(AISuggestedActionORM.id).where(undecided, condition)
+                                .limit(MAINTENANCE_BATCH))).scalars().all()
+        if ids:
+            await db.execute(update(AISuggestedActionORM).where(AISuggestedActionORM.id.in_(ids), undecided)
+                             .values(approval_status=status, error_code=reason)
+                             .execution_options(synchronize_session=False))
+        out[f"proposals_{reason}"] = len(ids)
     await db.commit()
 
     for run_id in dict.fromkeys(to_dispatch):

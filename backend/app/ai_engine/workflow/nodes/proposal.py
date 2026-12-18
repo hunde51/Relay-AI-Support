@@ -295,4 +295,7 @@ async def build_outcome(state, runtime) -> dict:
         "evidence_refs": refs,
         "context_cursor": state["ticket"].context_cursor,
         "versions": versions,
+        "ticket_status": state["ticket"].status,
+        "proposal_ttl_hours": policy.proposal_ttl_hours if policy else 72,
+        "validation_codes": [f"{i.severity}:{i.code}" for i in (state.get("validation") or Validation(passed=True)).issues],
     }}

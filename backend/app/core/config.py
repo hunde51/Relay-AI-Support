@@ -1,6 +1,7 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator, model_validator
 import os
+from typing import Literal
 import sys
 
 
@@ -112,6 +113,9 @@ class Settings(BaseSettings):
     AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY: int = 3
     # Optional LLM grounding check before automatic customer-visible actions (P10).
     AI_GROUNDING_CHECK: bool = False
+    # Which AI workflow runs (doc 29, D15): "v1" (the original graph, default) or "v2" (the
+    # rebuilt evidence → policy → proposal workflow). Switching back to v1 needs no migration.
+    AI_WORKFLOW_VERSION: Literal["v1", "v2"] = "v1"
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration

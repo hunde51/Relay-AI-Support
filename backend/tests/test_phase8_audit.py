@@ -21,6 +21,7 @@ async def test_approve_requires_role(client, session_factory):
         db.add(ticket)
         action = AISuggestedActionORM(
             ai_run_id="AIR-TEST",
+            organization_id=DEFAULT_ORG_ID,
             ticket_id="TID-1",
             action_type="resolve_ticket",
             payload={},

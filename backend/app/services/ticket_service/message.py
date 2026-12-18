@@ -34,17 +34,40 @@ async def add_message(
     """
     actor = actor or Actor.system()
     ticket = await load_locked(db, ticket_id, organization_id)
-    if ticket.status == tp.CLOSED:
+    fx = Effects(ticket.organization_id)
+    try:
+        msg, send_email = await add_message_tx(db, fx, ticket, data, actor, deliver=deliver)
+    except TicketRuleError:
         await db.rollback()
+        raise
+    await commit(db, fx, msg, ticket)
+
+    if send_email:
+        msg = await _deliver_email(db, ticket, msg)
+    return msg
+
+
+async def add_message_tx(
+    db: AsyncSession,
+    fx: Effects,
+    ticket,
+    data: MessageCreate,
+    actor: Actor,
+    *,
+    deliver: bool = True,
+) -> tuple[TicketMessageORM, bool]:
+    """The rules of ``add_message`` on a ticket the caller has locked; **does not commit**
+    (doc langgraph-all §18.6, used by the AI command service to apply several changes in one
+    transaction). Returns ``(message, needs_email)``: the caller emails it after its commit with
+    ``deliver_email``. Raises ``TicketRuleError``; the caller rolls back."""
+    if ticket.status == tp.CLOSED:
         raise TicketRuleError("ticket_closed", 409)
 
     sender = actor.sender_type
     internal = bool(data.is_internal)
     if internal and sender not in tp.INTERNAL_NOTE_SENDERS:
-        await db.rollback()
         raise TicketRuleError("internal_not_allowed", 422)
 
-    fx = Effects(ticket.organization_id)
     now = utc_now()
     msg = TicketMessageORM(
         ticket_id=ticket.id,
@@ -76,11 +99,12 @@ async def add_message(
         # receives AI steps, drafts or internal notes. Shape matches widget.js handleWSEvent.
         fx.widget(ticket.id, {"event": "ticket_message_added", "message_id": msg.id,
                               "sender_type": sender, "message": data.body})
-    await commit(db, fx, msg, ticket)
+    return msg, send_email
 
-    if send_email:
-        msg = await _deliver_email(db, ticket, msg)
-    return msg
+
+async def deliver_email(db: AsyncSession, ticket, msg: TicketMessageORM) -> TicketMessageORM:
+    """Email a reply committed by ``add_message_tx`` (after the caller's commit)."""
+    return await _deliver_email(db, ticket, msg)
 
 
 async def _deliver_email(db: AsyncSession, ticket, msg: TicketMessageORM) -> TicketMessageORM:

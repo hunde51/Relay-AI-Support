@@ -2,17 +2,12 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.core.rbac import Permission, has_permission
-from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, AuditLogORM, UserORM, TicketORM
+from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, TicketORM
 from app.ai_engine.graph import agent_graph
 from app.ai_engine.state import AgentState
 from app.repositories import ticket_repository
 from app.db.models import OrganizationSettingsORM
 from app.core.config import settings
-from app.core.ws_manager import manager
-from app.schemas.ticket import MessageCreate
-from app.services import ticket_service
-from app.core.ticket_policy import Actor
 
 import logging
 
@@ -130,13 +125,23 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
     from app.services.usage_service import record_ai_run as _record_ai_run
     ai_runs_active.inc()
 
-    initial_state = _build_initial_state(ticket, ai_run)
-    initial_state["db"] = db
-
     usage_org_id = ai_run.organization_id
     usage_environment = getattr(ticket, "environment", None) or "production"
     extra: dict = {}
     try:
+        if settings.AI_WORKFLOW_VERSION == "v2":
+            # Doc 29 (D15): the rebuilt workflow; it saves its outcome in one transaction.
+            from app.services.ai_workflow_runner import BILLABLE, run_v2
+
+            ai_run = await run_v2(db, ai_run, ticket)
+            ai_runs_total.labels(status="success").inc()
+            if ai_run.rerun_requested and ai_run.status in BILLABLE:
+                await ai_run_service.enqueue_rerun(db, ai_run)
+                await db.refresh(ai_run)
+            return ai_run_service.run_payload(ai_run, **extra)
+
+        initial_state = _build_initial_state(ticket, ai_run)
+        initial_state["db"] = db
         await agent_graph.ainvoke(initial_state)
         # persist_ai_run node already committed; refresh to get final state
         await db.refresh(ai_run)
@@ -180,6 +185,9 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
         if ai_run.status != "running" or ai_run.attempt != attempt:
             return ai_run_service.run_payload(ai_run)       # canceled or reaped meanwhile
         failed_tokens = (max(0, ai_run.prompt_tokens or 0), max(0, ai_run.completion_tokens or 0))
+        spent = getattr(e, "ai_usage", None)                # v2: tokens of the failed attempt
+        if spent is not None:
+            failed_tokens = (spent.input_tokens, spent.output_tokens)
         if allow_retry and retryable and attempt < ai_run.max_attempts:
             delay = ai_run_service.retry_delay(attempt)
             ai_run.status, ai_run.error, ai_run.error_code = "queued", safe_run_error(e), code
@@ -199,7 +207,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
                     db,
                     organization_id=usage_org_id,
                     ai_run_id=ai_run.id,
-                    model=ai_run.model_name,
+                    model=ai_run.model_name or (settings.LLM_MODEL if spent is not None else None),
                     prompt_tokens=failed_tokens[0],
                     completion_tokens=failed_tokens[1],
                     environment=usage_environment,
@@ -245,44 +253,51 @@ async def run_ai_on_ticket(
                                         idempotency_key=idempotency_key)
 
 
-async def get_runs_for_ticket(db: AsyncSession, ticket_id: str) -> list:
+async def get_runs_for_ticket(db: AsyncSession, ticket_id: str, organization_id: str | None = None) -> list:
+    # Doc 29: every AI query is scoped by organization when the caller knows it.
+    scope = (AIRunORM.organization_id == organization_id,) if organization_id else ()
     result = await db.execute(
         select(AIRunORM)
-        .where(AIRunORM.ticket_id == ticket_id)
+        .where(AIRunORM.ticket_id == ticket_id, *scope)
         .order_by(AIRunORM.created_at.desc())
     )
     return result.scalars().all()
 
 
-async def get_run_steps(db: AsyncSession, run_id: str) -> list:
+async def get_run_steps(db: AsyncSession, run_id: str, organization_id: str | None = None) -> list:
+    scope = (AIStepORM.organization_id == organization_id,) if organization_id else ()
     result = await db.execute(
         select(AIStepORM)
-        .where(AIStepORM.ai_run_id == run_id)
+        .where(AIStepORM.ai_run_id == run_id, *scope)
         .order_by(AIStepORM.created_at)
     )
     return result.scalars().all()
 
 
-async def get_suggested_actions(db: AsyncSession, ticket_id: str) -> list:
+async def get_suggested_actions(db: AsyncSession, ticket_id: str, organization_id: str | None = None) -> list:
+    scope = (AISuggestedActionORM.organization_id == organization_id,) if organization_id else ()
     result = await db.execute(
         select(AISuggestedActionORM)
-        .where(AISuggestedActionORM.ticket_id == ticket_id)
+        .where(AISuggestedActionORM.ticket_id == ticket_id, *scope)
         .order_by(AISuggestedActionORM.created_at.desc())
     )
     return result.scalars().all()
 
 
-async def get_suggested_actions_for_run(db: AsyncSession, run_id: str) -> list:
+async def get_suggested_actions_for_run(db: AsyncSession, run_id: str, organization_id: str | None = None) -> list:
+    scope = (AISuggestedActionORM.organization_id == organization_id,) if organization_id else ()
     result = await db.execute(
         select(AISuggestedActionORM)
-        .where(AISuggestedActionORM.ai_run_id == run_id)
+        .where(AISuggestedActionORM.ai_run_id == run_id, *scope)
         .order_by(AISuggestedActionORM.created_at.desc())
     )
     return result.scalars().all()
 
 
 async def _get_action_org_id(db: AsyncSession, action: AISuggestedActionORM) -> str | None:
-    """Load organisation_id from the action's ai_run or ticket."""
+    """The action's organization (doc 29: stored on the row; the run and ticket are fallbacks)."""
+    if getattr(action, "organization_id", None):
+        return action.organization_id
     if action.ai_run_id:
         r = await db.execute(select(AIRunORM).where(AIRunORM.id == action.ai_run_id))
         run = r.scalar_one_or_none()
@@ -292,279 +307,5 @@ async def _get_action_org_id(db: AsyncSession, action: AISuggestedActionORM) -> 
     return t.organization_id if t else None
 
 
-async def approve_action(db: AsyncSession, action_id: str, actor_user_id: str | None = None) -> AISuggestedActionORM | None:
-    result = await db.execute(
-        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
-    )
-    action = result.scalar_one_or_none()
-    if not action:
-        return None
-    if action.approval_status != "pending":
-        return None  # can only approve pending actions
-
-    if actor_user_id:
-        u = await db.execute(select(UserORM).where(UserORM.id == actor_user_id))
-        user = u.scalar_one_or_none()
-        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
-            return None
-
-    action.approval_status = "approved"
-    action.approved_by_user_id = actor_user_id
-    action.approved_at = _utc_now()
-    await db.flush()
-
-    org_id = await _get_action_org_id(db, action)
-    audit = AuditLogORM(
-        organization_id=org_id,
-        actor_type="user",
-        actor_user_id=actor_user_id,
-        action="approve",
-        resource_type="ai_suggested_action",
-        resource_id=action.id,
-        metadata_json={
-            "action_type": action.action_type,
-            "ticket_id": action.ticket_id,
-            "ai_run_id": action.ai_run_id,
-        },
-    )
-    db.add(audit)
-    await db.commit()
-    await db.refresh(action)
-
-    await manager.broadcast_ticket(org_id or "", {
-        "event": "ai_action_approved",
-        "ticket_id": action.ticket_id,
-        "action_id": action.id,
-        "approval_status": action.approval_status,
-    })
-    return action
-
-
-async def reject_action(db: AsyncSession, action_id: str, actor_user_id: str | None = None) -> AISuggestedActionORM | None:
-    result = await db.execute(
-        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
-    )
-    action = result.scalar_one_or_none()
-    if not action:
-        return None
-    if action.approval_status != "pending":
-        return None  # can only reject pending actions
-
-    if actor_user_id:
-        u = await db.execute(select(UserORM).where(UserORM.id == actor_user_id))
-        user = u.scalar_one_or_none()
-        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
-            return None
-
-    action.approval_status = "rejected"
-    action.rejected_by_user_id = actor_user_id
-    action.rejected_at = _utc_now()
-    await db.flush()
-
-    org_id = await _get_action_org_id(db, action)
-    audit = AuditLogORM(
-        organization_id=org_id,
-        actor_type="user",
-        actor_user_id=actor_user_id,
-        action="reject",
-        resource_type="ai_suggested_action",
-        resource_id=action.id,
-        metadata_json={
-            "action_type": action.action_type,
-            "ticket_id": action.ticket_id,
-            "ai_run_id": action.ai_run_id,
-        },
-    )
-    db.add(audit)
-    await db.commit()
-    await db.refresh(action)
-
-    await manager.broadcast_ticket(org_id or "", {
-        "event": "ai_action_rejected",
-        "ticket_id": action.ticket_id,
-        "action_id": action.id,
-        "approval_status": action.approval_status,
-    })
-    return action
-
-
-async def _refuse(db: AsyncSession, error: str) -> dict:
-    """Release the action's row lock and return the error."""
-    await db.rollback()
-    return {"error": error}
-
-
-async def execute_suggested_action(db: AsyncSession, action_id: str, executor_user_id: str | None = None) -> dict:
-    """Execute an AI suggested action at most once (doc langgraph-all F-26, interim until P8).
-
-    The action row is locked and moved to ``executing`` in its own commit *before* any ticket
-    change, so a concurrent request sees ``executing`` and stops. On failure the previous status
-    is restored. ``approved_by_user_id`` / ``approved_at`` keep the approver; the executor is
-    recorded in the audit rows (F-33).
-    """
-    result = await db.execute(
-        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
-    )
-    action = result.scalar_one_or_none()
-    if not action:
-        return await _refuse(db, "Action not found")
-
-    if action.approval_status == "rejected":
-        return await _refuse(db, "Action was rejected and cannot be executed")
-    if action.approval_status == "executed":
-        return await _refuse(db, "Action has already been executed")
-    if action.approval_status == "executing":
-        return await _refuse(db, "Action is already being executed")
-    if action.requires_approval and action.approval_status != "approved":
-        return await _refuse(db, "Action not approved")
-    if action.approval_status not in ("pending", "approved"):
-        return await _refuse(db, f"Action in state '{action.approval_status}' cannot be executed")
-
-    if executor_user_id:
-        u = await db.execute(select(UserORM).where(UserORM.id == executor_user_id))
-        user = u.scalar_one_or_none()
-        if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
-            return await _refuse(db, "unauthorized")
-
-    org_id = await _get_action_org_id(db, action)
-    ticket_id = action.ticket_id
-    action_type, ai_run_id, prior_status = action.action_type, action.ai_run_id, action.approval_status
-
-    # Re-verify ticket ownership at execution time — prevents stale/corrupt
-    # action records from mutating a ticket that belongs to a different org.
-    if ticket_id and org_id:
-        t_check = await db.get(TicketORM, ticket_id)
-        if not t_check or t_check.organization_id != org_id:
-            return await _refuse(db, "Ticket ownership mismatch — action cannot be executed")
-
-    audit_meta = {"action_type": action_type, "ticket_id": ticket_id, "ai_run_id": ai_run_id}
-    db.add(AuditLogORM(
-        organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
-        action="execute_attempt", resource_type="ai_suggested_action", resource_id=action_id,
-        metadata_json=dict(audit_meta),
-    ))
-    # Claim: committed before any side effect, releases the row lock.
-    action.approval_status = "executing"
-    await db.commit()
-
-    try:
-        res = await _perform_action(db, action, executor_user_id)
-
-        action = await db.get(AISuggestedActionORM, action_id, populate_existing=True)
-        action.approval_status = "executed"
-        db.add(AuditLogORM(
-            organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
-            action="execute", resource_type="ai_suggested_action", resource_id=action_id,
-            metadata_json={**audit_meta, "result": res},
-        ))
-        await db.commit()
-
-        await manager.broadcast_ticket(org_id or "", {
-            "event": "ai_action_executed",
-            "ticket_id": ticket_id,
-            "action_id": action_id,
-            "approval_status": "executed",
-        })
-        return res
-    except Exception as e:
-        await db.rollback()
-        # Give the action back its previous status so it can be retried or rejected.
-        action = await db.get(AISuggestedActionORM, action_id, populate_existing=True)
-        if action is not None and action.approval_status == "executing":
-            action.approval_status = prior_status
-        db.add(AuditLogORM(
-            organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
-            action="execute_failed", resource_type="ai_suggested_action", resource_id=action_id,
-            metadata_json={**audit_meta, "error": str(e)},
-        ))
-        await db.commit()
-        return {"error": str(e)}
-
-
-AGENT_ACTION_TO_TOOL = {
-    "resolve": "resolve_ticket",
-    "draft_only": "send_customer_reply",
-    "ask_customer": "send_customer_reply",
-}
-
-
-async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, executor_user_id: str | None = None) -> dict:
-    """Execute the real action, then return a result dict."""
-    action_type = action.action_type
-    payload = action.payload or {}
-    ticket_id = action.ticket_id
-    # Graph-created actions keep the text in payload["response"]; actions created through the
-    # tool API (doc langgraph-all F-01: now always pending) keep it in payload["arguments"].
-    arguments = payload.get("arguments") or {}
-    response_text = payload.get("response") or arguments.get("body") or arguments.get("draft") or ""
-    citations = payload.get("citations", [])
-
-    # Map agent decision names to tool names
-    tool_name = AGENT_ACTION_TO_TOOL.get(action_type, action_type)
-    # doc 14: AI-originated changes are recorded with actor "ai" and go through
-    # the same ticket rules as the portal (state machine, closed tickets, …).
-    actor = Actor.ai(action_id=action.id, approved_by=executor_user_id)
-
-    # ── Resolve ticket ─────────────────────────────────────────────────────
-    if tool_name == "resolve_ticket":
-        ticket = await ticket_service.resolve_ticket(db, ticket_id, actor=actor)
-        if not ticket:
-            raise ValueError("Ticket not found")
-        if response_text:
-            await ticket_service.add_message(
-                db, ticket_id,
-                MessageCreate(body=response_text, is_internal=False),
-                actor=actor,
-            )
-        return {"ticket_id": ticket_id, "status": "resolved", "action": "resolve"}
-
-    # ── Send customer reply (draft_only / ask_customer) ────────────────────
-    if tool_name == "send_customer_reply":
-        msg = await ticket_service.add_message(
-            db, ticket_id,
-            MessageCreate(body=response_text, is_internal=False),
-            actor=actor,
-        )
-        result = {"ticket_id": ticket_id, "message_id": msg.id, "is_internal": False, "action": action_type}
-        if citations:
-            result["citations"] = citations
-        return result
-
-    # ── Escalate ───────────────────────────────────────────────────────────
-    if tool_name == "escalate":
-        ticket = await ticket_service.escalate_ticket(db, ticket_id, actor=actor)
-        if not ticket:
-            raise ValueError("Ticket not found")
-        escalation_note = payload.get("escalation_note", "")
-        if escalation_note:
-            await ticket_service.add_message(
-                db, ticket_id,
-                MessageCreate(body=escalation_note, is_internal=True),
-                actor=actor,
-            )
-        return {"ticket_id": ticket_id, "status": "in_progress", "action": "escalate"}
-
-    # ── add_internal_note (direct, no tool mapping) ────────────────────────
-    if action_type == "add_internal_note":
-        msg = await ticket_service.add_message(
-            db, ticket_id,
-            MessageCreate(body=response_text, is_internal=True),
-            actor=actor,
-        )
-        return {"ticket_id": ticket_id, "message_id": msg.id, "is_internal": True, "action": "add_internal_note"}
-
-    # ── no_action / noop ───────────────────────────────────────────────────
-    if action_type in ("no_action", "noop"):
-        return {"action": "no_action", "skipped": True}
-
-    # ── Fallback: delegate to tool_service ─────────────────────────────────
-    from app.services.tool_service import invoke_tool
-
-    arguments = payload.get("arguments") or {}
-    res = await invoke_tool(
-        db, action.ai_run_id, ticket_id, tool_name,
-        arguments=arguments,
-        requester_user_id=executor_user_id,
-        force_execute=True,
-    )
-    return {"action": action_type, "result": res}
+# Doc 30 (P8): approving, rejecting, editing and executing AI proposals moved to
+# ``app.services.ai_command_service`` — the only code that applies a proposal to a ticket.
