@@ -30,8 +30,6 @@ logger = logging.getLogger(__name__)
 ACTIVE_STATUSES = ("open", "in_progress", "waiting_on_customer")
 HISTORY_DAYS = 90
 PROPOSAL_TYPES = ("customer_reply", "clarifying_question", "internal_note", "escalation", "no_action")
-# Until P5 introduces core/ai_policy.POLICY_VERSION, policies read here are unversioned.
-UNVERSIONED_POLICY = "unversioned"
 RETRIEVAL_RETRY_DELAY_SECONDS = 0.5
 
 
@@ -171,13 +169,16 @@ class DbPolicyConfigPort:
             ttl = min(720, max(1, int(extra.get("proposal_ttl_hours", 72))))
         except (TypeError, ValueError):
             ttl = 72
+        from app.core.ai_policy import POLICY_VERSION
+
         return OrgAIPolicy(
-            policy_version=UNVERSIONED_POLICY,
+            policy_version=POLICY_VERSION,
             org_status=org_status or "closed",                 # unknown organization: treat as closed
             ai_enabled=bool(row.ai_enabled) if row else True,
             auto_execute_enabled=bool(row.auto_resolve_enabled) if row else False,
             approval_threshold=parse_threshold(row.human_approval_threshold if row else "0.85"),
             auto_allowed_types=allowed,
+            auto_resolve_after_reply=extra.get("auto_resolve_after_reply") is True,
             proposal_ttl_hours=ttl,
         )
 

@@ -28,17 +28,10 @@ async def load_context(state, runtime) -> dict:
 
 
 def decide_eligibility(ticket: TicketSnapshot, policy: OrgAIPolicy, trigger: str) -> Eligibility:
-    """Pure (§12.2). The first failing rule is the reason."""
-    if policy.org_status != "active":
-        return Eligibility(eligible=False, reason="org_inactive")
-    if not policy.ai_enabled:
-        return Eligibility(eligible=False, reason="ai_disabled")
-    if ticket.status == "closed":
-        return Eligibility(eligible=False, reason="ticket_closed")
-    if trigger != MANUAL_TRIGGER and (not ticket.turns or ticket.turns[-1].role != "customer"):
-        # An automatic run answers a customer; if an agent replied last there is nothing to do.
-        return Eligibility(eligible=False, reason="no_customer_message")
-    return Eligibility(eligible=True)
+    """Pure (§12.2); the rules live in ``core.ai_policy.eligibility`` (doc 27)."""
+    from app.core.ai_policy import eligibility
+
+    return eligibility(ticket, policy, trigger)
 
 
 @instrumented("check_eligibility", summarize=lambda u: {"eligible": u["eligibility"].eligible,

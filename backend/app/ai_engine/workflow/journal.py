@@ -26,7 +26,7 @@ STEP_NAMES = (
     "downgrade_to_handoff", "decide_approval", "build_outcome",
 )
 STEP_STATUSES = ("completed", "degraded", "failed")
-_CODE = re.compile(r"^[a-z0-9_:.\-]{1,64}$")
+_CODE = re.compile(r"^[A-Za-z0-9_:.\-]{1,64}$")   # codes only: no spaces, no sentences
 
 
 class WriterViolation(RuntimeError):

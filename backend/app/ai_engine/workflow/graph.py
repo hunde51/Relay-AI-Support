@@ -13,7 +13,7 @@ from app.ai_engine.workflow import routing as r
 from app.ai_engine.workflow.context import WorkflowContext
 from app.ai_engine.workflow.state import RunInput, WorkflowOutput, WorkflowState
 
-GRAPH_VERSION = "2.0.0-p4"
+GRAPH_VERSION = "2.0.0-p5"
 NODE_TIMEOUT_SECONDS = 150          # hard cap per node attempt; inner timeouts are shorter (§11.3)
 RECURSION_LIMIT = 25
 

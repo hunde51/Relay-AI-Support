@@ -27,8 +27,42 @@ class WorkspacePatch(BaseModel):
 
 class AIPatch(BaseModel):
     ai_enabled: Optional[bool] = None
+    # Doc 27: "auto_resolve_enabled" is the organization's opt-in to automatic execution of AI
+    # proposals (D9); which proposal types may run automatically is auto_allowed_types.
     auto_resolve_enabled: Optional[bool] = None
     human_approval_threshold: Optional[str] = None
+    # Doc 27: validated by core.ai_policy.OrgAIPolicySettings, stored in settings["ai_policy"].
+    auto_allowed_types: Optional[list[str]] = None
+    auto_resolve_after_reply: Optional[bool] = None
+    auto_trigger_channels: Optional[list[str]] = None
+    proposal_ttl_hours: Optional[int] = None
+
+
+AI_COLUMN_FIELDS = ("ai_enabled", "auto_resolve_enabled", "human_approval_threshold")
+AI_POLICY_FIELDS = ("auto_allowed_types", "auto_resolve_after_reply", "auto_trigger_channels", "proposal_ttl_hours")
+
+
+def _stored_ai_policy(s) -> dict:
+    """The organization's ``settings["ai_policy"]`` as valid values: anything invalid stored before
+    doc 27 falls back to its default, field by field (never to something looser)."""
+    from pydantic import ValidationError
+
+    from app.core.ai_policy import OrgAIPolicySettings
+
+    stored = ((s.settings or {}).get("ai_policy") or {}) if s is not None else {}
+    values = OrgAIPolicySettings().model_dump()
+    for name in AI_POLICY_FIELDS:
+        if name in stored:
+            try:
+                values[name] = getattr(OrgAIPolicySettings(**{name: stored[name]}), name)
+            except ValidationError:
+                pass
+    return values
+
+
+def _ai_payload(s) -> dict:
+    return {"ai_enabled": s.ai_enabled, "auto_resolve_enabled": s.auto_resolve_enabled,
+            "human_approval_threshold": s.human_approval_threshold, **_stored_ai_policy(s)}
 
 
 class PlanLimitPatch(BaseModel):
@@ -126,11 +160,7 @@ async def get_ai_settings(
     current_user: dict = Depends(require_portal_user),
 ):
     s = await _get_ai_settings(db, current_user["organization_id"])
-    return {
-        "ai_enabled": s.ai_enabled,
-        "auto_resolve_enabled": s.auto_resolve_enabled,
-        "human_approval_threshold": s.human_approval_threshold,
-    }
+    return _ai_payload(s)
 
 
 # Doc langgraph-all F-30: the approval threshold is a number in this range, stored as text.
@@ -168,21 +198,42 @@ async def patch_ai_settings(
         values["human_approval_threshold"] = canonical
     s = await _get_ai_settings(db, current_user["organization_id"])
     changes = {}
-    for field, value in values.items():
-        if getattr(s, field) != value:
-            changes[field] = {"from": getattr(s, field), "to": value}
-        setattr(s, field, value)
+    for field in AI_COLUMN_FIELDS:
+        if field in values:
+            if getattr(s, field) != values[field]:
+                changes[field] = {"from": getattr(s, field), "to": values[field]}
+            setattr(s, field, values[field])
+    policy_updates = {k: values[k] for k in AI_POLICY_FIELDS if k in values}
+    if policy_updates:
+        from pydantic import ValidationError
+
+        from app.core.ai_policy import OrgAIPolicySettings
+        from app.core.config import settings as app_settings
+
+        current = _stored_ai_policy(s)
+        try:
+            validated = OrgAIPolicySettings(**{**current, **policy_updates})
+        except ValidationError as exc:
+            errors = {str(e["loc"][0]): e["msg"] for e in exc.errors()}
+            await db.rollback()
+            raise api_error(request, 422, "invalid_ai_policy", "The AI policy settings are not valid.", errors)
+        if "customer_reply" in validated.auto_allowed_types and not app_settings.AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF:
+            # D9: automatic customer replies need the evaluation sign-off (phase P9) first.
+            message = "Automatic customer replies are not available yet."
+            await db.rollback()
+            raise api_error(request, 422, "auto_type_not_available", message, {"auto_allowed_types": message})
+        new = validated.model_dump()
+        for field in AI_POLICY_FIELDS:
+            if new[field] != current[field]:
+                changes[field] = {"from": current[field], "to": new[field]}
+        s.settings = {**(s.settings or {}), "ai_policy": new}     # a new dict, so the change is saved
     if changes:
         record_audit(db, organization_id=current_user["organization_id"], actor_user_id=current_user["user_id"],
                      action="ai_settings_update", resource_type="organization_settings",
                      resource_id=current_user["organization_id"], metadata={"changes": changes})
     await db.commit()
     await db.refresh(s)
-    return {
-        "ai_enabled": s.ai_enabled,
-        "auto_resolve_enabled": s.auto_resolve_enabled,
-        "human_approval_threshold": s.human_approval_threshold,
-    }
+    return _ai_payload(s)
 
 
 @router.get("/notifications")

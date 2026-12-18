@@ -1,7 +1,8 @@
 """Workflow nodes (docs/recovery/langgraph-all.md §12).
 
 P3 shipped the topology with placeholder nodes; each is replaced by the phase named below
-(P4 done: load_context, check_eligibility, analyze_ticket, retrieve_evidence).
+(P4 done: load_context, check_eligibility, analyze_ticket, retrieve_evidence;
+P5 done: apply_policy, decide_approval).
 A placeholder raises if the graph is ever invoked before then — the v2 workflow is not used by
 production until the P7 cut-over.
 """
@@ -38,13 +39,13 @@ def _placeholder(name: str):
 from app.ai_engine.workflow.nodes.analyze import analyze_ticket  # noqa: E402
 from app.ai_engine.workflow.nodes.context_nodes import check_eligibility, load_context  # noqa: E402
 from app.ai_engine.workflow.nodes.retrieve import retrieve_evidence  # noqa: E402
+# P5 (doc 27): deterministic policy.
+from app.ai_engine.workflow.nodes.policy import apply_policy, decide_approval  # noqa: E402
 
 # Placeholders until their phase.
-apply_policy = _placeholder("apply_policy")
 generate_proposal = _placeholder("generate_proposal")
 validate_proposal = _placeholder("validate_proposal")
 repair_proposal = _placeholder("repair_proposal")
 verify_grounding = _placeholder("verify_grounding")
 downgrade_to_handoff = _placeholder("downgrade_to_handoff")
-decide_approval = _placeholder("decide_approval")
 build_outcome = _placeholder("build_outcome")

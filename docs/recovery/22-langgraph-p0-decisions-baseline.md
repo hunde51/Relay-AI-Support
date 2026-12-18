@@ -27,12 +27,12 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | D1 | Orchestrator | Keep LangGraph 1.2.2 | **Approved** (owner go-ahead for P3, 2026-12-18) | P3 |
 | D2 | Checkpointing and human-in-the-loop | No checkpointer, no `interrupt()`; approvals in the database | Proposed | P7 |
 | D3 | Where persistence happens | Side-effect-free graph; one finalize transaction in a service | **Approved** (owner go-ahead for P3, 2026-12-18) | P3 |
-| D4 | Routing | Deterministic `core/ai_policy.py`; LLM signals only add caution | Proposed | P5 |
+| D4 | Routing | Deterministic `core/ai_policy.py`; LLM signals only add caution | **Approved** (owner go-ahead for P5, 2026-12-18) | P5 |
 | D5 | LLM calls per run | 2 (+≤1 repair, optional grounding check) | **Approved** (owner go-ahead for P4, 2026-12-18) | P4 |
 | D6 | Proposal storage | Evolve `ai_suggested_actions` in place; keep existing status values | Proposed | P7 |
 | D7 | Staleness | Message cursor + ticket status + cited document version | Proposed | P7 |
 | D8 | Execution | One transaction via non-committing ticket-service primitives | Proposed | P8 |
-| D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | Proposed | P10 |
+| D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | **Approved** (owner go-ahead for P5, 2026-12-18) | P10 |
 | D10 | Edited proposals | Sent as the editing agent with `ai_assisted` metadata | Proposed | P8 |
 | D11 | Widget | Receives only customer-visible messages, no AI steps | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
 | D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Owner decision** | P11 |

@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     AI_MAX_QUEUE_AGE_SECONDS: int = 900
     # A queued run not picked up after this long is sent to the broker again.
     AI_DISPATCH_AFTER_SECONDS: int = 120
+    # Automatic execution of AI proposals (doc 27, D9). Platform kill switch: off until P10.
+    AI_AUTO_EXECUTION_ENABLED: bool = False
+    # Automatic customer replies need the P9 evaluation sign-off first; until then organizations
+    # cannot enable them (PATCH /settings/ai refuses "customer_reply").
+    AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF: bool = False
+    AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY: int = 3
+    # Optional LLM grounding check before automatic customer-visible actions (P10).
+    AI_GROUNDING_CHECK: bool = False
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration

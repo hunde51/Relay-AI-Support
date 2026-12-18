@@ -81,6 +81,7 @@ class OrgAIPolicy(Frozen):
     auto_execute_enabled: bool                           # organization_settings.auto_resolve_enabled
     approval_threshold: float = Field(ge=0.80, le=1.00)
     auto_allowed_types: frozenset[ProposalType] = frozenset()
+    auto_resolve_after_reply: bool = False
     proposal_ttl_hours: int = Field(default=72, ge=1, le=720)
 
 

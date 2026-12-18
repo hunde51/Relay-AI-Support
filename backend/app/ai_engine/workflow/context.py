@@ -54,6 +54,7 @@ class WorkflowSettings:
     knowledge_score_threshold: float = 0.63
     knowledge_strong_score: float = 0.70                 # placeholder until P9 calibration
     run_max_total_tokens: int = 40_000
+    grounding_check: bool = False                        # AI_GROUNDING_CHECK (P10)
 
 
 class TicketContextPort(Protocol):
@@ -115,6 +116,7 @@ def default_settings(model: str | None = None) -> WorkflowSettings:
         model=model or settings.LLM_MODEL,
         knowledge_score_threshold=float(settings.KNOWLEDGE_SCORE_THRESHOLD),
         knowledge_strong_score=float(settings.KNOWLEDGE_STRONG_SCORE),
+        grounding_check=bool(settings.AI_GROUNDING_CHECK),
     )
 
 
