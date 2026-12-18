@@ -453,7 +453,7 @@ def test_placeholder_nodes_refuse_to_run():
     from app.ai_engine.workflow import nodes
     from app.ai_engine.workflow.nodes import NotYetImplemented
 
-    for name in ("generate_proposal", "validate_proposal", "build_outcome"):   # P6 still to come
+    for name in ("verify_grounding",):                                      # P10 still to come
         with pytest.raises(NotYetImplemented):
             run(getattr(nodes, name)(dict(STATE), Runtime(make_context())))
 

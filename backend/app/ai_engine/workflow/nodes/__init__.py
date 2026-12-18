@@ -2,7 +2,8 @@
 
 P3 shipped the topology with placeholder nodes; each is replaced by the phase named below
 (P4 done: load_context, check_eligibility, analyze_ticket, retrieve_evidence;
-P5 done: apply_policy, decide_approval).
+P5 done: apply_policy, decide_approval; P6 done: generate_proposal,
+validate_proposal, repair_proposal, downgrade_to_handoff, build_outcome. verify_grounding is P10).
 A placeholder raises if the graph is ever invoked before then — the v2 workflow is not used by
 production until the P7 cut-over.
 """
@@ -42,10 +43,10 @@ from app.ai_engine.workflow.nodes.retrieve import retrieve_evidence  # noqa: E40
 # P5 (doc 27): deterministic policy.
 from app.ai_engine.workflow.nodes.policy import apply_policy, decide_approval  # noqa: E402
 
-# Placeholders until their phase.
-generate_proposal = _placeholder("generate_proposal")
-validate_proposal = _placeholder("validate_proposal")
-repair_proposal = _placeholder("repair_proposal")
+# P6 (doc 28): proposal generation, validation, repair, template handoff and the outcome.
+from app.ai_engine.workflow.nodes.proposal import (  # noqa: E402
+    build_outcome, downgrade_to_handoff, generate_proposal, repair_proposal, validate_proposal,
+)
+
+# Placeholder until its phase.
 verify_grounding = _placeholder("verify_grounding")
-downgrade_to_handoff = _placeholder("downgrade_to_handoff")
-build_outcome = _placeholder("build_outcome")

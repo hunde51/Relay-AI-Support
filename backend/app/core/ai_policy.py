@@ -195,7 +195,12 @@ def decide_approval(
     *,
     grounding_check: bool = False,
 ) -> ApprovalDecision:
-    """Approval is required if any of A1–A7 holds (or validation did not pass)."""
+    """Approval is required if any of A1–A7 holds (or validation did not pass).
+
+    The rules judge the type that was actually drafted: when a draft was downgraded to a template
+    handoff (doc 28), that is an internal note or escalation, not the planned reply."""
+    if draft is not None and draft.proposal_type != plan.proposal_type:
+        plan = plan.model_copy(update={"proposal_type": draft.proposal_type})
     if plan.proposal_type == "no_action":
         return ApprovalDecision(approval_required=False, confidence=i.analysis.confidence if i.analysis else 0.0,
                                 reasons=("no_action",))
