@@ -468,7 +468,11 @@ async def invoke_tool(
     confidence: float | None = None,
     force_execute: bool = False,
 ) -> dict:
-    """Persist a tool call, execute the handler, update the call record, and stream events."""
+    """Persist a tool call, execute the handler, update the call record, and stream events.
+
+    ``confidence`` is accepted for compatibility and ignored: it never authorizes a controlled
+    tool (doc langgraph-all F-01).
+    """
     arguments = arguments or {}
     entry = TOOL_REGISTRY.get(tool_name)
     if not entry:
@@ -512,21 +516,10 @@ async def invoke_tool(
     tool_type = entry.get("type", "read")
 
     if tool_type == "controlled":
-        org_settings = None
-        if run_org_id:
-            result = await db.execute(
-                select(OrganizationSettingsORM).where(OrganizationSettingsORM.organization_id == run_org_id)
-            )
-            org_settings = result.scalar_one_or_none()
-
-        auto_resolve = bool(org_settings.ai_enabled) if org_settings else False
-        threshold = float(org_settings.human_approval_threshold) if (org_settings and org_settings.human_approval_threshold) else 0.85
-
-        should_execute = False
-        if auto_resolve and confidence is not None and confidence >= threshold:
-            should_execute = True
-
-        if not should_execute and not force_execute:
+        # Doc langgraph-all F-01 / D18: a controlled tool never executes from a caller's request,
+        # whatever ``confidence`` it sends. It becomes a pending action that needs approval
+        # (ai:approve). Only the approved-action executor passes force_execute.
+        if not force_execute:
             action = AISuggestedActionORM(
                 ai_run_id=ai_run_id,
                 ticket_id=ticket_id or "",

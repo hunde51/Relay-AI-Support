@@ -32,9 +32,16 @@ class Effects:
     organization_id: str | None = None
     broadcasts: list[dict] = field(default_factory=list)
     deliveries: list[str] = field(default_factory=list)
+    # (ticket_id, event) pairs for the ticket's widget sockets: customer-visible messages only.
+    widget_events: list[tuple[str, dict]] = field(default_factory=list)
 
     def broadcast(self, data: dict) -> None:
         self.broadcasts.append(data)
+
+    def widget(self, ticket_id: str, data: dict) -> None:
+        """Queue an event for the end customer's widget (doc langgraph-all D11). Callers must
+        only pass customer-visible content."""
+        self.widget_events.append((ticket_id, data))
 
     async def webhook(
         self,
@@ -62,6 +69,14 @@ class Effects:
                     await manager.broadcast_ticket(self.organization_id, data)
                 except Exception:
                     logger.warning("Ticket broadcast failed: %s", data.get("event"), exc_info=True)
+        if self.widget_events and self.organization_id:
+            from app.core.ws_manager import manager
+
+            for ticket_id, data in self.widget_events:
+                try:
+                    await manager.stream_widget_event(self.organization_id, ticket_id, data)
+                except Exception:
+                    logger.warning("Widget event failed: %s", data.get("event"), exc_info=True)
         if self.deliveries:
             from app.services.webhook_service import dispatch_deliveries
 

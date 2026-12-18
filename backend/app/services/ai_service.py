@@ -62,13 +62,16 @@ def _build_initial_state(ticket, ai_run) -> AgentState:
     return {
         # Required inputs
         "ticket_id": ticket.id,
-        "organization_id": ticket.organization_id or "",
+        # The run is authoritative for the tenant (doc langgraph-all I1); the ticket was
+        # loaded scoped by it in process_ai_run.
+        "organization_id": ai_run.organization_id or "",
         "environment": getattr(ticket, "environment", None) or "production",
         "ai_run_id": ai_run.id,
         "db": None,  # injected per execution path
         # Ticket fields (refreshed by load_ticket_context node)
         "title": ticket.title,
         "message": ticket.message,
+        "latest_customer_message": "",
         "category": ticket.category,
         "priority": ticket.priority,
         "customer_id": ticket.customer_id,
@@ -107,7 +110,8 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str) -> dict:
     if not ai_run:
         return {"error": "AI run not found"}
 
-    ticket = await ticket_repository.get_by_id(db, ai_run.ticket_id)
+    # Scoped by the run's organization: a run can never load another tenant's ticket (F-03).
+    ticket = await ticket_repository.get_by_id_scoped(db, ai_run.ticket_id, ai_run.organization_id or "")
     if not ticket:
         ai_run.status = "failed"
         ai_run.error = "Ticket not found"
@@ -341,7 +345,9 @@ async def _get_action_org_id(db: AsyncSession, action: AISuggestedActionORM) -> 
 
 
 async def approve_action(db: AsyncSession, action_id: str, actor_user_id: str | None = None) -> AISuggestedActionORM | None:
-    result = await db.execute(select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id))
+    result = await db.execute(
+        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
+    )
     action = result.scalar_one_or_none()
     if not action:
         return None
@@ -387,7 +393,9 @@ async def approve_action(db: AsyncSession, action_id: str, actor_user_id: str | 
 
 
 async def reject_action(db: AsyncSession, action_id: str, actor_user_id: str | None = None) -> AISuggestedActionORM | None:
-    result = await db.execute(select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id))
+    result = await db.execute(
+        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
+    )
     action = result.scalar_one_or_none()
     if not action:
         return None
@@ -432,104 +440,95 @@ async def reject_action(db: AsyncSession, action_id: str, actor_user_id: str | N
     return action
 
 
+async def _refuse(db: AsyncSession, error: str) -> dict:
+    """Release the action's row lock and return the error."""
+    await db.rollback()
+    return {"error": error}
+
+
 async def execute_suggested_action(db: AsyncSession, action_id: str, executor_user_id: str | None = None) -> dict:
-    result = await db.execute(select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id))
+    """Execute an AI suggested action at most once (doc langgraph-all F-26, interim until P8).
+
+    The action row is locked and moved to ``executing`` in its own commit *before* any ticket
+    change, so a concurrent request sees ``executing`` and stops. On failure the previous status
+    is restored. ``approved_by_user_id`` / ``approved_at`` keep the approver; the executor is
+    recorded in the audit rows (F-33).
+    """
+    result = await db.execute(
+        select(AISuggestedActionORM).where(AISuggestedActionORM.id == action_id).with_for_update()
+    )
     action = result.scalar_one_or_none()
     if not action:
-        return {"error": "Action not found"}
+        return await _refuse(db, "Action not found")
 
     if action.approval_status == "rejected":
-        return {"error": "Action was rejected and cannot be executed"}
+        return await _refuse(db, "Action was rejected and cannot be executed")
     if action.approval_status == "executed":
-        return {"error": "Action has already been executed"}
+        return await _refuse(db, "Action has already been executed")
+    if action.approval_status == "executing":
+        return await _refuse(db, "Action is already being executed")
     if action.requires_approval and action.approval_status != "approved":
-        return {"error": "Action not approved"}
+        return await _refuse(db, "Action not approved")
     if action.approval_status not in ("pending", "approved"):
-        return {"error": f"Action in state '{action.approval_status}' cannot be executed"}
+        return await _refuse(db, f"Action in state '{action.approval_status}' cannot be executed")
 
     if executor_user_id:
         u = await db.execute(select(UserORM).where(UserORM.id == executor_user_id))
         user = u.scalar_one_or_none()
         if not user or not has_permission(user.role, Permission.AI_ACTIONS_APPROVE):
-            return {"error": "unauthorized"}
+            return await _refuse(db, "unauthorized")
 
     org_id = await _get_action_org_id(db, action)
-    payload = action.payload or {}
     ticket_id = action.ticket_id
+    action_type, ai_run_id, prior_status = action.action_type, action.ai_run_id, action.approval_status
 
     # Re-verify ticket ownership at execution time — prevents stale/corrupt
     # action records from mutating a ticket that belongs to a different org.
     if ticket_id and org_id:
         t_check = await db.get(TicketORM, ticket_id)
         if not t_check or t_check.organization_id != org_id:
-            return {"error": "Ticket ownership mismatch — action cannot be executed"}
+            return await _refuse(db, "Ticket ownership mismatch — action cannot be executed")
 
-    audit_attempt = AuditLogORM(
-        organization_id=org_id,
-        actor_type="user",
-        actor_user_id=executor_user_id,
-        action="execute_attempt",
-        resource_type="ai_suggested_action",
-        resource_id=action.id,
-        metadata_json={
-            "action_type": action.action_type,
-            "ticket_id": ticket_id,
-            "ai_run_id": action.ai_run_id,
-        },
-    )
-    db.add(audit_attempt)
-    await db.flush()
+    audit_meta = {"action_type": action_type, "ticket_id": ticket_id, "ai_run_id": ai_run_id}
+    db.add(AuditLogORM(
+        organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
+        action="execute_attempt", resource_type="ai_suggested_action", resource_id=action_id,
+        metadata_json=dict(audit_meta),
+    ))
+    # Claim: committed before any side effect, releases the row lock.
+    action.approval_status = "executing"
+    await db.commit()
 
     try:
         res = await _perform_action(db, action, executor_user_id)
 
+        action = await db.get(AISuggestedActionORM, action_id, populate_existing=True)
         action.approval_status = "executed"
-        action.approved_by_user_id = executor_user_id
-        action.approved_at = _utc_now()
-        await db.flush()
-
-        audit_success = AuditLogORM(
-            organization_id=org_id,
-            actor_type="user",
-            actor_user_id=executor_user_id,
-            action="execute",
-            resource_type="ai_suggested_action",
-            resource_id=action.id,
-            metadata_json={
-                "action_type": action.action_type,
-                "ticket_id": ticket_id,
-                "ai_run_id": action.ai_run_id,
-                "result": res,
-            },
-        )
-        db.add(audit_success)
+        db.add(AuditLogORM(
+            organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
+            action="execute", resource_type="ai_suggested_action", resource_id=action_id,
+            metadata_json={**audit_meta, "result": res},
+        ))
         await db.commit()
 
         await manager.broadcast_ticket(org_id or "", {
             "event": "ai_action_executed",
             "ticket_id": ticket_id,
-            "action_id": action.id,
+            "action_id": action_id,
             "approval_status": "executed",
         })
         return res
     except Exception as e:
         await db.rollback()
-
-        error_audit = AuditLogORM(
-            organization_id=org_id,
-            actor_type="user",
-            actor_user_id=executor_user_id,
-            action="execute_failed",
-            resource_type="ai_suggested_action",
-            resource_id=action.id,
-            metadata_json={
-                "action_type": action.action_type,
-                "ticket_id": ticket_id,
-                "ai_run_id": action.ai_run_id,
-                "error": str(e),
-            },
-        )
-        db.add(error_audit)
+        # Give the action back its previous status so it can be retried or rejected.
+        action = await db.get(AISuggestedActionORM, action_id, populate_existing=True)
+        if action is not None and action.approval_status == "executing":
+            action.approval_status = prior_status
+        db.add(AuditLogORM(
+            organization_id=org_id, actor_type="user", actor_user_id=executor_user_id,
+            action="execute_failed", resource_type="ai_suggested_action", resource_id=action_id,
+            metadata_json={**audit_meta, "error": str(e)},
+        ))
         await db.commit()
         return {"error": str(e)}
 
@@ -546,7 +545,10 @@ async def _perform_action(db: AsyncSession, action: AISuggestedActionORM, execut
     action_type = action.action_type
     payload = action.payload or {}
     ticket_id = action.ticket_id
-    response_text = payload.get("response", "")
+    # Graph-created actions keep the text in payload["response"]; actions created through the
+    # tool API (doc langgraph-all F-01: now always pending) keep it in payload["arguments"].
+    arguments = payload.get("arguments") or {}
+    response_text = payload.get("response") or arguments.get("body") or arguments.get("draft") or ""
     citations = payload.get("citations", [])
 
     # Map agent decision names to tool names

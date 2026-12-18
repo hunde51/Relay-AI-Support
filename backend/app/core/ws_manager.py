@@ -89,11 +89,14 @@ class ConnectionManager:
             await _safe_send(ws, payload)
 
     async def stream_ai_step(self, org_id: str, ticket_id: str, step: dict) -> None:
-        """Stream an AI step event to portal + widget clients for this ticket."""
+        """Stream an AI step event to the portal's AI clients for this ticket.
+
+        Never to widget clients: steps carry internal reasoning, risk, escalation notes and
+        unapproved drafts. End customers only receive customer-visible messages, through
+        ``stream_widget_event`` (doc langgraph-all F-02, D11).
+        """
         payload = json.dumps(step)
         for ws in list(self._ai_clients.get((org_id, ticket_id), [])):
-            await _safe_send(ws, payload)
-        for ws in list(self._widget_clients.get((org_id, ticket_id), [])):
             await _safe_send(ws, payload)
 
     async def stream_tool_call(self, org_id: str, ticket_id: str, call: dict) -> None:

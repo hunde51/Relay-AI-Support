@@ -16,7 +16,8 @@ class AgentState(TypedDict):
 
     # ── Ticket context (loaded by load_ticket_context) ─────────────────────
     title: str
-    message: str
+    message: str            # bounded public conversation, "[role] text" lines (no internal notes)
+    latest_customer_message: str
     category: str
     priority: str
     customer_id: str | None

@@ -78,7 +78,8 @@ async def invoke_tool_api(
         await _assert_run_access(db, ai_run_id, current_user)
     arguments["organization_id"] = org_id
 
-    confidence = payload.get("confidence")
+    # A client-supplied "confidence" is ignored: it can never authorize a controlled tool
+    # (doc langgraph-all F-01). Controlled tools only create pending actions.
     from app.services.tool_service import ToolTargetNotFound
     try:
         return await invoke_tool(
@@ -88,7 +89,6 @@ async def invoke_tool_api(
             tool_name,
             arguments=arguments,
             requester_user_id=current_user["user_id"],
-            confidence=confidence,
         )
     except ToolTargetNotFound as exc:
         # Same answer as a missing record: no cross-tenant existence oracle.

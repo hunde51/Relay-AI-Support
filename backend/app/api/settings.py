@@ -133,15 +133,49 @@ async def get_ai_settings(
     }
 
 
+# Doc langgraph-all F-30: the approval threshold is a number in this range, stored as text.
+# 1.00 means "never skip approval"; below 0.80 is refused.
+AI_THRESHOLD_MIN = 0.80
+AI_THRESHOLD_MAX = 1.00
+
+
+def parse_approval_threshold(value: str) -> str | None:
+    """Canonical text for a valid threshold, or None when it is not a number in range."""
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if not (AI_THRESHOLD_MIN <= number <= AI_THRESHOLD_MAX):
+        return None
+    return f"{number:.2f}"
+
+
 @router.patch("/ai")
 async def patch_ai_settings(
     data: AIPatch,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.ORG_SETTINGS_MANAGE)),
 ):
+    from app.services.audit_service import record_audit
+
+    values = data.model_dump(exclude_none=True)
+    if "human_approval_threshold" in values:
+        canonical = parse_approval_threshold(values["human_approval_threshold"])
+        if canonical is None:
+            message = f"The approval threshold must be a number from {AI_THRESHOLD_MIN:.2f} to {AI_THRESHOLD_MAX:.2f}."
+            raise api_error(request, 422, "invalid_threshold", message, {"human_approval_threshold": message})
+        values["human_approval_threshold"] = canonical
     s = await _get_ai_settings(db, current_user["organization_id"])
-    for field, value in data.model_dump(exclude_none=True).items():
+    changes = {}
+    for field, value in values.items():
+        if getattr(s, field) != value:
+            changes[field] = {"from": getattr(s, field), "to": value}
         setattr(s, field, value)
+    if changes:
+        record_audit(db, organization_id=current_user["organization_id"], actor_user_id=current_user["user_id"],
+                     action="ai_settings_update", resource_type="organization_settings",
+                     resource_id=current_user["organization_id"], metadata={"changes": changes})
     await db.commit()
     await db.refresh(s)
     return {

@@ -46,6 +46,10 @@ def _parse_json(text: str, fallback: dict) -> dict:
 
 
 _RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+# Labels that need human review. "unknown" is what an invented or missing label becomes
+# (prompts._label), so model drift can never lower risk (doc langgraph-all F-06).
+RISKY_CATEGORIES = ("billing", "account", "unknown")
+RISKY_SENTIMENTS = ("angry", "frustrated", "unknown")
 
 
 def knowledge_injection_markers(state: AgentState) -> list[str]:
@@ -61,7 +65,7 @@ def deterministic_risk_floor(state: AgentState) -> str:
     markers in retrieved knowledge → high; billing/account or an upset customer → medium."""
     if knowledge_injection_markers(state):
         return "high"
-    if state.get("classified_category") in ("billing", "account") or state.get("sentiment") in ("angry", "frustrated"):
+    if state.get("classified_category") in RISKY_CATEGORIES or state.get("sentiment") in RISKY_SENTIMENTS:
         return "medium"
     return "low"
 
@@ -135,31 +139,90 @@ async def _emit(
 
 # ── Node 1 ────────────────────────────────────────────────────────────────────
 
-async def load_ticket_context(state: AgentState) -> AgentState:
-    db = state["db"]
+class TicketUnavailable(LookupError):
+    """The run's ticket does not exist in the run's organization and environment."""
 
-    result = await db.execute(select(TicketORM).where(TicketORM.id == state["ticket_id"]))
-    ticket = result.scalar_one_or_none()
+    def __init__(self) -> None:
+        super().__init__("ticket_unavailable: The ticket was not found for this AI run.")
+
+
+# Conversation budget (doc langgraph-all §13.5): newest public messages first, each clipped.
+CONTEXT_MAX_MESSAGES = 20
+CONTEXT_MAX_MESSAGE_CHARS = 2_000
+CONTEXT_MAX_TOTAL_CHARS = 8_000
+_ROLES = {"customer": "customer", "agent": "agent", "ai": "ai", "system": "system"}
+
+
+def _clip(text: str | None, limit: int) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def build_conversation(messages, fallback_text: str | None) -> tuple[str, str]:
+    """(conversation text, latest customer text) from public messages, newest kept first.
+
+    ``messages`` must already exclude internal notes. Each message is clipped to
+    CONTEXT_MAX_MESSAGE_CHARS; older messages are dropped once CONTEXT_MAX_TOTAL_CHARS is used.
+    The result is in chronological order, one ``[role] text`` line per message. Without any
+    message, the ticket's own text is the single customer turn.
+    """
+    newest_first = sorted(messages, key=lambda m: (m.created_at, m.id), reverse=True)
+    kept: list[str] = []
+    used = 0
+    latest_customer = None
+    for m in newest_first:
+        body = _clip(m.body, CONTEXT_MAX_MESSAGE_CHARS)
+        if not body:
+            continue
+        if latest_customer is None and m.sender_type == "customer":
+            latest_customer = body
+        line = f"[{_ROLES.get(m.sender_type, 'system')}] {body}"
+        if kept and used + len(line) > CONTEXT_MAX_TOTAL_CHARS:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    if not kept:
+        first = _clip(fallback_text, CONTEXT_MAX_MESSAGE_CHARS)
+        return (f"[customer] {first}" if first else ""), (first or None)
+    return "\n".join(reversed(kept)), latest_customer or _clip(fallback_text, CONTEXT_MAX_MESSAGE_CHARS) or None
+
+
+async def load_ticket_context(state: AgentState) -> AgentState:
+    """Organization- and environment-scoped ticket snapshot (doc langgraph-all F-03, F-04).
+
+    Only public messages are read: internal notes never reach any prompt.
+    """
+    from app.repositories import ticket_repository
+
+    db = state["db"]
+    organization_id = state.get("organization_id") or ""
+    environment = state.get("environment") or "production"
+    ticket = await ticket_repository.get_by_id_scoped(db, state["ticket_id"], organization_id, environment)
+    if ticket is None:
+        raise TicketUnavailable()
 
     msgs_result = await db.execute(
         select(TicketMessageORM)
-        .where(TicketMessageORM.ticket_id == state["ticket_id"])
-        .order_by(TicketMessageORM.created_at)
-        .limit(10)
+        .where(
+            TicketMessageORM.ticket_id == ticket.id,
+            TicketMessageORM.is_internal == False,  # noqa: E712
+        )
+        .order_by(TicketMessageORM.created_at.desc(), TicketMessageORM.id.desc())
+        .limit(CONTEXT_MAX_MESSAGES)
     )
-    messages = msgs_result.scalars().all()
-    message_text = "\n".join(f"[{m.sender_type}] {m.body}" for m in messages) if messages else state["message"]
+    conversation, latest_customer = build_conversation(msgs_result.scalars().all(), ticket.message)
 
     step = await _emit(state, "load_ticket_context", "Ticket context loaded")
 
     return {
         **state,
-        "title": ticket.title if ticket else state["title"],
-        "message": message_text or state["message"],
-        "category": ticket.category if ticket else state["category"],
-        "priority": ticket.priority if ticket else state["priority"],
-        "customer_id": ticket.customer_id if ticket else None,
-        "assignee_id": ticket.assignee_id if ticket else None,
+        "title": ticket.title,
+        "message": conversation,
+        "latest_customer_message": latest_customer or "",
+        "category": ticket.category,
+        "priority": ticket.priority,
+        "customer_id": ticket.customer_id,
+        "assignee_id": ticket.assignee_id,
         "ticket_context_loaded": True,
         "steps": state.get("steps", []) + [step],
     }
@@ -168,17 +231,18 @@ async def load_ticket_context(state: AgentState) -> AgentState:
 # ── Node 2 ────────────────────────────────────────────────────────────────────
 
 async def classify_ticket(state: AgentState) -> AgentState:
-    prompt = f"""Classify this support ticket. Reply with JSON only.
+    from app.ai_engine.prompts import (
+        ClassifyOutput, render_and_validate, render_ticket, trust_messages, trusted_system_prompt,
+    )
 
-Title: {state['title']}
-Message: {state['message']}
+    task = """Classify this support ticket. Reply with JSON only.
 
 Output schema:
-{{"category": "billing|technical|account|general", "intent": "short_snake_case_intent", "confidence": 0.0-1.0}}"""
-
-    from app.ai_engine.prompts import ClassifyOutput, render_and_validate
-
-    parsed = await render_and_validate(prompt, ClassifyOutput, {"category": state["category"], "intent": "unknown", "confidence": 0.5})
+{"category": "billing|technical|account|general", "intent": "short_snake_case_intent", "confidence": 0.0-1.0}"""
+    prompt = trust_messages(trusted_system_prompt(task, grounded=False),
+                            render_ticket(state["title"], state["message"]))
+    # Fallback is "unknown", which counts as risky (doc langgraph-all F-06).
+    parsed = await render_and_validate(prompt, ClassifyOutput, {"category": "unknown", "intent": "unknown", "confidence": 0.0})
 
     # Handle potential LLM-requested tool calls (function-calling like behavior)
     try:
@@ -210,19 +274,17 @@ Output schema:
 # ── Node 3 ────────────────────────────────────────────────────────────────────
 
 async def detect_sentiment_and_urgency(state: AgentState) -> AgentState:
-    llm = get_llm()
-    prompt = f"""Analyze the sentiment and urgency of this support ticket. Reply with JSON only.
+    from app.ai_engine.prompts import (
+        SentimentOutput, render_and_validate, render_ticket, trust_messages, trusted_system_prompt,
+    )
 
-Title: {state['title']}
-Message: {state['message']}
-Priority: {state['priority']}
+    task = """Analyze the sentiment and urgency of this support ticket. Reply with JSON only.
 
 Output schema:
-{{"sentiment": "neutral|frustrated|angry|satisfied", "urgency": "low|medium|high", "sla_risk": true|false, "confidence": 0.0-1.0}}"""
-
-    from app.ai_engine.prompts import SentimentOutput, render_and_validate
-
-    parsed = await render_and_validate(prompt, SentimentOutput, {"sentiment": "neutral", "urgency": "medium", "sla_risk": False, "confidence": 0.5})
+{"sentiment": "neutral|frustrated|angry|satisfied", "urgency": "low|medium|high", "sla_risk": true|false, "confidence": 0.0-1.0}"""
+    user = f"{render_ticket(state['title'], state['message'])}\nPriority: {state['priority']}"
+    prompt = trust_messages(trusted_system_prompt(task, grounded=False), user)
+    parsed = await render_and_validate(prompt, SentimentOutput, {"sentiment": "unknown", "urgency": "unknown", "sla_risk": False, "confidence": 0.0})
 
     step = await _emit(state, "detect_sentiment_and_urgency",
         f"Sentiment: {parsed['sentiment']}, urgency: {parsed['urgency']}",
@@ -240,7 +302,10 @@ Output schema:
 # ── Node 4 ────────────────────────────────────────────────────────────────────
 
 async def retrieve_knowledge(state: AgentState) -> AgentState:
-    query = f"{state['title']} {state['message']}"
+    # Search for what the customer asks now: title + latest customer message, not the whole
+    # history (doc langgraph-all F-09). The conversation is the fallback for older states.
+    latest = state.get("latest_customer_message") or state.get("message") or ""
+    query = f"{state['title']}\n{latest}".strip()
     org_id = state.get("organization_id") or ""
     if not org_id:
         # Never search unscoped — tenant isolation guard
@@ -279,13 +344,17 @@ async def check_customer_history(state: AgentState) -> AgentState:
     recent_escalations = 0
 
     if state.get("customer_id"):
-        # Count recent tickets for this customer
         from sqlalchemy import func
+
+        # Doc langgraph-all F-03: history is counted inside the run's organization and
+        # environment only (test and production tickets are never mixed).
+        scope = (
+            TicketORM.organization_id == (state.get("organization_id") or ""),
+            TicketORM.environment == (state.get("environment") or "production"),
+            TicketORM.customer_id == state["customer_id"],
+        )
         count_result = await db.execute(
-            select(func.count()).select_from(TicketORM).where(
-                TicketORM.customer_id == state["customer_id"],
-                TicketORM.id != state["ticket_id"],
-            )
+            select(func.count()).select_from(TicketORM).where(*scope, TicketORM.id != state["ticket_id"])
         )
         past_count = count_result.scalar_one()
         repeat_issue = past_count > 0
@@ -293,7 +362,7 @@ async def check_customer_history(state: AgentState) -> AgentState:
         # Count escalated tickets
         esc_result = await db.execute(
             select(func.count()).select_from(TicketORM).where(
-                TicketORM.customer_id == state["customer_id"],
+                *scope,
                 TicketORM.status == "closed",
                 TicketORM.priority.in_(["high", "critical"]),
             )
@@ -431,13 +500,14 @@ customer instead of guessing. Reply with the message text only."""
 # ── Node 8 ────────────────────────────────────────────────────────────────────
 
 async def draft_clarifying_question(state: AgentState) -> AgentState:
+    from app.ai_engine.prompts import render_ticket, trust_messages, trusted_system_prompt
+
     llm = get_llm()
-    prompt = f"""Write a concise, polite question asking the customer for the missing information needed to resolve their issue.
-
-Ticket: {state['title']} — {state['message']}
-Intent: {state['intent']}"""
-
-    result = await llm.ainvoke(prompt)
+    task = """Write a concise, polite question asking the customer for the missing information
+needed to resolve their issue. Ask only for information; do not state facts, policies or
+promises. Reply with the question text only."""
+    user = f"{render_ticket(state['title'], state['message'])}\nIntent: {state['intent']}"
+    result = await llm.ainvoke(trust_messages(trusted_system_prompt(task, grounded=False), user))
     text = llm_text(result).strip()
 
     db = state["db"]
@@ -464,17 +534,18 @@ Intent: {state['intent']}"""
 # ── Node 9 ────────────────────────────────────────────────────────────────────
 
 async def prepare_escalation(state: AgentState) -> AgentState:
-    llm = get_llm()
-    prompt = f"""Write a brief internal escalation note for the support team.
+    from app.ai_engine.prompts import (
+        EscalationOutput, render_and_validate, render_ticket, trust_messages, trusted_system_prompt,
+    )
 
-Ticket: {state['title']} — {state['message']}
-Category: {state['classified_category']} | Sentiment: {state['sentiment']}
-Reason for escalation: {state['decision_reason']}
+    task = """Write a brief internal escalation note for the support team.
 
 Reply with JSON only:
-{{"team": "billing|technical|account|general", "reason": "one sentence", "internal_note": "2-3 sentence note for the agent"}}"""
-
-    from app.ai_engine.prompts import EscalationOutput, render_and_validate
+{"team": "billing|technical|account|general", "reason": "one sentence", "internal_note": "2-3 sentence note for the agent"}"""
+    user = (f"{render_ticket(state['title'], state['message'])}\n"
+            f"Category: {state['classified_category']} | Sentiment: {state['sentiment']}\n"
+            f"Reason for escalation: {state['decision_reason']}")
+    prompt = trust_messages(trusted_system_prompt(task, grounded=False), user)
 
     parsed = await render_and_validate(prompt, EscalationOutput, {"team": state["classified_category"], "reason": state["decision_reason"], "internal_note": "Escalated for manual review."})
 
@@ -505,24 +576,24 @@ Reply with JSON only:
 # ── Node 10 ───────────────────────────────────────────────────────────────────
 
 async def validate_response(state: AgentState) -> AgentState:
-    llm = get_llm()
-    prompt = f"""Validate this AI-generated support reply. Reply with JSON only.
+    from app.ai_engine.prompts import (
+        ValidateOutput, render_and_validate, render_reply, trust_messages, trusted_system_prompt,
+    )
 
-Reply to validate:
-{state['response']}
+    task = """Validate this AI-generated support reply. Reply with JSON only.
 
-Check:
+Check the text inside <reply>:
 1. No invented policy, pricing, or technical facts
 2. Tone is polite and professional
 3. No unsafe promises (e.g. "we will refund immediately")
 4. No internal reasoning or system details exposed
 
 Output schema:
-{{"valid": true|false, "issues": ["issue1", "issue2"]}}"""
-
-    from app.ai_engine.prompts import ValidateOutput, render_and_validate
-
-    parsed = await render_and_validate(prompt, ValidateOutput, {"valid": True, "issues": []})
+{"valid": true|false, "issues": ["issue1", "issue2"]}"""
+    prompt = trust_messages(trusted_system_prompt(task, grounded=False), render_reply(state["response"]))
+    # Fail closed (doc langgraph-all F-10): an unusable validator answer counts as invalid,
+    # which forces human approval in determine_approval_required.
+    parsed = await render_and_validate(prompt, ValidateOutput, {"valid": False, "issues": ["validator_unavailable"]})
 
     step = await _emit(state, "validate_response",
         f"Valid: {parsed['valid']}" + (f", issues: {parsed['issues']}" if parsed.get("issues") else ""))
@@ -552,7 +623,9 @@ async def create_suggested_action(state: AgentState) -> AgentState:
             "validation_issues": state.get("validation_issues", []),
         },
         risk_level=state["risk_level"],
-        requires_approval=False,  # set by determine_approval_required
+        # Fail closed (doc langgraph-all F-11): approval is required until
+        # determine_approval_required has computed the real value.
+        requires_approval=True,
     )
     db.add(action)
     await db.flush()
@@ -579,8 +652,8 @@ async def determine_approval_required(state: AgentState) -> AgentState:
         bool(markers)
         or risk_level in ("medium", "high")
         or state["decision_confidence"] < 0.85
-        or state["classified_category"] in ("billing", "account")
-        or state["sentiment"] in ("angry", "frustrated")
+        or state["classified_category"] in RISKY_CATEGORIES
+        or state["sentiment"] in RISKY_SENTIMENTS
         or not state.get("validation_valid", True)
     )
 

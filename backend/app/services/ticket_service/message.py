@@ -71,6 +71,11 @@ async def add_message(
     send_email = deliver and customer_visible_reply and ticket.source in tp.EMAIL_SOURCES
     await db.flush()
     fx.broadcast({"event": "ticket_message", "ticket_id": ticket.id, "message_id": msg.id})
+    if customer_visible_reply and ticket.source == "widget":
+        # The visitor's widget gets the committed reply itself (doc langgraph-all D11); it never
+        # receives AI steps, drafts or internal notes. Shape matches widget.js handleWSEvent.
+        fx.widget(ticket.id, {"event": "ticket_message_added", "message_id": msg.id,
+                              "sender_type": sender, "message": data.body})
     await commit(db, fx, msg, ticket)
 
     if send_email:
