@@ -135,15 +135,24 @@ SELECT error_code, count(*) FROM ai_runs WHERE status = 'failed' AND created_at 
 - **v1 has no metrics per model call.** It is removed in P13.
 - `AIProposalsUnused` starts at 30%, a guess. Set it after a few weeks of real use.
 
-## 8. Found, not changed
+## 8. Docker fixes
 
-**`backend/` has no `.dockerignore`.** The image build copies everything, including `backend/.env` with its real keys,
-uploads and local databases. **Anyone who gets the image gets the keys.** Adding the file could also remove settings that
-containers now read from that copy, so it needs its own decision.
+- **The backend image contained `backend/.env` with its real keys**, uploads and local databases. `.dockerignore` files
+  now keep them out of both images. An image built before this change must not be shared.
+- **Containers take settings only from `docker-compose.yml` and the root `.env`** now. `LLM_MODEL` was only set in
+  `backend/.env`: add it to the root `.env`, or the default `gemini-flash-latest` is used, which costs more.
+- **The Qdrant health check always failed** (it used `curl`, which that image does not have), so the backend never started
+  with docker-compose. It uses `bash` now.
+- **A new build crashed at start, with 88 package versions nobody had tested.** Nothing fixed the versions, and a newer
+  SQLAlchemy no longer brings `greenlet`. The image now installs exactly the tested versions (`backend/constraints.txt`).
+- **Inbound email was never read.** The minute-by-minute polls of Gmail and Outlook were scheduled under task names that
+  do not exist, so every worker threw them away. From now on, connected mailboxes are really polled.
+- `BILLING_MODE`, `STRIPE_SECRET_KEY` and the OAuth redirect addresses are passed on when set.
+- The folders of the volumes now exist in the image and belong to the app user, so uploads can be written.
 
 ## 9. Tests
 
-- **Backend: 1271 passed, 0 failed**, 55 opt-in tests skipped. Against the P0 baseline only the 3 tests that
+- **Backend: 1272 passed, 0 failed**, 55 opt-in tests skipped. Against the P0 baseline only the 3 tests that
   P8 replaced are missing. One older test (`test_secret_never_logged`) failed by chance when a random key had an
   underscore near its end; it now checks the whole secret. The two race tests on real PostgreSQL pass.
 - New in `test_langgraph_p12_operations.py`: ids on every log line, no content in logs, every metric, backlog,
@@ -151,4 +160,8 @@ containers now read from that copy, so it needs its own decision.
 - **A real Celery worker** with two processes and its own Redis: metrics of both, JSON logs, request ids across the queue.
 - The API with two processes: `/metrics` adds them up.
 - The alert rules pass `promtool`, with tests for a healthy and a broken system (`ops/prometheus/alerts_test.yml`).
-- **Not tested:** the whole stack in Docker with Prometheus scraping it.
+- **The whole stack in Docker**, as a separate project with throwaway data and no Gemini key: all migrations on an empty
+  database, all services healthy, one ticket from the API through the queue to the AI worker (handed to a person), the same
+  `request_id` in both logs, all three Prometheus targets up. PostgreSQL ran outside Docker, because its image could not be
+  downloaded.
+- **Not tested:** the frontend image, and a real mailbox.

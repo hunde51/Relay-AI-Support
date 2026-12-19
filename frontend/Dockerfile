@@ -19,6 +19,9 @@ COPY . .
 # Inject the backend URL at build time (override in docker-compose if needed)
 ARG VITE_API_BASE_URL=http://backend:8000
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# WebSocket address the browser uses
+ARG VITE_WS_BASE_URL=ws://localhost:8000
+ENV VITE_WS_BASE_URL=$VITE_WS_BASE_URL
 
 RUN bun run build
 

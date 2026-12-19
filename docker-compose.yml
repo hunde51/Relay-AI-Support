@@ -47,6 +47,12 @@ x-backend-env: &backend-env
   AI_COST_ALERT_USD:
   # Every process of a container writes its metrics here (a tmpfs, so it starts empty).
   PROMETHEUS_MULTIPROC_DIR: /run/relayai-metrics
+  # Passed on only when set, as above. Containers have no .env file of their own.
+  GMAIL_REDIRECT_URI:
+  OUTLOOK_REDIRECT_URI:
+  BILLING_MODE:
+  STRIPE_SECRET_KEY:
+  BILLING_CONTACT_EMAIL:
 
 services:
 
@@ -91,7 +97,8 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:6333/healthz || exit 1"]
+      # The image has no curl; bash can speak HTTP itself.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -262,6 +269,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+        VITE_WS_BASE_URL: ${VITE_WS_BASE_URL:-ws://localhost:8000}
     ports:
       - "3000:3000"
     environment:

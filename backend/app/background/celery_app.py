@@ -37,11 +37,11 @@ celery_app.conf.update(
             "schedule": 86400.0,  # step journal older than AI_STEP_RETENTION_DAYS (doc 34)
         },
         "poll-gmail-every-60s": {
-            "task": "app.background.tasks.poll_gmail_task",
+            "task": "app.background.tasks.poll_gmail",
             "schedule": 60.0,
         },
         "poll-outlook-every-60s": {
-            "task": "app.background.tasks.poll_outlook_task",
+            "task": "app.background.tasks.poll_outlook",
             "schedule": 60.0,
         },
         "knowledge-maintenance-every-5m": {

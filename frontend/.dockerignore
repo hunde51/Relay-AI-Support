@@ -1,0 +1,10 @@
+# Settings come from build arguments; node_modules and dist are made inside the image.
+.env
+.env.*
+node_modules/
+dist/
+.tanstack/
+.lovable/
+.git/
+Dockerfile
+.dockerignore

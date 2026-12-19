@@ -1,0 +1,26 @@
+# Never in the image: secrets, customer data, local state. Containers get their settings from
+# docker-compose.yml and the root .env only.
+.env
+.env.*
+uploads/
+.qdrant/
+*.db
+*.sqlite*
+*.pem
+*.key
+.fastapicloud/
+
+# Not needed at run time
+venv/
+.venv/
+tests/
+test_spawn.py
+ai/
+DevOps/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+*.egg-info/
+.git/
+Dockerfile
+.dockerignore

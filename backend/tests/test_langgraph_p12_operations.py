@@ -238,6 +238,15 @@ def test_the_backlog_is_measured_every_minute(client, session_factory, org, v2):
     assert time.time() - value("relayai_ai_maintenance_last_run_timestamp_seconds") < 30
 
 
+def test_every_scheduled_and_routed_task_exists():
+    """The email polls were scheduled under names no worker knew, so inbound email never ran."""
+    import app.background.tasks  # noqa: F401
+    from app.background.celery_app import celery_app
+
+    wanted = {e["task"] for e in celery_app.conf.beat_schedule.values()} | set(celery_app.conf.task_routes)
+    assert wanted <= set(celery_app.tasks), wanted - set(celery_app.tasks)
+
+
 # ── Retention ────────────────────────────────────────────────────────────────────────────────
 
 def test_only_the_old_step_journal_is_deleted(client, session_factory, org, v2, monkeypatch):  # noqa: F811
