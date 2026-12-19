@@ -156,13 +156,19 @@ class DbPolicyConfigPort:
         self._sessions = sessions or _default_sessions()
 
     async def load(self, *, organization_id: str) -> OrgAIPolicy:
+        async with self._sessions() as db:
+            return await self.read(db, organization_id)
+
+    @staticmethod
+    async def read(db, organization_id: str) -> OrgAIPolicy:
+        """The organization's current policy, read in the caller's session."""
         from app.models.org import OrganizationORM, OrganizationSettingsORM
 
-        async with self._sessions() as db:
-            org_status = (await db.execute(
-                select(OrganizationORM.status).where(OrganizationORM.id == organization_id))).scalar_one_or_none()
-            row = (await db.execute(select(OrganizationSettingsORM).where(
-                OrganizationSettingsORM.organization_id == organization_id))).scalar_one_or_none()
+        org_status = (await db.execute(
+            select(OrganizationORM.status).where(OrganizationORM.id == organization_id))).scalar_one_or_none()
+        row = (await db.execute(select(OrganizationSettingsORM).where(
+            OrganizationSettingsORM.organization_id == organization_id)
+            .execution_options(populate_existing=True))).scalar_one_or_none()
         extra = ((row.settings or {}).get("ai_policy") if row else None) or {}
         allowed = frozenset(t for t in extra.get("auto_allowed_types", []) if t in PROPOSAL_TYPES)
         try:

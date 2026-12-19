@@ -89,8 +89,8 @@ PASSED = Validation(passed=True)
     ("S6 repeat issue", dict(customer=CustomerSignals(status="ok", reopens_90d=2)), "escalation", "S6:repeat_issue"),
     ("S6 SLA breached", dict(t=ticket(sla_breached=True)), "escalation", "S6:sla_breached"),
     ("S7 sufficient", {}, "customer_reply", "S7:evidence_sufficient"),
-    ("S8 weak + missing info", dict(e=Evidence(status="weak"), a=analysis(missing_information=("order id",))),
-     "clarifying_question", "S8:weak_missing_info"),
+    ("S9 weak + missing info (S8 retired in P9)", dict(e=Evidence(status="weak"), a=analysis(missing_information=("order id",))),
+     "customer_reply", "S9:evidence_weak"),
     ("S9 weak", dict(e=Evidence(status="weak")), "customer_reply", "S9:evidence_weak"),
     ("S10 none + missing info", dict(e=Evidence(status="none", reason="kb_empty"),
                                      a=analysis(missing_information=("order id",))),
@@ -202,12 +202,16 @@ ALLOW = dict(kill_switch_on=True, customer_reply_signed_off=True, max_auto_actio
     ({}, upd(AUTO_ORG, ai_enabled=False), {}, "ai_disabled"),
     ({}, org(), {}, "not_opted_in"),
     (dict(proposal_type="customer_reply"), AUTO_ORG, dict(customer_reply_signed_off=False), "customer_reply_not_signed_off"),
+    (dict(proposal_type="clarifying_question"), AUTO_ORG, dict(customer_reply_signed_off=False), "clarifying_question_not_signed_off"),
     (dict(proposal_status="stale"), AUTO_ORG, {}, "not_pending"),
     (dict(approval_required=True), AUTO_ORG, {}, "approval_required"),
     (dict(requested_action="refund"), AUTO_ORG, {}, "sensitive_action"),
     (dict(risk_level="medium"), AUTO_ORG, {}, "risk_not_low"),
     (dict(proposal_type="customer_reply", evidence_status="weak"), AUTO_ORG, {}, "evidence_not_sufficient"),
-    (dict(proposal_type="customer_reply", then_status="resolved"), AUTO_ORG, {}, "resolve_not_allowed"),
+    (dict(proposal_type="customer_reply", then_status="resolved", grounded=True), AUTO_ORG, {}, "resolve_not_allowed"),
+    (dict(proposal_type="customer_reply"), AUTO_ORG, {}, "grounding_unverified"),
+    (dict(proposal_type="clarifying_question"), AUTO_ORG, {}, "grounding_unverified"),
+    (dict(confidence=0.5), AUTO_ORG, {}, "low_confidence"),
     (dict(auto_actions_on_ticket_today=3), AUTO_ORG, {}, "ticket_auto_cap"),
 ])
 def test_auto_execution_refusals(facts_kw, org_policy, allow_kw, reason):
@@ -217,7 +221,7 @@ def test_auto_execution_refusals(facts_kw, org_policy, allow_kw, reason):
 
 def test_auto_execution_allowed_and_resolve_after_reply():
     assert ap.may_auto_execute(FACTS, AUTO_ORG, **ALLOW) == (True, None)
-    resolving = replace(FACTS, proposal_type="customer_reply", then_status="resolved")
+    resolving = replace(FACTS, proposal_type="customer_reply", then_status="resolved", grounded=True)
     assert ap.may_auto_execute(resolving, upd(AUTO_ORG, auto_resolve_after_reply=True), **ALLOW) == (True, None)
 
 
@@ -307,7 +311,7 @@ def owner(client):
 def test_ai_settings_expose_policy_defaults(client):
     o = owner(client)
     body = client.get("/settings/ai", headers=o["h"]).json()
-    assert body == {"ai_enabled": True, "auto_resolve_enabled": False, "human_approval_threshold": "0.85",
+    assert body == {"auto_execution_available": False, "ai_enabled": True, "auto_resolve_enabled": False, "human_approval_threshold": "0.85",
                     "auto_allowed_types": [], "auto_resolve_after_reply": False,
                     "auto_trigger_channels": ["widget"], "proposal_ttl_hours": 72}
 
@@ -323,6 +327,7 @@ def test_ai_policy_settings_are_validated_and_audited(client, session_factory):
     for bad, code in (({"auto_allowed_types": ["delete_everything"]}, "invalid_ai_policy"),
                       ({"auto_trigger_channels": ["sms"]}, "invalid_ai_policy"),
                       ({"proposal_ttl_hours": 0}, "invalid_ai_policy"),
+                      ({"auto_allowed_types": ["clarifying_question"]}, "auto_type_not_available"),
                       ({"auto_allowed_types": ["customer_reply"]}, "auto_type_not_available")):
         r = client.patch("/settings/ai", headers=o["h"], json=bad)
         assert r.status_code == 422 and r.json()["detail"]["code"] == code, (bad, r.text)

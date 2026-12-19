@@ -23,7 +23,8 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     # Doc 24 (D13): AI runs have their own queue and worker, so they never wait behind
     # ingestion, webhooks or maintenance (and vice versa). Everything else stays on "celery".
-    task_routes={"app.background.tasks.process_ai_run_task": {"queue": "ai"}},
+    task_routes={"app.background.tasks.process_ai_run_task": {"queue": "ai"},
+                 "app.background.tasks.execute_proposal_task": {"queue": "ai"}},
     beat_schedule={
         "ai-maintenance-every-1m": {
             "task": "app.background.tasks.ai_maintenance_task",

@@ -537,7 +537,10 @@ def test_auto_resolution_counts_only_automatically_executed_proposals(client, se
     tid = new_ticket(client, org)
     pid = proposal(session_factory, org, tid)
     assert approve(client, org, pid, execute=True).status_code == 200          # human: not counted
-    proposal(session_factory, org, tid, status="executed", decision_mode="auto")
+    proposal(session_factory, org, tid, status="executed", decision_mode="auto",
+             execution_result={"status": "resolved"})
+    proposal(session_factory, org, tid, kind="internal_note", status="executed", decision_mode="auto",
+             execution_result={"status": "open"})                              # P10: not a resolution
     with_session(session_factory, lambda db: _run_with_resolve(db, org["organization_id"], tid))
 
     assert client.get("/analytics/auto-resolution-rate", headers=org["h"]).json()["auto_resolved"] == 1

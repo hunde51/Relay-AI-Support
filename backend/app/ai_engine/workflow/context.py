@@ -52,9 +52,10 @@ class WorkflowSettings:
     budget: ContextBudget = field(default_factory=ContextBudget)
     retrieval_top_k: int = 5
     knowledge_score_threshold: float = 0.63
-    knowledge_strong_score: float = 0.70                 # placeholder until P9 calibration
+    knowledge_strong_score: float = 0.72                 # calibrated in P9 (doc 31)
     run_max_total_tokens: int = 40_000
     grounding_check: bool = False                        # AI_GROUNDING_CHECK (P10)
+    auto_execution: bool = False                         # AI_AUTO_EXECUTION_ENABLED (P10)
 
 
 class TicketContextPort(Protocol):
@@ -117,6 +118,7 @@ def default_settings(model: str | None = None) -> WorkflowSettings:
         knowledge_score_threshold=float(settings.KNOWLEDGE_SCORE_THRESHOLD),
         knowledge_strong_score=float(settings.KNOWLEDGE_STRONG_SCORE),
         grounding_check=bool(settings.AI_GROUNDING_CHECK),
+        auto_execution=bool(settings.AI_AUTO_EXECUTION_ENABLED),
     )
 
 

@@ -84,6 +84,8 @@ async def get_summary(
                 # v1 graph's "resolve" decision, which was only a suggestion.
                 AISuggestedActionORM.organization_id == org_id, AISuggestedActionORM.approval_status == "executed",
                 AISuggestedActionORM.decision_mode == "auto",
+                # P10: an automatic internal note is not a resolution.
+                AISuggestedActionORM.execution_result["status"].as_string() == "resolved",
             )
         )
     ).scalar_one()
@@ -227,6 +229,8 @@ async def get_ai_performance(
                 # v1 graph's "resolve" decision, which was only a suggestion.
                 AISuggestedActionORM.organization_id == org_id, AISuggestedActionORM.approval_status == "executed",
                 AISuggestedActionORM.decision_mode == "auto",
+                # P10: an automatic internal note is not a resolution.
+                AISuggestedActionORM.execution_result["status"].as_string() == "resolved",
             )
         )
     ).scalar_one()

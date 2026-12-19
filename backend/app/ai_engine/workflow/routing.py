@@ -24,15 +24,22 @@ def after_generation(s: WorkflowState) -> str:
     return "validate_proposal" if s.get("draft") is not None else "downgrade_to_handoff"
 
 
-def grounding_wanted(s: WorkflowState) -> bool:
-    """Optional LLM grounding check before automatic execution (P10). Off until then."""
-    return False
+def grounding_wanted(s: WorkflowState, settings) -> bool:
+    """The extra LLM check (P10) is only worth its cost when nothing else asks for a person:
+    automation is on for the platform and the organization, and every other rule passes."""
+    from app.ai_engine.workflow.nodes.policy import policy_inputs
+    from app.core import ai_policy
+
+    if not (settings.grounding_check and settings.auto_execution and s.get("draft") is not None
+            and s["draft"].proposal_type in ai_policy.CUSTOMER_VISIBLE):
+        return False
+    return not ai_policy.decide_approval(policy_inputs(s), s["plan"], s["draft"], s["validation"], None).approval_required
 
 
-def after_validation(s: WorkflowState) -> str:
+def after_validation(s: WorkflowState, runtime) -> str:
     validation = s["validation"]
     if validation.passed:
-        return "verify_grounding" if grounding_wanted(s) else "decide_approval"
+        return "verify_grounding" if grounding_wanted(s, runtime.context.settings) else "decide_approval"
     blocking = [i for i in validation.issues if i.severity == "block"]
     if s.get("repairs", 0) < MAX_REPAIRS and blocking and all(i.code in REPAIRABLE for i in blocking):
         return "repair_proposal"

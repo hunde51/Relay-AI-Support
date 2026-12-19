@@ -32,7 +32,7 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | D6 | Proposal storage | Evolve `ai_suggested_actions` in place; keep existing status values | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
 | D7 | Staleness | Message cursor + ticket status + cited document version | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
 | D8 | Execution | One transaction via non-committing ticket-service primitives | **Approved** (owner go-ahead for P8, 2026-12-18) | P8 |
-| D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | **Approved** (owner go-ahead for P5, 2026-12-18) | P10 |
+| D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | **Approved** (owner go-ahead for P5, 2026-12-18); P9 recommends **no sign-off yet** for customer messages (doc 31 §8), owner to confirm; **built in P10**, switched off (doc 32) | P10 |
 | D10 | Edited proposals | Sent as the editing agent with `ai_assisted` metadata | **Approved** (owner go-ahead for P8, 2026-12-18) | P8 |
 | D11 | Widget | Receives only customer-visible messages, no AI steps | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
 | D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Owner decision** | P11 |

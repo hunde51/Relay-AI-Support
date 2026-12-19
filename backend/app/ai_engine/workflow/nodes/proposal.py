@@ -21,6 +21,8 @@ from app.ai_engine.workflow.validators import BODY_LIMITS, validate
 
 # ── Prompts ──────────────────────────────────────────────────────────────────────────────────
 
+# Known weakness (doc 31 §6): about 1 in 6 questions the documents do not answer still get an answer
+# such as "we do not offer that". A wording against it was measured and did not help.
 REPLY_V1 = register(PromptSpec(id="reply_v1", grounded=True, temperature=0.2, max_output_tokens=1024, task="""
 Write the reply a support agent would send to the customer, answering the customer's latest
 message in the conversation.
@@ -41,11 +43,14 @@ Write in the customer's language (the code is given).
 Fields: body, asks_for (the items you ask for), confidence (0.0-1.0).
 """))
 
-HANDOFF_V1 = register(PromptSpec(id="handoff_v1", grounded=False, temperature=0.0, max_output_tokens=768, task="""
+# v2 (doc 31): v1 notes called the customer's company "RelayAI" (the name in the system prompt).
+HANDOFF_V2 = register(PromptSpec(id="handoff_v2", grounded=False, temperature=0.0, max_output_tokens=768, task="""
 Write an internal note for the company's support team. The customer never sees it.
 Summarize what the customer wants, what the knowledge base offers (by document title), what is
 missing or risky, and suggest next steps and the team that should handle it. Do not address
 the customer and do not draft a customer reply.
+RelayAI is only the name of this software. The customer wrote to the company that uses it: call
+that company "the company", never "RelayAI".
 Fields: summary, suggested_next_steps (up to 5), suggested_team (billing, technical, account or
 general), confidence (0.0-1.0).
 """))
@@ -80,7 +85,7 @@ class HandoffOutput(BaseModel):
 
 
 SPECS = {"customer_reply": (REPLY_V1, ReplyOutput), "clarifying_question": (CLARIFY_V1, ClarifyOutput),
-         "internal_note": (HANDOFF_V1, HandoffOutput), "escalation": (HANDOFF_V1, HandoffOutput)}
+         "internal_note": (HANDOFF_V2, HandoffOutput), "escalation": (HANDOFF_V2, HandoffOutput)}
 TEAMS = ("billing", "technical", "account", "general")
 RESOLVABLE = ("question", "how_to")
 PROBLEM_TEXT = {
@@ -273,6 +278,17 @@ def _outcome_status(state: dict) -> str:
     return "handoff" if draft is None or draft.generated_by == "template" else "proposed"
 
 
+def _auto_facts(state: dict) -> dict:
+    """What ``ai_policy.may_auto_execute`` needs when the proposal is about to run on its own (P10).
+    Saved with the proposal, so the decision can be made again at that moment."""
+    analysis, evidence = state.get("analysis"), state.get("evidence")
+    grounding, approval = state.get("grounding"), state.get("approval")
+    return {"requested_action": analysis.requested_action if analysis else None,
+            "evidence_status": evidence.status if evidence else None,
+            "grounded": bool(grounding and grounding.supported),
+            "confidence": approval.confidence if approval else 0.0}
+
+
 @instrumented("build_outcome", summarize=lambda u: {"status": u["outcome"]["status"]})
 async def build_outcome(state, runtime) -> dict:
     ctx = runtime.context
@@ -296,6 +312,7 @@ async def build_outcome(state, runtime) -> dict:
         "context_cursor": state["ticket"].context_cursor,
         "versions": versions,
         "ticket_status": state["ticket"].status,
+        "auto_facts": _auto_facts(state),
         "proposal_ttl_hours": policy.proposal_ttl_hours if policy else 72,
         "validation_codes": [f"{i.severity}:{i.code}" for i in (state.get("validation") or Validation(passed=True)).issues],
     }}

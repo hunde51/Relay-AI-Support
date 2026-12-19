@@ -145,7 +145,7 @@ def test_v2_run_saves_run_proposal_response_usage_and_notification(client, sessi
 
     [r] = get(session_factory, AIRunORM, AIRunORM.id == run_id)
     assert (r.prompt_tokens, r.completion_tokens, r.model_name) == (200, 40, settings.LLM_MODEL)  # 2 calls × fake usage
-    assert r.graph_version.startswith("2.0.0") and r.policy_version and "reply_v1" in r.prompt_version
+    assert r.graph_version.startswith("2.") and r.policy_version and "reply_v1" in r.prompt_version
     # A portal ticket has no message rows yet (its text is on the ticket): no cursor.
     assert r.context_cursor_message_id is None and r.duration_ms is not None and r.lease_expires_at is None
     assert r.outcome["status"] == "proposed" and "A1:not_automated" in r.outcome["approval_reasons"]
@@ -189,7 +189,7 @@ def test_api_keeps_its_shape_and_adds_the_new_fields(client, session_factory, or
     assert {"id", "ticket_id", "status", "final_decision", "confidence", "risk_level", "response_body",
             "citations"} <= set(run_body)
     assert run_body["response_body"] == REPLY_TEXT and run_body["citations"]["chunk_ids"] == ["c1"]
-    assert run_body["graph_version"].startswith("2.0.0") and run_body["outcome"]["status"] == "proposed"
+    assert run_body["graph_version"].startswith("2.") and run_body["outcome"]["status"] == "proposed"
     listed = client.get(f"/ai/tickets/{tid}/runs", headers=org["h"]).json()
     assert listed[0]["id"] == run_id and listed[0]["trigger"] == "manual"
 

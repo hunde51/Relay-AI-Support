@@ -10,7 +10,8 @@ A run moves ``queued → running → completed | failed | skipped | canceled``:
 - ``claim``: compare-and-set ``queued → running`` with ``attempt + 1`` and a lease. A duplicate
   broker delivery finds the run no longer ``queued`` and stops.
 - ``run_maintenance`` (every minute): expired leases are re-queued or failed, stale queued runs are
-  re-sent to the broker, old automatic runs are skipped, runs of inactive organizations stop.
+  re-sent to the broker, old automatic runs are skipped, runs of inactive organizations stop, and
+  automatic proposals that were never picked up are re-sent (P10).
 
 The graph itself is run by ``ai_service.process_ai_run``.
 """
@@ -72,6 +73,19 @@ def dispatch(run_id: str, *, countdown: int | None = None) -> bool:
         return True
     except Exception:
         logger.warning("ai.run.dispatch_failed", extra={"run_id": run_id}, exc_info=True)
+        return False
+
+
+def dispatch_execution(proposal_id: str) -> bool:
+    """Queue the automatic execution of a proposal (P10). False when the broker is unreachable:
+    ``run_maintenance`` sends it again."""
+    from app.background.tasks import execute_proposal_task
+
+    try:
+        execute_proposal_task.apply_async(args=[proposal_id])
+        return True
+    except Exception:
+        logger.warning("ai.proposal.dispatch_failed", extra={"proposal_id": proposal_id}, exc_info=True)
         return False
 
 
@@ -382,6 +396,15 @@ async def run_maintenance(db: AsyncSession) -> dict:
                              .values(approval_status=status, error_code=reason)
                              .execution_options(synchronize_session=False))
         out[f"proposals_{reason}"] = len(ids)
+    await db.commit()
+
+    # 6. Automatic proposals whose message was lost (P10). A duplicate is harmless: the first one wins.
+    waiting = (await db.execute(
+        select(AISuggestedActionORM.id).where(
+            AISuggestedActionORM.approval_status == "pending", AISuggestedActionORM.requires_approval.is_(False),
+            AISuggestedActionORM.created_at < resend_before,
+        ).order_by(AISuggestedActionORM.created_at).limit(MAINTENANCE_BATCH))).scalars().all()
+    out["auto_resent"] = sum(int(dispatch_execution(pid)) for pid in waiting)
     await db.commit()
 
     for run_id in dict.fromkeys(to_dispatch):

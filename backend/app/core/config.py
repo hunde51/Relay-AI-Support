@@ -77,10 +77,12 @@ class Settings(BaseSettings):
     # paraphrased questions scored >= 0.6398, irrelevant ones <= 0.6278. Re-run the live
     # calibration (tests/test_rag_live.py) whenever the embedding model changes.
     KNOWLEDGE_SCORE_THRESHOLD: float = 0.63
-    # Doc 26 (LangGraph P4): evidence at or above this top score is "sufficient", between the
-    # threshold and this value "weak" (never answered automatically). PLACEHOLDER until the P9
-    # calibration; the calibrated relevant/irrelevant gap at 0.63 is only 0.012 (D6 above).
-    KNOWLEDGE_STRONG_SCORE: float = 0.70
+    # Evidence at or above this top score is "sufficient", between the threshold and this value
+    # "weak" (a reply may be proposed, but a person must approve it). Calibrated 2026-12-19 (doc 31
+    # §5): the highest score of a question the documents do NOT answer was 0.716. It is strict on
+    # purpose, because only "sufficient" evidence can ever be answered automatically. Re-run the
+    # live evaluation (tests/eval) when the embedding model or the LLM changes.
+    KNOWLEDGE_STRONG_SCORE: float = 0.72
     KNOWLEDGE_CONTEXT_MAX_CHARS: int = 6000
     KNOWLEDGE_MAX_PDF_PAGES: int = 500
     # D4: DOCX archive limits (checked at upload, stage 4).
@@ -105,14 +107,16 @@ class Settings(BaseSettings):
     AI_MAX_QUEUE_AGE_SECONDS: int = 900
     # A queued run not picked up after this long is sent to the broker again.
     AI_DISPATCH_AFTER_SECONDS: int = 120
-    # Automatic execution of AI proposals (doc 27, D9). Platform kill switch: off until P10.
+    # Automatic execution of AI proposals (D9, doc 32). Platform kill switch: while it is off nothing
+    # runs on its own, whatever the organizations chose. Turning it off also stops queued ones.
     AI_AUTO_EXECUTION_ENABLED: bool = False
-    # Automatic customer replies need the P9 evaluation sign-off first; until then organizations
-    # cannot enable them (PATCH /settings/ai refuses "customer_reply").
+    # Automatic messages to customers (replies and clarifying questions) need the evaluation
+    # sign-off first (doc 31 §8: NOT given on 2026-12-19); until then PATCH /settings/ai refuses them.
     AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF: bool = False
     AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY: int = 3
-    # Optional LLM grounding check before automatic customer-visible actions (P10).
-    AI_GROUNDING_CHECK: bool = False
+    # The LLM grounding check before an automatic customer-visible action (doc 32). It only costs a
+    # call when a message could be sent without a person; without it no such message is sent.
+    AI_GROUNDING_CHECK: bool = True
     # Which AI workflow runs (doc 29, D15): "v1" (the original graph, default) or "v2" (the
     # rebuilt evidence → policy → proposal workflow). Switching back to v1 needs no migration.
     AI_WORKFLOW_VERSION: Literal["v1", "v2"] = "v1"

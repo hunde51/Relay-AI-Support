@@ -2297,7 +2297,7 @@ def may_auto_execute(facts: "ExecutionFacts", org: OrgAIPolicy, kill_switch: boo
 | S5 | `requested_action ∈ SENSITIVE_ACTIONS` | `escalation` | `sensitive_action:<x>` |
 | S6 | `recommends_human`, or `sentiment == "angry"`, or `reopens_90d ≥ 2`, or `escalations_90d ≥ 2`, or `sla_breached` | `escalation` | `human_requested` / `angry` / `repeat_issue` / `sla_breached` |
 | S7 | `evidence.status == "sufficient"` | `customer_reply` | `evidence_sufficient` |
-| S8 | `evidence.status == "weak"` and `missing_information` is non-empty | `clarifying_question` | `weak_missing_info` |
+| ~~S8~~ | retired in P9 (doc 31 §4); was: `weak` and `missing_information` non-empty → `clarifying_question` | — | — |
 | S9 | `evidence.status == "weak"` | `customer_reply` (approval forced by A2) | `evidence_weak` |
 | S10 | `evidence.status == "none"` and `missing_information` is non-empty | `clarifying_question` | `no_evidence_missing_info` |
 | S11 | `evidence.status == "none"` and `urgency == "high"` | `escalation` | `no_evidence_urgent` |
@@ -2365,7 +2365,7 @@ The minimum is conservative: any weak signal blocks automation. LLM self-confide
 | `AI_AUTO_EXECUTION_ENABLED` | platform setting (`core/config.py`) | false until P10 | kill switch |
 | `AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR` | platform | 6 | abuse control |
 | `AI_MAX_CONCURRENT_RUNS_PER_ORG` | platform | 3 | fairness |
-| `KNOWLEDGE_STRONG_SCORE` | platform | 0.70 (placeholder) | calibrated in P9 |
+| `KNOWLEDGE_STRONG_SCORE` | platform | 0.72 | calibrated in P9 (doc 31 §5) |
 | `SENSITIVE_ACTIONS` | constant in `core/ai_policy.py` | see §17.2 | organizations cannot remove items |
 
 The new fields are validated by a Pydantic model in `core/ai_policy.py`. `GET /settings/ai` and `PATCH /settings/ai` (`api/settings.py:123-151`) expose them. Every change writes an audit row (fixes F-30).

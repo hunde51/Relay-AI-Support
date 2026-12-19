@@ -61,7 +61,9 @@ def _stored_ai_policy(s) -> dict:
 
 
 def _ai_payload(s) -> dict:
-    return {"ai_enabled": s.ai_enabled, "auto_resolve_enabled": s.auto_resolve_enabled,
+    from app.core.config import settings as app_settings
+
+    return {"auto_execution_available": bool(app_settings.AI_AUTO_EXECUTION_ENABLED), "ai_enabled": s.ai_enabled, "auto_resolve_enabled": s.auto_resolve_enabled,
             "human_approval_threshold": s.human_approval_threshold, **_stored_ai_policy(s)}
 
 
@@ -207,7 +209,7 @@ async def patch_ai_settings(
     if policy_updates:
         from pydantic import ValidationError
 
-        from app.core.ai_policy import OrgAIPolicySettings
+        from app.core.ai_policy import CUSTOMER_VISIBLE, OrgAIPolicySettings
         from app.core.config import settings as app_settings
 
         current = _stored_ai_policy(s)
@@ -217,9 +219,10 @@ async def patch_ai_settings(
             errors = {str(e["loc"][0]): e["msg"] for e in exc.errors()}
             await db.rollback()
             raise api_error(request, 422, "invalid_ai_policy", "The AI policy settings are not valid.", errors)
-        if "customer_reply" in validated.auto_allowed_types and not app_settings.AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF:
-            # D9: automatic customer replies need the evaluation sign-off (phase P9) first.
-            message = "Automatic customer replies are not available yet."
+        if (CUSTOMER_VISIBLE & set(validated.auto_allowed_types)
+                and not app_settings.AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF):
+            # D9: anything the customer sees needs the evaluation sign-off first (doc 31 §8).
+            message = "Automatic messages to customers are not available yet."
             await db.rollback()
             raise api_error(request, 422, "auto_type_not_available", message, {"auto_allowed_types": message})
         new = validated.model_dump()

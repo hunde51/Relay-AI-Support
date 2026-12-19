@@ -12,7 +12,7 @@ import {
   useUsageSummary, useUsageHistory, useUsageLimits,
   usePlanSettings,
 } from "@/lib/queries";
-import type { WorkspaceSettings, AISettings, NotificationSettings, ApiKey, WidgetKey } from "@/lib/api/client";
+import type { WorkspaceSettings, AISettings, AIProposalType, NotificationSettings, ApiKey, WidgetKey } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_app/settings")({
   head: () => ({
@@ -120,8 +120,26 @@ function Settings() {
           <>
             <Toggle label="AI enabled" checked={ai.ai_enabled} saving={patchAi.isPending}
               onChange={(v) => patchAi.mutate({ ai_enabled: v })} />
-            <Toggle label="Auto-resolve" checked={ai.auto_resolve_enabled} saving={patchAi.isPending}
+            <Toggle label="Let AI act without approval" checked={ai.auto_resolve_enabled} saving={patchAi.isPending}
               onChange={(v) => patchAi.mutate({ auto_resolve_enabled: v })} />
+            {ai.auto_resolve_enabled && (
+              <>
+                {AUTOMATABLE.map(({ type, label }) => (
+                  <Toggle key={type} label={label} saving={patchAi.isPending}
+                    checked={ai.auto_allowed_types.includes(type)}
+                    onChange={(v) => patchAi.mutate({
+                      auto_allowed_types: v
+                        ? [...ai.auto_allowed_types, type]
+                        : ai.auto_allowed_types.filter((t) => t !== type),
+                    })} />
+                ))}
+                <p className="px-5 py-3 text-xs text-muted-foreground">
+                  {ai.auto_execution_available
+                    ? "Only low-risk actions run on their own. Messages to customers always need approval."
+                    : "Automatic actions are currently switched off for the whole platform, so every proposal still waits for approval."}
+                </p>
+              </>
+            )}
             <EditableField label="Approval threshold" value={ai.human_approval_threshold} saving={patchAi.isPending}
               onSave={(v) => patchAi.mutate({ human_approval_threshold: v })} />
           </>
@@ -509,6 +527,12 @@ function EditableField({ label, value, onSave, saving }: {
     </div>
   );
 }
+
+// Customer messages are not listed: the API refuses them until automatic replies are signed off.
+const AUTOMATABLE: { type: AIProposalType; label: string }[] = [
+  { type: "internal_note", label: "Add internal notes" },
+  { type: "escalation", label: "Escalate to a person" },
+];
 
 function Toggle({ label, checked, onChange, saving }: {
   label: string; checked: boolean; onChange: (v: boolean) => void; saving?: boolean;

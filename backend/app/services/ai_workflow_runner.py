@@ -16,9 +16,10 @@ sessions of their own). ``finalize_run`` then saves everything in **one transact
    requested (D7);
 6. the usage ledger (D17: completed, needs_review and no_action are billable; skipped gives the
    quota reservation back);
-7. one "needs review" notification for the organization.
+7. one "needs review" notification for the organization, or — only when every automation rule
+   passes (P10, doc 32) — nothing: the proposal is handed to ``execute_proposal_task``.
 
-After the commit: the portal event ``ai_run_completed`` (same shape as v1).
+After the commit: that hand-over, and the portal event ``ai_run_completed`` (same shape as v1).
 """
 from __future__ import annotations
 
@@ -31,7 +32,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
 from app.models.ai import AIResponseORM, AIRunORM, AISuggestedActionORM
-from app.models.audit import NotificationORM
 from app.models.base import utc_now
 from app.models.ticket import TicketMessageORM, TicketORM
 
@@ -147,6 +147,7 @@ def _payload(draft, outcome: dict) -> dict:
         "escalation_note": draft.body if escalation else "",
         "validation_issues": list(outcome.get("validation_codes") or []),
         "then_status": draft.then_status,
+        "auto_facts": outcome.get("auto_facts"),
         "generated_by": draft.generated_by,
     }
 
@@ -154,6 +155,8 @@ def _payload(draft, outcome: dict) -> dict:
 async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict, model: str,
                        duration_ms: int) -> AIRunORM:
     from app.ai_engine.workflow.state import Usage
+    from app.services.ai_command_service import auto_refusal, require_person
+    from app.services.ai_run_service import dispatch_execution
     from app.services.ai_service import RunNoLongerActive
     from app.services.usage_service import record_ai_run, release_ai_run
 
@@ -226,11 +229,13 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
                                  .execution_options(synchronize_session=False))
             elif approval.approval_required:
                 # One notification for the organization's reviewers (replaces v1's note on every run).
-                db.add(NotificationORM(
-                    organization_id=org_id, user_id=None, type="ai_review_needed",
-                    title="An AI proposal needs review",
-                    body=f"{draft.proposal_type.replace('_', ' ')} for ticket {ticket_id}",
-                ))
+                require_person(db, proposal)
+            else:
+                # P10: ``requires_approval = False`` means exactly "will run on its own". Asked here
+                # too, so that a later change of a switch never releases an old proposal.
+                refusal = await auto_refusal(db, proposal)
+                if refusal is not None:
+                    require_person(db, proposal, refusal)
 
         # Usage (D17). The run reserved one unit of the monthly limit when it was queued.
         reserved = run.quota_period is not None
@@ -255,6 +260,10 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
         raise
 
     run = await db.get(AIRunORM, run_id, populate_existing=True)
+    if proposal is not None:
+        await db.refresh(proposal)
+        if proposal.approval_status == "pending" and not proposal.requires_approval:
+            dispatch_execution(proposal.id)                   # lost if the broker is down: re-sent every minute
     try:
         from app.core.ws_manager import manager
 

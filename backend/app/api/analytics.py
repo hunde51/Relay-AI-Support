@@ -1,13 +1,15 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import extract, func, select
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import case, exists, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_portal_user
 from app.db.database import get_db
 from app.db.models import AIRunORM, TicketORM
 from app.models.ai import AISuggestedActionORM
+from app.models.base import utc_now
+from app.models.ticket import TicketEventORM
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -62,11 +64,40 @@ async def auto_resolution_rate(
                 # v1 graph's "resolve" decision, which was only a suggestion.
                 AISuggestedActionORM.organization_id == org_id, AISuggestedActionORM.approval_status == "executed",
                 AISuggestedActionORM.decision_mode == "auto",
+                # P10: an automatic internal note is not a resolution.
+                AISuggestedActionORM.execution_result["status"].as_string() == "resolved",
             )
         )
     ).scalar_one()
     rate = round(resolved / total, 4) if total else 0.0
     return {"total_ai_runs": total, "auto_resolved": resolved, "rate": rate}
+
+
+@router.get("/ai-reopen-rate")
+async def ai_reopen_rate(
+    days: int = Query(default=30, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """Tickets resolved by an AI proposal that were reopened afterwards (doc 32), for proposals run
+    automatically and those a person approved. A higher automatic rate means: automate less."""
+    cutoff = utc_now() - timedelta(days=days)
+    reopened = exists().where(TicketEventORM.ticket_id == AISuggestedActionORM.ticket_id,
+                              TicketEventORM.event_type == "ticket_reopened",
+                              TicketEventORM.created_at > AISuggestedActionORM.executed_at)
+    rows = (await db.execute(
+        select(AISuggestedActionORM.decision_mode, func.count(), func.sum(case((reopened, 1), else_=0)))
+        .where(AISuggestedActionORM.organization_id == current_user["organization_id"],
+               AISuggestedActionORM.approval_status == "executed", AISuggestedActionORM.executed_at >= cutoff,
+               AISuggestedActionORM.execution_result["status"].as_string() == "resolved")
+        .group_by(AISuggestedActionORM.decision_mode))).all()
+    found = {mode: (int(total), int(back or 0)) for mode, total, back in rows}
+
+    def part(mode: str) -> dict:
+        total, back = found.get(mode, (0, 0))
+        return {"resolved": total, "reopened": back, "rate": round(back / total, 4) if total else 0.0}
+
+    return {"days": days, "automatic": part("auto"), "approved_by_person": part("human")}
 
 
 @router.get("/peak-hours")

@@ -11,7 +11,10 @@ Changes from the original:
 - Logging is configured to JSON before tests run so warnings are readable.
 """
 import asyncio
+import atexit
 import os
+import shutil
+import tempfile
 from collections.abc import AsyncGenerator, Generator
 from typing import AsyncIterator
 
@@ -28,6 +31,11 @@ os.environ["GEMINI_API_KEY"] = "test-key"
 os.environ["JWT_SECRET"] = "test-jwt-secret-at-least-32-characters-long"
 os.environ["PLATFORM_ADMIN_SECRET"] = "test-platform-secret-at-least-32char"
 os.environ["ENVIRONMENT"] = "test"
+# Uploads and the local vector store go to a temporary folder, never to the developer's real ones.
+_TEST_DATA = tempfile.mkdtemp(prefix="relayai-tests-")
+atexit.register(shutil.rmtree, _TEST_DATA, ignore_errors=True)
+os.environ["UPLOAD_DIR"] = os.path.join(_TEST_DATA, "uploads")
+os.environ["QDRANT_PATH"] = os.path.join(_TEST_DATA, "qdrant")
 # Empty these so seed.py skips the platform_admins query entirely
 os.environ["PLATFORM_ADMIN_EMAIL"] = ""
 os.environ["PLATFORM_ADMIN_PASSWORD"] = ""

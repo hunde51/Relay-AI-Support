@@ -44,7 +44,7 @@ The two branches run **in parallel** (fan-out after eligibility, join before pol
 
 | Setting | Value | Why |
 |---|---|---|
-| `KNOWLEDGE_STRONG_SCORE` | 0.70 | The line between `weak` and `sufficient`. **A placeholder until the P9 calibration**: the measured gap between relevant and irrelevant questions at 0.63 is only 0.012. |
+| `KNOWLEDGE_STRONG_SCORE` | 0.70 (**0.72 since P9**, doc 31 §5) | The line between `weak` and `sufficient`. **A placeholder until the P9 calibration**: the measured gap between relevant and irrelevant questions at 0.63 is only 0.012. |
 | `QDRANT_TIMEOUT_SECONDS` | 10 | Explicit per-request timeout on the Qdrant server client. Before, the library default applied. |
 
 ### 2.2 v2 workflow

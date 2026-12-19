@@ -357,10 +357,15 @@ export type WorkspaceSettings = {
   region: string;
 };
 
+export type AIProposalType = "internal_note" | "escalation" | "clarifying_question" | "customer_reply";
+
 export type AISettings = {
   ai_enabled: boolean;
   auto_resolve_enabled: boolean;
   human_approval_threshold: string;
+  auto_allowed_types: AIProposalType[];
+  /** False while automatic actions are switched off for the whole platform. */
+  auto_execution_available: boolean;
 };
 
 export type NotificationSettings = {

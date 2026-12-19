@@ -217,6 +217,27 @@ def process_ai_run_task(self, ai_run_id: str):
     return outcome
 
 
+async def _execute_proposal_async(proposal_id: str) -> dict:
+    from app.services.ai_command_service import execute_auto
+
+    async with SessionLocal() as db:
+        return await execute_auto(db, proposal_id)
+
+
+@celery_app.task(
+    name="app.background.tasks.execute_proposal_task",
+    # Doc 32: safe to deliver twice (the proposal is locked and runs once), so it is acknowledged
+    # only when done. No retries: whatever goes wrong is handed to a person.
+    acks_late=True,
+    reject_on_worker_lost=True,
+    soft_time_limit=120,
+    time_limit=150,
+)
+def execute_proposal_task(proposal_id: str):
+    """Run one AI proposal without a person, if every rule still allows it (P10)."""
+    return _run_async(_execute_proposal_async(proposal_id))
+
+
 @celery_app.task(name="app.background.tasks.ai_maintenance_task")
 def ai_maintenance_task():
     """Every minute (doc 24): stop runs of inactive organizations, skip stale automatic runs,

@@ -207,6 +207,7 @@ class RunOutcome(TypedDict):
     ticket_status: str | None
     proposal_ttl_hours: int
     validation_codes: list[str]
+    auto_facts: dict                                     # for ai_policy.may_auto_execute (P10)
 
 
 class RunInput(TypedDict):

@@ -239,7 +239,7 @@ def test_refund_request_is_escalated_with_the_handoff_prompt(client, session_fac
                                  suggested_next_steps=["Check the order"], confidence=0.9)
     out, llm, _ = graph_run(client, session_factory, {"analysis_v1": analysis(requested_action="refund",
                                                                               category="billing"),
-                                                      "handoff_v1": escalation})
+                                                      "handoff_v2": escalation})
     draft = out["outcome"]["draft"]
     assert out["outcome"]["status"] == "proposed" and draft.proposal_type == "escalation"
     assert draft.escalation_team == "billing" and "reply_v1" not in prompts_called(llm)
@@ -297,7 +297,7 @@ def test_knowledge_outage_gives_an_llm_internal_note(client, session_factory):
     from app.ai_engine.workflow.context import RetrievalUnavailable
 
     note = p.HandoffOutput(summary="Customer asks how to export; knowledge search was down.", confidence=0.8)
-    out, llm, _ = graph_run(client, session_factory, {"analysis_v1": analysis(), "handoff_v1": note},
+    out, llm, _ = graph_run(client, session_factory, {"analysis_v1": analysis(), "handoff_v2": note},
                             retrieval=Retrieval(error=RetrievalUnavailable("qdrant_unavailable", retryable=True)))
     o = out["outcome"]
     assert o["status"] == "proposed" and o["draft"].proposal_type == "internal_note"

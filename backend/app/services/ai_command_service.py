@@ -15,6 +15,10 @@ The **only** code that turns an AI proposal (``ai_suggested_actions``) into tick
 - **edit** creates a new, approved revision and supersedes the original. An edited reply is sent
   as the editing agent, marked ``ai_assisted`` (D10).
 
+- **execute_auto** (P10, doc 32) applies a proposal without a person. It takes the same locks and the
+  same freshness check, then asks ``ai_policy.may_auto_execute`` again with the organization's
+  *current* settings. Any "no" hands the proposal to a person; it is never retried on its own.
+
 Errors are ``CommandRefused`` (a ``TicketRuleError``), rendered as
 ``{"detail": {"code", "message", …}}`` with the status code below.
 """
@@ -22,11 +26,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import ticket_policy as tp
+from app.core import ai_policy, ticket_policy as tp
+from app.core.config import settings
 from app.core.rbac import Permission, has_permission
 from app.core.ticket_policy import Actor, TicketRuleError
 from app.models.ai import AISuggestedActionORM
@@ -181,8 +187,10 @@ async def _ensure_fresh(db: AsyncSession, p: AISuggestedActionORM, ticket, user_
 
 # ── Commands (non-committing) ────────────────────────────────────────────────────────────────
 
-def _actor(p: AISuggestedActionORM, user_id: str | None) -> tuple[Actor, bool]:
+def _actor(p: AISuggestedActionORM, user_id: str | None, mode: str = "human") -> tuple[Actor, bool]:
     """D10: an edited proposal is sent as the editing agent, marked as AI-assisted."""
+    if mode == "auto":
+        return Actor.ai(action_id=p.id, automatic=True), False
     editor = (p.payload or {}).get("edited_by")
     if editor:
         return Actor(tp.SENDER_AGENT, user_id=editor, metadata={"ai_assisted": True, "proposal_id": p.id}), True
@@ -262,22 +270,23 @@ async def _record_failure(db: AsyncSession, proposal_id: str, organization_id: s
 
 
 async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, user_id: str | None,
-                          idempotency_key: str | None) -> dict:
-    """Execute an approved, fresh, locked proposal and commit. The caller holds both row locks."""
+                          idempotency_key: str | None, *, mode: str = "human") -> dict:
+    """Execute a fresh, locked proposal that was approved (or cleared for automatic execution) and
+    commit. The caller holds both row locks."""
     from app.services.ticket_service.core import Effects
     from app.services.ticket_service.message import deliver_email
 
     proposal_id, organization_id = p.id, p.organization_id
-    actor, ai_assisted = _actor(p, user_id)
+    actor, ai_assisted = _actor(p, user_id, mode)
     fx = Effects(organization_id)
     try:
         result, emails = await _apply(db, fx, ticket, p, actor)
         p.approval_status = "executed"
-        p.executed_by_user_id, p.executed_at, p.decision_mode = user_id, utc_now(), "human"
+        p.executed_by_user_id, p.executed_at, p.decision_mode = user_id, utc_now(), mode
         p.error_code = None
         p.execution_result = {**result, **({"idempotency_key": idempotency_key} if idempotency_key else {})}
-        _audit(db, p, user_id, "execute", {"approved_by": p.approved_by_user_id, "ai_assisted": ai_assisted,
-                                          "message_id": result.get("message_id"), "ticket_status": result["status"]})
+        _audit(db, p, user_id, "execute", {"approved_by": p.approved_by_user_id, "decision_mode": mode,
+                                          "ai_assisted": ai_assisted, "message_id": result.get("message_id"), "ticket_status": result["status"]})
         await db.commit()
     except TicketRuleError as exc:
         await db.rollback()
@@ -355,6 +364,96 @@ async def execute(db: AsyncSession, proposal_id: str, *, organization_id: str, u
     ticket = await _load_ticket(db, p)
     await _ensure_fresh(db, p, ticket, user_id, "execute")
     return Outcome(p, await _execute_locked(db, p, ticket, user_id, idempotency_key))
+
+
+async def auto_refusal(db: AsyncSession, p: AISuggestedActionORM) -> str | None:
+    """Why ``p`` may not run without a person, judged now with the current settings; None if it may.
+    A proposal without the facts saved by P10 (older, v1, or edited) is refused."""
+    from app.services.ai_workflow_ports import DbPolicyConfigPort
+
+    facts = (p.payload or {}).get("auto_facts")
+    if not isinstance(facts, dict) or p.parent_id is not None:
+        return "not_automatable"
+    if p.policy_version != ai_policy.POLICY_VERSION:
+        return "policy_changed"
+    org = await DbPolicyConfigPort.read(db, p.organization_id)
+    recent = (await db.execute(select(func.count()).select_from(AISuggestedActionORM).where(
+        AISuggestedActionORM.ticket_id == p.ticket_id, AISuggestedActionORM.decision_mode == "auto",
+        AISuggestedActionORM.executed_at > utc_now() - timedelta(hours=24)))).scalar_one()
+    _, reason = ai_policy.may_auto_execute(
+        ai_policy.ExecutionFacts(
+            proposal_type=p.proposal_type or "", proposal_status=p.approval_status,
+            approval_required=bool(p.requires_approval), risk_level=p.risk_level,
+            evidence_status=facts.get("evidence_status") or "none", requested_action=facts.get("requested_action"),
+            then_status=(p.payload or {}).get("then_status"), grounded=facts.get("grounded") is True,
+            confidence=float(facts.get("confidence") or 0.0), auto_actions_on_ticket_today=recent),
+        org, kill_switch_on=bool(settings.AI_AUTO_EXECUTION_ENABLED),
+        customer_reply_signed_off=bool(settings.AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF),
+        max_auto_actions_per_ticket_per_day=int(settings.AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY))
+    return reason
+
+
+def require_person(db: AsyncSession, p: AISuggestedActionORM, reason: str | None = None) -> None:
+    """Leave ``p`` pending for a person and tell the organization (not committed here)."""
+    from app.models.audit import NotificationORM
+
+    if reason is not None:
+        p.requires_approval = True
+        p.approval_reasons = [*(p.approval_reasons or []), f"auto:{reason}"]
+    db.add(NotificationORM(
+        organization_id=p.organization_id, user_id=None, type="ai_review_needed",
+        title="An AI proposal needs review",
+        body=f"{(p.proposal_type or 'proposal').replace('_', ' ')} for ticket {p.ticket_id}"))
+
+
+async def _hand_over(db: AsyncSession, proposal_id: str, organization_id: str, reason: str) -> None:
+    p = await _lock(db, proposal_id, organization_id)
+    if p.approval_status != "pending":
+        await db.rollback()
+        return
+    require_person(db, p, reason)
+    await db.commit()
+    await _broadcast(p, "ai_action_updated", reason=reason)
+
+
+async def execute_auto(db: AsyncSession, proposal_id: str) -> dict:
+    """Run a proposal without a person, at most once. Never raises for an expected "no": returns
+    ``{"status": "executed" | "needs_review" | "failed" | "skipped", …}``."""
+    organization_id = (await db.execute(select(AISuggestedActionORM.organization_id).where(
+        AISuggestedActionORM.id == proposal_id))).scalar_one_or_none()
+    if organization_id is None:
+        return {"status": "skipped", "reason": "proposal_not_found"}
+    p = await _lock(db, proposal_id, organization_id)
+    if p.approval_status != "pending" or p.requires_approval:
+        status = p.approval_status                            # a person, or another delivery, was first
+        await db.rollback()
+        return {"status": "skipped", "reason": "not_pending" if status != "pending" else "approval_required"}
+    ticket = await _load_ticket(db, p)                        # locks the ticket: the cap below is exact
+    try:
+        await _ensure_fresh(db, p, ticket, None, "auto_execute")
+    except CommandRefused as exc:
+        return {"status": "skipped", "reason": exc.code}
+    reason = await auto_refusal(db, p)
+    if reason is not None:
+        require_person(db, p, reason)
+        _audit(db, p, None, "auto_execute_refused", {"reason": reason})
+        await db.commit()
+        await _broadcast(p, "ai_action_updated", reason=reason)
+        return {"status": "needs_review", "reason": reason}
+    try:
+        result = await _execute_locked(db, p, ticket, None, None, mode="auto")
+    except CommandRefused as exc:                             # recorded as failed by _execute_locked
+        p = await _lock(db, proposal_id, organization_id)
+        require_person(db, p)                                 # nobody clicked, so somebody must be told
+        await db.commit()
+        return {"status": "failed", "reason": exc.code}
+    except Exception:
+        # Not retried: the cause is unknown, so a person looks at it. Nothing to do if it committed.
+        await db.rollback()
+        logger.exception("ai.command.auto_failed", extra={"proposal_id": proposal_id})
+        await _hand_over(db, proposal_id, organization_id, "execution_error")
+        return {"status": "needs_review", "reason": "execution_error"}
+    return {"status": "executed", "proposal_id": proposal_id, "ticket_id": result["ticket_id"]}
 
 
 async def reject(db: AsyncSession, proposal_id: str, *, organization_id: str, user_id: str | None,

@@ -1,6 +1,6 @@
 """The v2 workflow graph (docs/recovery/langgraph-all.md §11; LangGraph 1.2.2 APIs, §4.9).
 
-All nodes are implemented as of P6 except the optional ``verify_grounding`` (P10). No checkpointer (D2); the graph is
+No checkpointer (D2); the graph is
 side-effect-free (D3) — persisting the outcome belongs to ``ai_run_service`` (P7).
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from app.ai_engine.workflow import routing as r
 from app.ai_engine.workflow.context import WorkflowContext
 from app.ai_engine.workflow.state import RunInput, WorkflowOutput, WorkflowState
 
-GRAPH_VERSION = "2.0.0-p6"
+GRAPH_VERSION = "2.1.0"
 NODE_TIMEOUT_SECONDS = 150          # hard cap per node attempt; inner timeouts are shorter (§11.3)
 RECURSION_LIMIT = 25
 
@@ -33,7 +33,7 @@ def build_workflow():
     g.add_node("generate_proposal", n.generate_proposal)
     g.add_node("validate_proposal", n.validate_proposal)
     g.add_node("repair_proposal", n.repair_proposal)
-    g.add_node("verify_grounding", n.verify_grounding)      # optional, P10
+    g.add_node("verify_grounding", n.verify_grounding)      # only when it could be automatic (P10)
     g.add_node("downgrade_to_handoff", n.downgrade_to_handoff)
     g.add_node("decide_approval", n.decide_approval)
     g.add_node("build_outcome", n.build_outcome)

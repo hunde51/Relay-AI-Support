@@ -5,7 +5,7 @@ needs a person:
 
 - ``eligibility``         — should the run produce anything at all (§12.2)
 - ``risk_level``          — floors R1–R7; the highest wins (§17.4)
-- ``select_proposal``     — rules S2–S12, first match wins (§17.3)
+- ``select_proposal``     — rules S2–S12 without S8, first match wins (§17.3, doc 31)
 - ``composite_confidence``— the minimum of independent signals (§17.7)
 - ``decide_approval``     — rules A1–A7: approval is required if any holds (§17.5)
 - ``may_auto_execute``    — re-checked at execution time before any automatic action (§17.6)
@@ -28,7 +28,7 @@ from app.ai_engine.workflow.state import (
     ProposalDraft, TicketAnalysis, TicketSnapshot, Validation,
 )
 
-POLICY_VERSION = "2026-12.1"
+POLICY_VERSION = "2026-12.2"      # .2: P9 evaluation (doc 31): S8 retired, sign-off covers clarifying questions
 
 # Requests that always go to a person and are never automated (organizations cannot remove any).
 SENSITIVE_ACTIONS = frozenset({"refund", "cancellation", "account_change", "data_request", "security_report", "legal"})
@@ -162,8 +162,9 @@ def select_proposal(i: PolicyInputs) -> PolicyPlan:
     if e.status == "sufficient":
         return plan("customer_reply", "S7:evidence_sufficient")
     if e.status == "weak":
-        if a.missing_information:
-            return plan("clarifying_question", "S8:weak_missing_info")
+        # S8 (weak + missing information → clarifying question) was retired after the P9 evaluation:
+        # the analysis does not see the documents, so it asked for account details the answer did
+        # not need. The reply is tried first; if the documents do not answer, a person gets a note.
         return plan("customer_reply", "S9:evidence_weak")
     if a.missing_information:
         return plan("clarifying_question", "S10:no_evidence_missing_info")
@@ -221,10 +222,13 @@ def decide_approval(
         reasons.append("A4:low_confidence")
     if draft is not None and draft.evidence_conflict:
         reasons.append("A5:evidence_conflict")
-    if grounding_check and plan.proposal_type in CUSTOMER_VISIBLE and not (grounding and grounding.supported):
-        reasons.append("A6:grounding_unverified")
     if draft is not None and draft.generated_by == "template" and plan.proposal_type == "escalation":
         reasons.append("A7:template_escalation")
+    # The check runs only when nothing else asks for a person, so "not checked" is a reason of its
+    # own only then.
+    if (grounding_check and plan.proposal_type in CUSTOMER_VISIBLE
+            and (not grounding.supported if grounding is not None else not reasons)):
+        reasons.append("A6:grounding_unverified")
     return ApprovalDecision(approval_required=bool(reasons), confidence=confidence, reasons=tuple(reasons))
 
 
@@ -241,6 +245,8 @@ class ExecutionFacts:
     evidence_status: str
     requested_action: str | None
     then_status: str | None = None
+    grounded: bool = False                # the grounding check passed (customer-visible types only)
+    confidence: float = 1.0               # composite, compared with the *current* org threshold
     auto_actions_on_ticket_today: int = 0
     reasons: tuple[str, ...] = field(default_factory=tuple)
 
@@ -262,8 +268,8 @@ def may_auto_execute(
         return False, "ai_disabled"
     if not org.auto_execute_enabled or facts.proposal_type not in org.auto_allowed_types:
         return False, "not_opted_in"
-    if facts.proposal_type == "customer_reply" and not customer_reply_signed_off:
-        return False, "customer_reply_not_signed_off"
+    if facts.proposal_type in CUSTOMER_VISIBLE and not customer_reply_signed_off:
+        return False, f"{facts.proposal_type}_not_signed_off"
     if facts.proposal_status != "pending":
         return False, "not_pending"
     if facts.approval_required:
@@ -272,9 +278,12 @@ def may_auto_execute(
         return False, "sensitive_action"
     if facts.risk_level != "low":
         return False, "risk_not_low"
-    if facts.proposal_type in CUSTOMER_VISIBLE and facts.proposal_type == "customer_reply" \
-            and facts.evidence_status != "sufficient":
+    if facts.proposal_type == "customer_reply" and facts.evidence_status != "sufficient":
         return False, "evidence_not_sufficient"
+    if facts.proposal_type in CUSTOMER_VISIBLE and not facts.grounded:
+        return False, "grounding_unverified"
+    if facts.confidence < org.approval_threshold:
+        return False, "low_confidence"
     if facts.then_status == "resolved" and not (org.auto_resolve_after_reply
                                                and facts.requested_action in RESOLVABLE_ACTIONS):
         return False, "resolve_not_allowed"

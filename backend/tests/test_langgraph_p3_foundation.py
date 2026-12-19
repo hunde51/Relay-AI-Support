@@ -427,10 +427,10 @@ def test_routing_functions():
     passed = Validation(passed=True)
     repairable = Validation(passed=False, issues=(ValidationIssue(code="missing_citation", severity="block"),))
     leak = Validation(passed=False, issues=(ValidationIssue(code="secret_pattern", severity="block"),))
-    assert routing.after_validation({"validation": passed}) == "decide_approval"
-    assert routing.after_validation({"validation": repairable, "repairs": 0}) == "repair_proposal"
-    assert routing.after_validation({"validation": repairable, "repairs": 1}) == "downgrade_to_handoff"
-    assert routing.after_validation({"validation": leak, "repairs": 0}) == "downgrade_to_handoff"
+    assert routing.after_validation({"validation": passed}, Runtime(make_context())) == "decide_approval"
+    assert routing.after_validation({"validation": repairable, "repairs": 0}, Runtime(make_context())) == "repair_proposal"
+    assert routing.after_validation({"validation": repairable, "repairs": 1}, Runtime(make_context())) == "downgrade_to_handoff"
+    assert routing.after_validation({"validation": leak, "repairs": 0}, Runtime(make_context())) == "downgrade_to_handoff"
 
 
 # ── Graph skeleton ───────────────────────────────────────────────────────────────────────────
@@ -447,15 +447,6 @@ def test_graph_topology_matches_the_design():
     for edge in [("__start__", "load_context"), ("analyze_ticket", "apply_policy"), ("retrieve_evidence", "apply_policy"),
                  ("repair_proposal", "validate_proposal"), ("decide_approval", "build_outcome"), ("build_outcome", "__end__")]:
         assert edge in edges, edge
-
-
-def test_placeholder_nodes_refuse_to_run():
-    from app.ai_engine.workflow import nodes
-    from app.ai_engine.workflow.nodes import NotYetImplemented
-
-    for name in ("verify_grounding",):                                      # P10 still to come
-        with pytest.raises(NotYetImplemented):
-            run(getattr(nodes, name)(dict(STATE), Runtime(make_context())))
 
 
 def test_fan_out_runs_branches_in_parallel_and_reducers_merge(client, session_factory, monkeypatch):

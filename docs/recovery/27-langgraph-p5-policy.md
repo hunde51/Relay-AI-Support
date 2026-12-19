@@ -27,7 +27,7 @@ Rule S1 (not eligible) is handled before this, by `ai_policy.eligibility` and th
 | S5 | requested action is sensitive (refund, cancellation, account change, data request, security report, legal) | `escalation` | `S5:sensitive_action:<x>` |
 | S6 | the model recommends a person, **or** the customer is angry, **or** ≥ 2 reopens / escalations in 90 days, **or** the SLA is breached | `escalation` | `S6:human_requested` / `angry` / `repeat_issue` / `sla_breached` |
 | S7 | sufficient evidence | `customer_reply` | `S7:evidence_sufficient` |
-| S8 | weak evidence and information missing | `clarifying_question` | `S8:weak_missing_info` |
+| ~~S8~~ | **Retired in P9 (doc 31 §4).** Was: weak evidence and information missing → `clarifying_question` | — | — |
 | S9 | weak evidence | `customer_reply` (always reviewed: risk ≥ medium) | `S9:evidence_weak` |
 | S10 | no evidence and information missing | `clarifying_question` | `S10:no_evidence_missing_info` |
 | S11 | no evidence and high urgency | `escalation` | `S11:no_evidence_urgent` |
@@ -70,7 +70,7 @@ The check refuses with a reason code at the first rule that fails:
 - `platform_disabled`: the kill switch is off;
 - `org_inactive` or `ai_disabled`;
 - `not_opted_in`;
-- `customer_reply_not_signed_off`: automatic customer replies need the P9 sign-off;
+- `customer_reply_not_signed_off` and, since P9, `clarifying_question_not_signed_off`: automatic customer messages need the P9 sign-off (doc 31 §8: not given);
 - `not_pending`: the proposal is stale, expired or decided;
 - `approval_required`;
 - `sensitive_action`;
