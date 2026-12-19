@@ -34,6 +34,19 @@ x-backend-env: &backend-env
   STRIPE_PRICE_TO_PLAN: ${STRIPE_PRICE_TO_PLAN:-}
   STORAGE_BACKEND: local
   UPLOAD_DIR: /app/uploads
+  # AI switches (docs/recovery/34). A name without a value is passed on only when it is set in
+  # .env or the shell; otherwise the application's own default applies.
+  LLM_MODEL:
+  AI_WORKFLOW_VERSION:
+  AI_AUTO_EXECUTION_ENABLED:
+  AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF:
+  AI_MAX_CONCURRENT_RUNS_PER_ORG:
+  AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR:
+  AI_MAX_TEST_AUTO_RUNS_PER_ORG_PER_DAY:
+  AI_STEP_RETENTION_DAYS:
+  AI_COST_ALERT_USD:
+  # Every process of a container writes its metrics here (a tmpfs, so it starts empty).
+  PROMETHEUS_MULTIPROC_DIR: /run/relayai-metrics
 
 services:
 
@@ -94,6 +107,8 @@ services:
     command: alembic upgrade head
     environment:
       <<: *backend-env
+    tmpfs:
+      - /run/relayai-metrics:mode=1777
     depends_on:
       db:
         condition: service_healthy
@@ -112,6 +127,8 @@ services:
       - "8000:8000"
     environment:
       <<: *backend-env
+    tmpfs:
+      - /run/relayai-metrics:mode=1777
     volumes:
       - uploads:/app/uploads
     depends_on:
@@ -143,6 +160,9 @@ services:
         --hostname=worker@%h
     environment:
       <<: *backend-env
+      WORKER_METRICS_PORT: 9100    # inside the compose network only
+    tmpfs:
+      - /run/relayai-metrics:mode=1777
     volumes:
       - uploads:/app/uploads
     depends_on:
@@ -177,6 +197,9 @@ services:
         --hostname=ai-worker@%h
     environment:
       <<: *backend-env
+      WORKER_METRICS_PORT: 9100    # inside the compose network only
+    tmpfs:
+      - /run/relayai-metrics:mode=1777
     volumes:
       - uploads:/app/uploads
     depends_on:
@@ -208,11 +231,29 @@ services:
       <<: *backend-env
     volumes:
       - celerybeat_schedule:/app/celerybeat
+    tmpfs:
+      - /run/relayai-metrics:mode=1777
     depends_on:
       redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Optional monitoring: docker compose --profile monitoring up -d
+  # Metrics and alert rules (docs/recovery/34). Reachable from this machine only.
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./ops/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
     restart: unless-stopped
 
   frontend:
@@ -237,6 +278,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  prometheus_data:
   pgdata:
   redis_data:
   qdrant_data:

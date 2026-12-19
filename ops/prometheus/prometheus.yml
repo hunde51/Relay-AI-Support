@@ -1,0 +1,13 @@
+# Scrapes the API and both Celery workers (docs/recovery/34-langgraph-p12-operations.md).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+rule_files:
+  - alerts.yml
+scrape_configs:
+  - job_name: relayai-api
+    static_configs: [{targets: ["backend:8000"]}]
+  - job_name: relayai-worker
+    dns_sd_configs: [{names: ["celery_worker"], type: A, port: 9100}]     # finds every replica
+  - job_name: relayai-ai-worker
+    dns_sd_configs: [{names: ["celery_ai_worker"], type: A, port: 9100}]

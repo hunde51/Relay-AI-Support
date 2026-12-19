@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.core import log_context
 from app.core.config import settings
 
 EXCLUDED_PATHS = {"/health", "/docs", "/redoc", "/openapi.json", "/metrics"}
@@ -67,8 +68,13 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
     """Structured request logging with request ID, duration, and auth context."""
 
     async def dispatch(self, request: Request, call_next: Callable):
-        request_id = str(uuid.uuid4())[:8]
+        # The full id: api_request_logs.request_id is unique, and 8 characters collide (X-01).
+        request_id = uuid.uuid4().hex
         request.state.request_id = request_id
+        with log_context.bound(request_id=request_id):
+            return await self._handle(request, call_next, request_id)
+
+    async def _handle(self, request: Request, call_next: Callable, request_id: str):
         start = time.monotonic()
 
         try:
@@ -158,7 +164,7 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
                     db,
                     organization_id=principal["organization_id"],
                     api_key_id=principal.get("key_id"),
-                    request_id=getattr(state, "request_id", None) or str(uuid.uuid4())[:8],
+                    request_id=getattr(state, "request_id", None) or uuid.uuid4().hex,
                     method=request.method,
                     path=getattr(route, "path", None) or request.url.path,
                     status_code=status_code,

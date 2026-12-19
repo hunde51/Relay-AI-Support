@@ -2863,6 +2863,8 @@ Runs record their policy reason codes and versions. Ticket timeline events keep 
 
 ### 23.2 Cost illustration
 
+**Measured on 2026-12-19: about $0.79 per 1,000 v2 runs (doc 34 §4).** The figures below are older estimates.
+
 These are **illustrative** figures. They use the repository's own price table for `gemini-2.0-flash` (`usage_service.py:40`: $0.10 per 1M input tokens, $0.40 per 1M output tokens), because no price exists for the configured model (F-34). Token counts are estimates at about 4 characters per token, consistent with `token_estimate` (doc 21, D10). Thinking tokens, if the model produces them, are billed as output and could change these figures materially. **Unknown / Requires Verification.**
 
 | Scenario | Current input / output tokens | Current cost per run | Proposed input / output | Proposed cost per run |

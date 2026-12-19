@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 
 from app.ai_engine.workflow.context import assert_same_tenant
 from app.ai_engine.workflow.state import WRITERS
+from app.core.metrics import ai_node_duration
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,14 @@ class DbRunJournal:
                 logger.warning("ai.journal.stream_failed", extra={"run_id": self.run_id, "node": node}, exc_info=True)
 
 
+def _observe(node: str, status: str, clock: float, code: str | None) -> int:
+    elapsed = time.monotonic() - clock
+    ai_node_duration.labels(node=node, status=status).observe(elapsed)
+    logger.info("ai.node.failed" if status == "failed" else "ai.node.completed", extra={
+        "node": node, "status": status, "duration_ms": int(elapsed * 1000), "error_code": code})
+    return int(elapsed * 1000)
+
+
 def instrumented(node: str, summarize=None):
     """Wrap a node ``async (state, runtime) -> dict``: tenant check, writer-map check, timing and
     one journal step. A node that recorded an error of its own is ``degraded``; one that raised is
@@ -107,18 +116,17 @@ def instrumented(node: str, summarize=None):
             try:
                 update = await fn(state, runtime)
             except Exception as exc:
+                code = getattr(exc, "code", None) or type(exc).__name__
                 await ctx.journal.step(node=node, status="failed", started_at=started,
-                                       duration_ms=int((time.monotonic() - clock) * 1000), summary={},
-                                       error_code=getattr(exc, "code", None) or type(exc).__name__)
+                                       duration_ms=_observe(node, "failed", clock, code), summary={}, error_code=code)
                 raise
             update = update or {}
             check_writes(node, update)
             own_errors = [e for e in update.get("errors") or [] if getattr(e, "node", None) == node]
+            status, code = ("degraded", own_errors[-1].code) if own_errors else ("completed", None)
             await ctx.journal.step(
-                node=node, status="degraded" if own_errors else "completed", started_at=started,
-                duration_ms=int((time.monotonic() - clock) * 1000),
-                summary=summarize(update) if summarize else {},
-                error_code=own_errors[-1].code if own_errors else None,
+                node=node, status=status, started_at=started, duration_ms=_observe(node, status, clock, code),
+                summary=summarize(update) if summarize else {}, error_code=code,
             )
             return update
         return wrapper

@@ -527,7 +527,8 @@ def test_secret_never_logged(client, org, caplog):
     new_ticket(client, full)
     client.get("/v1/tickets/TKT-NOPE", headers=K(full))
     client.get("/v1/tickets/TKT-NOPE", headers=K(full[:-1] + "x"))
-    secret_part = full.rsplit("_", 1)[-1]
+    secret_part = full.split("_", 3)[-1]          # the secret itself may contain "_"
+    assert len(secret_part) == 43
     for rec in caplog.records:
         text = rec.getMessage() + " " + json.dumps(getattr(rec, "__dict__", {}), default=str)
         assert secret_part not in text

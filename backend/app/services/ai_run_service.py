@@ -22,10 +22,11 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import metrics
 from app.core.config import settings
 from app.core.ticket_policy import Actor
 from app.models.ai import AIRunORM
@@ -196,6 +197,8 @@ async def enqueue(
         if active.status == "running" and not active.rerun_requested:
             active.rerun_requested = True
         await db.commit()
+        logger.info("ai.run.coalesced", extra={"run_id": active.id, "org": organization_id, "ticket_id": ticket_id,
+                                               "trigger": trigger})
         return run_payload(active, coalesced=True)
 
     try:
@@ -231,6 +234,9 @@ async def enqueue(
         await db.commit()
         return run_payload(active, coalesced=True)
     await db.refresh(run)
+    # Joins the request (request_id, from the log context) to the run.
+    logger.info("ai.run.enqueued", extra={"run_id": run.id, "org": organization_id, "ticket_id": ticket_id,
+                                          "trigger": trigger})
 
     if settings.REDIS_URL:
         # Never run inline when a broker exists: if it is down, the run stays queued and the
@@ -443,6 +449,57 @@ async def run_maintenance(db: AsyncSession) -> dict:
 
     for run_id in dict.fromkeys(to_dispatch):
         out["dispatched"] += int(dispatch(run_id))
+    for result in ("requeued", "failed"):
+        metrics.ai_runs_reaped_total.labels(result=result).inc(out[f"reaped_{result}"])
+    for reason, status in (("expired", "expired"), ("ticket_closed", "canceled"), ("org_inactive", "canceled")):
+        metrics.ai_proposals_total.labels(status=status, decision_mode="none").inc(out[f"proposals_{reason}"])
     if any(out.values()):
-        logger.info("ai.run.maintenance", extra=out)
+        logger.info("ai.run.maintenance", extra={"counts": dict(out)})
+    try:
+        await measure_backlog(db)
+    except Exception:
+        await db.rollback()
+        logger.warning("ai.backlog.not_measured", exc_info=True)
     return out
+
+
+async def measure_backlog(db: AsyncSession) -> None:
+    """What is waiting now, for the alerts (doc 34 §4). Platform-wide: never per organization."""
+    from app.models.ai import AISuggestedActionORM
+
+    now = utc_now()
+    for model, where, count, oldest in (
+        (AIRunORM, (AIRunORM.status == "queued",), metrics.ai_queued_runs, metrics.ai_oldest_queued_seconds),
+        (AISuggestedActionORM,
+         (AISuggestedActionORM.approval_status == "pending", AISuggestedActionORM.requires_approval.is_(True)),
+         metrics.ai_pending_proposals, metrics.ai_oldest_pending_seconds),
+    ):
+        n, first = (await db.execute(select(func.count(), func.min(model.created_at)).where(*where))).one()
+        count.set(n)
+        oldest.set(max(0.0, (now - first).total_seconds()) if first else 0)
+    await db.commit()
+    metrics.ai_maintenance_last_run.set_to_current_time()
+
+
+async def purge_old_steps(db: AsyncSession, *, batch: int = 1000) -> int:
+    """Delete the step journal older than ``AI_STEP_RETENTION_DAYS`` (§20.7). Runs, proposals and
+    usage stay; steps of unfinished runs and steps a tool call refers to are kept."""
+    from app.models.ai import AIStepORM, AIToolCallORM
+
+    if settings.AI_STEP_RETENTION_DAYS <= 0:
+        return 0
+    cutoff, deleted = utc_now() - timedelta(days=settings.AI_STEP_RETENTION_DAYS), 0
+    while True:
+        ids = (await db.execute(
+            select(AIStepORM.id).join(AIRunORM, AIRunORM.id == AIStepORM.ai_run_id)
+            .where(AIStepORM.created_at < cutoff, AIRunORM.status.not_in(ACTIVE_STATUSES),
+                   ~select(AIToolCallORM.id).where(AIToolCallORM.step_id == AIStepORM.id).exists())
+            .limit(batch))).scalars().all()
+        if not ids:
+            break
+        await db.execute(delete(AIStepORM).where(AIStepORM.id.in_(ids)).execution_options(synchronize_session=False))
+        await db.commit()
+        deleted += len(ids)
+    if deleted:
+        logger.info("ai.steps.purged", extra={"counts": {"deleted": deleted}})
+    return deleted

@@ -37,7 +37,7 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | D11 | Widget | Receives only customer-visible messages, no AI steps | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
 | D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Approved** (owner go-ahead for P11, 2026-12-19); built in P11 (doc 33) | P11 |
 | D13 | Queues | Dedicated Celery `ai` queue and worker | **Approved** (owner, 2026-12-18) | **P2** |
-| D14 | Tracing | Optional self-hosted OpenTelemetry; no LangSmith with customer data | Proposed | P12 |
+| D14 | Tracing | Optional self-hosted OpenTelemetry; no LangSmith with customer data | **Approved** (owner go-ahead for P12, 2026-12-19): LangSmith refused in production; OpenTelemetry not added (doc 34 §7) | P12 |
 | D15 | Migration | v2 next to v1 behind `AI_WORKFLOW_VERSION` | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |
 | D16 | Retries and time limits | One retry owner per dependency; run deadline 300 s / 330 s | **Approved** (owner, 2026-12-18) | **P2** |
 | D17 | Billing | `completed`, `needs_review`, `no_action` are billable; `skipped`, `failed`, `canceled` release the reservation | **Approved** (owner, 2026-12-18) | P7 |

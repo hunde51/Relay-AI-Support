@@ -123,6 +123,12 @@ class Settings(BaseSettings):
     # Which AI workflow runs (doc 29, D15): "v1" (the original graph, default) or "v2" (the
     # rebuilt evidence → policy → proposal workflow). Switching back to v1 needs no migration.
     AI_WORKFLOW_VERSION: Literal["v1", "v2"] = "v1"
+    # The step journal of AI runs (``ai_steps``) is deleted after this many days; 0 = kept forever
+    # (doc 34 §5). Runs, proposals and usage are not touched.
+    AI_STEP_RETENTION_DAYS: int = 90
+    # LangSmith tracing sends prompts (customer text) to a third party. Production refuses to start
+    # with its environment variables set unless this is true (D14).
+    AI_ALLOW_EXTERNAL_TRACING: bool = False
     REQUEST_LOG_RETENTION_DAYS: int = 90
 
     # Email integration
@@ -295,6 +301,19 @@ class Settings(BaseSettings):
         if v < 1:
             raise ValueError("KNOWLEDGE_DOCX_MAX_COMPRESSION_RATIO must be at least 1")
         return v
+
+
+TRACING_VARIABLES = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+
+
+def assert_no_external_tracing(config) -> None:
+    """D14: called when the API and the Celery workers start."""
+    active = [n for n in TRACING_VARIABLES if os.environ.get(n, "").strip().lower() in ("1", "true", "yes", "on")]
+    if active and config.ENVIRONMENT.lower() == "production" and not getattr(config, "AI_ALLOW_EXTERNAL_TRACING", False):
+        raise RuntimeError(
+            f"{', '.join(active)} would send customer text to LangSmith. Unset it, or set "
+            "AI_ALLOW_EXTERNAL_TRACING=true if that was approved."
+        )
 
 
 def require_gemini_api_key() -> str:

@@ -1,0 +1,82 @@
+# AI alerts (docs/recovery/langgraph-all.md §24.7). Each one has a section in the runbook:
+# docs/recovery/34-langgraph-p12-operations.md §6. They are shown by Prometheus; connect an
+# Alertmanager to be told about them. Tested by alerts_test.yml.
+groups:
+  - name: relayai-ai
+    rules:
+      - alert: AIRunsFailing
+        expr: |
+          sum(increase(relayai_ai_run_duration_seconds_count{outcome="failed"}[15m]))
+            / sum(increase(relayai_ai_run_duration_seconds_count{outcome!="retry"}[15m])) > 0.05
+          and sum(increase(relayai_ai_run_duration_seconds_count{outcome="failed"}[15m])) >= 3
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "More than 5% of AI runs failed in the last 15 minutes"}
+
+      - alert: AIQueueSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(relayai_ai_queue_age_seconds_bucket[15m]))) > 120
+          or max(relayai_ai_oldest_queued_run_seconds) > 120
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "AI runs wait more than 2 minutes for a worker"}
+
+      - alert: AIProviderRateLimited
+        expr: sum(increase(relayai_ai_llm_calls_total{outcome="ai_rate_limited"}[10m])) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The model provider is refusing calls: quota or rate limit reached"}
+
+      # A wrong key, model name or request. A counter that first appears at 1 has no increase()
+      # yet, hence the second part.
+      - alert: AIProviderConfigurationError
+        expr: |
+          sum(increase(relayai_ai_llm_calls_total{outcome="ai_provider_error"}[10m])) > 0
+          or sum(relayai_ai_llm_calls_total{outcome="ai_provider_error"}
+                 unless relayai_ai_llm_calls_total{outcome="ai_provider_error"} offset 10m) > 0
+        labels: {severity: critical}
+        annotations: {summary: "The model provider rejected a call: check the API key and LLM_MODEL"}
+
+      - alert: AIKnowledgeSearchFailing
+        expr: |
+          sum(increase(relayai_ai_retrieval_total{grade="failed"}[15m]))
+            / sum(increase(relayai_ai_retrieval_total[15m])) > 0.01
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "More than 1% of knowledge searches fail"}
+
+      - alert: AIWorkerDied
+        expr: sum(increase(relayai_ai_runs_reaped_total[10m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "A worker died while working on an AI run"}
+
+      - alert: AIApprovalBacklog
+        expr: max(relayai_ai_oldest_pending_proposal_seconds) > 86400
+        for: 10m
+        labels: {severity: info}
+        annotations: {summary: "An AI proposal has waited more than 24 hours for a person"}
+
+      # 30% is a starting value: there is no production baseline yet.
+      - alert: AIProposalsUnused
+        expr: |
+          sum(increase(relayai_ai_proposals_total{status=~"stale|expired"}[1d]))
+            / sum(increase(relayai_ai_proposals_total{status=~"pending|stale",decision_mode="none"}[1d])) > 0.3
+        for: 1h
+        labels: {severity: info}
+        annotations: {summary: "More than 30% of AI proposals became stale or expired in a day"}
+
+      - alert: AIMaintenanceStopped
+        expr: |
+          time() - max(relayai_ai_maintenance_last_run_timestamp_seconds) > 300
+          or absent(relayai_ai_maintenance_last_run_timestamp_seconds)
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "The AI maintenance task is not running: check celery_beat and celery_worker"}
+
+      - alert: RelayAITargetDown
+        expr: |
+          up{job=~"relayai-.*"} == 0
+          or absent(up{job="relayai-api"}) or absent(up{job="relayai-worker"}) or absent(up{job="relayai-ai-worker"})
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.job }} does not answer"}

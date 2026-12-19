@@ -16,11 +16,16 @@ the policy then never sends a customer reply (§14.3).
 """
 from __future__ import annotations
 
+import logging
+
 from app.ai_engine.workflow.context import RetrievalUnavailable, WorkflowSettings
 from app.ai_engine.workflow.journal import instrumented
 from app.ai_engine.workflow.markers import find_markers
 from app.ai_engine.workflow.state import Evidence, EvidenceItem, NodeError, TicketSnapshot
 from app.core import knowledge_policy as kp
+from app.core.metrics import ai_retrieval_top_score, ai_retrieval_total
+
+logger = logging.getLogger(__name__)
 
 
 def retrieval_query(ticket: TicketSnapshot) -> str | None:
@@ -60,9 +65,22 @@ def _summary(update: dict) -> dict:
             "top_score": evidence.top_score, "markers": len(evidence.injection_markers)}
 
 
+def _observe(evidence: Evidence) -> None:
+    ai_retrieval_total.labels(grade=evidence.status, reason=evidence.reason or "none").inc()
+    if evidence.top_score is not None and evidence.items:
+        ai_retrieval_top_score.observe(evidence.top_score)
+    logger.info("ai.retrieval", extra={"grade": evidence.status, "reason": evidence.reason,
+                                       "results": len(evidence.items), "top_score": evidence.top_score})
+
+
 @instrumented("retrieve_evidence", summarize=_summary)
 async def retrieve_evidence(state, runtime) -> dict:
-    ctx = runtime.context
+    update = await _retrieve(state, runtime.context)
+    _observe(update["evidence"])
+    return update
+
+
+async def _retrieve(state, ctx) -> dict:
     query = retrieval_query(state["ticket"])
     if query is None:
         return {"evidence": Evidence(status="none", reason="empty_query")}

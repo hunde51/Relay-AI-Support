@@ -15,6 +15,7 @@ from typing import Callable
 
 from app.ai_engine.errors import run_error_code
 from app.ai_engine.workflow.state import Usage
+from app.core.metrics import ai_llm_calls_total, ai_llm_latency, ai_llm_tokens_total
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +121,14 @@ class GeminiGateway:
         raise LLMCallFailed("schema_invalid", retryable=False, usage=total)
 
     def _log(self, prompt_id: str, started: float, usage: Usage, outcome: str) -> None:
+        elapsed = time.monotonic() - started
+        ai_llm_calls_total.labels(prompt_id=prompt_id, outcome=outcome).inc()
+        ai_llm_latency.labels(prompt_id=prompt_id).observe(elapsed)
+        for kind, tokens in (("input", usage.input_tokens), ("output", usage.output_tokens),
+                             ("thought", usage.thought_tokens)):
+            ai_llm_tokens_total.labels(prompt_id=prompt_id, kind=kind).inc(tokens)
         logger.info("ai.llm.call", extra={
-            "prompt_id": prompt_id, "model": self.model, "outcome": outcome,
-            "latency_ms": int((time.monotonic() - started) * 1000),
+            "prompt_id": prompt_id, "model": self.model, "outcome": outcome, "latency_ms": int(elapsed * 1000),
             "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
             "thought_tokens": usage.thought_tokens,
         })

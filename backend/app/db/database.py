@@ -5,7 +5,8 @@ from app.models.base import Base  # noqa: F401 — re-exported for migrations
 
 DATABASE_URL = settings.DATABASE_URL
 
-engine = create_async_engine(DATABASE_URL, echo=False)
+# hide_parameters: a database error must not put message texts or emails into logs or ai_runs.error.
+engine = create_async_engine(DATABASE_URL, echo=False, hide_parameters=True)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 

@@ -31,6 +31,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import metrics
 from app.core.config import settings
 from app.models.ai import AIResponseORM, AIRunORM, AISuggestedActionORM
 from app.models.base import utc_now
@@ -153,6 +154,24 @@ def _payload(draft, outcome: dict) -> dict:
     }
 
 
+def _observe_outcome(outcome: dict, proposal: AISuggestedActionORM | None) -> None:
+    """Metrics and one log line for a saved outcome: codes only."""
+    plan, approval = outcome.get("plan"), outcome.get("approval")
+    reasons = [*(plan.reasons if plan else ()), *(approval.reasons if approval else ())]
+    kind = plan.proposal_type if plan else "none"
+    for reason in reasons:
+        metrics.ai_policy_decisions_total.labels(proposal_type=kind, reason=reason).inc()
+    for code in outcome.get("validation_codes") or []:
+        metrics.ai_validation_issues_total.labels(code=code).inc()
+    if proposal is not None:
+        metrics.ai_proposals_total.labels(status=proposal.approval_status, decision_mode="none").inc()
+    logger.info("ai.policy.decision", extra={
+        "proposal_type": kind, "risk_level": plan.risk_level if plan else None, "reasons": reasons,
+        "approval_required": proposal.requires_approval if proposal is not None else None,
+        "policy_version": (outcome.get("versions") or {}).get("policy"),
+        "proposal_id": proposal.id if proposal is not None else None})
+
+
 async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict, model: str,
                        duration_ms: int) -> AIRunORM:
     from app.ai_engine.workflow.state import Usage
@@ -263,6 +282,7 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
         await db.rollback()
         raise
 
+    _observe_outcome(outcome, proposal)
     await dispatch_deliveries(db, deliveries)
     run = await db.get(AIRunORM, run_id, populate_existing=True)
     if proposal is not None:

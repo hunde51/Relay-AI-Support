@@ -31,7 +31,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import ai_policy, ticket_policy as tp
+from app.core import ai_policy, metrics, ticket_policy as tp
 from app.core.config import settings
 from app.core.rbac import Permission, has_permission
 from app.core.ticket_policy import Actor, TicketRuleError
@@ -124,6 +124,20 @@ async def _broadcast(p: AISuggestedActionORM, event: str, **extra) -> None:
         logger.warning("ai.command.broadcast_failed", extra={"proposal_id": p.id}, exc_info=True)
 
 
+def _observe(p: AISuggestedActionORM, event: str, *, mode: str = "human", status: str | None = None,
+             user_id: str | None = None, code: str | None = None, decided: str | None = None) -> None:
+    """One log line and the metrics of a saved change. ``decided`` also records how long the
+    proposal waited for a person."""
+    metrics.ai_proposals_total.labels(status=status or p.approval_status, decision_mode=mode).inc()
+    if decided:
+        metrics.ai_approval_latency.labels(outcome=decided).observe(
+            max(0.0, (utc_now() - p.created_at).total_seconds()))
+    logger.info(f"ai.proposal.{event}", extra={
+        "proposal_id": p.id, "run_id": p.ai_run_id, "org": p.organization_id, "ticket_id": p.ticket_id,
+        "proposal_type": p.proposal_type, "status": status or p.approval_status, "decision_mode": mode,
+        "user": user_id, "code": code})
+
+
 async def staleness(db: AsyncSession, p: AISuggestedActionORM, ticket) -> tuple[str, str] | None:
     """§18.5: ``(new status, reason)`` when the proposal may no longer be acted on, else None."""
     from app.models.knowledge import KnowledgeDocumentORM
@@ -181,6 +195,7 @@ async def _ensure_fresh(db: AsyncSession, p: AISuggestedActionORM, ticket, user_
     p.approval_status, p.error_code = status, reason
     _audit(db, p, user_id, f"{op}_refused", {"reason": reason})
     await db.commit()
+    _observe(p, "refused", mode="auto" if op == "auto_execute" else "human", user_id=user_id, code=reason)
     await _broadcast(p, "ai_action_updated", reason=reason)
     raise CommandRefused(REFUSAL_CODE[status], 409, reason=reason, status=status)
 
@@ -262,6 +277,8 @@ async def _record_failure(db: AsyncSession, proposal_id: str, organization_id: s
             p.approval_status, p.error_code = "failed", code
         _audit(db, p, user_id, "execute_failed", {"error_code": code, "final": final})
         await db.commit()
+        _observe(p, "failed", mode="auto" if user_id is None else "human", status="failed" if final else "error",
+                 user_id=user_id, code=code)
         if final:
             await _broadcast(p, "ai_action_updated", reason=code)
     except Exception:
@@ -302,6 +319,7 @@ async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, use
         logger.warning("ai.command.execute_error", extra={"proposal_id": proposal_id,
                                                           "error_class": type(exc).__name__})
         raise
+    _observe(p, "executed", mode=mode, user_id=user_id)
     await fx.run(db)
     for msg in emails:                                        # existing doc-14 delivery, after commit
         await deliver_email(db, ticket, msg)
@@ -339,9 +357,12 @@ async def approve(db: AsyncSession, proposal_id: str, *, organization_id: str, u
     _audit(db, p, user_id, "approve", {"approval_reasons": list(p.approval_reasons or []), "execute": execute})
     if not execute:
         await db.commit()
+        _observe(p, "decided", user_id=user_id, decided="approved")
         await _broadcast(p, "ai_action_approved")
         return Outcome(p)
-    return Outcome(p, await _execute_locked(db, p, ticket, user_id, idempotency_key))
+    result = await _execute_locked(db, p, ticket, user_id, idempotency_key)
+    _observe(p, "decided", status="approved", user_id=user_id, decided="approved")
+    return Outcome(p, result)
 
 
 async def execute(db: AsyncSession, proposal_id: str, *, organization_id: str, user_id: str | None,
@@ -415,6 +436,7 @@ async def _hand_over(db: AsyncSession, proposal_id: str, organization_id: str, r
         return
     require_person(db, p, reason)
     await db.commit()
+    _observe(p, "refused", mode="auto", status="needs_review", code=reason)
     await _broadcast(p, "ai_action_updated", reason=reason)
 
 
@@ -440,6 +462,7 @@ async def execute_auto(db: AsyncSession, proposal_id: str) -> dict:
         require_person(db, p, reason)
         _audit(db, p, None, "auto_execute_refused", {"reason": reason})
         await db.commit()
+        _observe(p, "refused", mode="auto", status="needs_review", code=reason)
         await _broadcast(p, "ai_action_updated", reason=reason)
         return {"status": "needs_review", "reason": reason}
     try:
@@ -475,6 +498,7 @@ async def reject(db: AsyncSession, proposal_id: str, *, organization_id: str, us
     p.execution_result = {"rejection": {"reason_code": reason_code, "comment": comment}}
     _audit(db, p, user_id, "reject", {"reason_code": reason_code, "has_comment": comment is not None})
     await db.commit()
+    _observe(p, "decided", user_id=user_id, code=reason_code, decided="rejected")
     await _broadcast(p, "ai_action_rejected")
     return Outcome(p)
 
@@ -527,6 +551,7 @@ async def edit(db: AsyncSession, proposal_id: str, *, organization_id: str, user
     # A revision has its own id, so receivers are told about it before it is executed (doc 33).
     deliveries = await stage_proposal_event(db, "ai.proposal.created", revision)
     await db.commit()
+    _observe(p, "decided", user_id=user_id, decided="edited")
     await dispatch_deliveries(db, deliveries)
     await _broadcast(p, "ai_action_updated", superseded_by_id=revision.id)
     await _broadcast(revision, "ai_action_approved", parent_id=p.id)

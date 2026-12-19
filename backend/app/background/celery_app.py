@@ -1,8 +1,10 @@
 from celery import Celery
 
-from app.core.config import settings
+from app.background import observability  # noqa: F401 — connects the worker signals
+from app.core.config import assert_no_external_tracing, settings
 
 
+assert_no_external_tracing(settings)     # a worker does not run the API's startup checks
 broker_url = settings.REDIS_URL or "redis://redis:6379/0"
 
 celery_app = Celery(
@@ -29,6 +31,10 @@ celery_app.conf.update(
         "ai-maintenance-every-1m": {
             "task": "app.background.tasks.ai_maintenance_task",
             "schedule": 60.0,  # reaper, dispatcher, stale and inactive runs (doc 24)
+        },
+        "ai-retention-every-day": {
+            "task": "app.background.tasks.ai_retention_task",
+            "schedule": 86400.0,  # step journal older than AI_STEP_RETENTION_DAYS (doc 34)
         },
         "poll-gmail-every-60s": {
             "task": "app.background.tasks.poll_gmail_task",

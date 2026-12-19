@@ -7,9 +7,12 @@ from app.ai_engine.graph import agent_graph
 from app.ai_engine.state import AgentState
 from app.repositories import ticket_repository
 from app.db.models import OrganizationSettingsORM
+from app.core import log_context
 from app.core.config import settings
+from app.core.metrics import ai_duplicate_deliveries_total, ai_queue_age, ai_runs_active, ai_runs_total
 
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +85,23 @@ async def _end_run(db: AsyncSession, ai_run: AIRunORM, error: str, code: str) ->
 
 
 async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool = False) -> dict:
+    """One attempt of a run, with its ids on every log line and its duration measured (doc 34)."""
+    from app.core.metrics import ai_run_duration
+
+    started = time.monotonic()
+    with log_context.bound(run_id=ai_run_id):
+        out = await _process_ai_run(db, ai_run_id, allow_retry=allow_retry)
+        # Not an attempt: unknown run, duplicate message, or the organization is at its limit.
+        if "attempt" in log_context.current():
+            # A run that could not start returns only {"error": ...}; it is saved as failed.
+            outcome = "retry" if out.get("retry_in") else out.get("status", "failed")
+            ai_run_duration.labels(outcome=outcome).observe(time.monotonic() - started)
+            logger.info("ai.run.finalized", extra={"status": outcome,
+                                                   "duration_ms": int((time.monotonic() - started) * 1000)})
+        return out
+
+
+async def _process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool) -> dict:
     """Run one attempt of a queued AI run (doc 24).
 
     The run is claimed first (``queued → running``, compare-and-set): a duplicate broker delivery
@@ -98,10 +118,16 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
         current = await db.get(AIRunORM, ai_run_id, populate_existing=True)
         if claimed.reason == "org_busy":
             return ai_run_service.run_payload(current, requeue_in=ai_run_service.ORG_BUSY_RETRY_SECONDS)
-        logger.info("ai.run.duplicate_delivery", extra={"ai_run_id": ai_run_id, "status": current.status})
+        ai_duplicate_deliveries_total.inc()
+        logger.info("ai.run.duplicate_delivery", extra={"status": current.status})
         return ai_run_service.run_payload(current, duplicate_delivery=True)
     ai_run = claimed.run
-    attempt = ai_run.attempt
+    attempt, trigger = ai_run.attempt, ai_run.trigger
+    log_context.add(attempt=attempt, org=ai_run.organization_id, ticket_id=ai_run.ticket_id)
+    waited = max(0.0, (_utc_now() - (ai_run.created_at if attempt == 1 else ai_run.available_at or ai_run.created_at))
+                 .total_seconds())
+    ai_queue_age.observe(waited)
+    logger.info("ai.run.claimed", extra={"trigger": trigger, "queue_age_ms": int(waited * 1000)})
 
     # Scoped by the run's organization: a run can never load another tenant's ticket (F-03).
     ticket = await ticket_repository.get_by_id_scoped(db, ai_run.ticket_id, ai_run.organization_id or "")
@@ -121,7 +147,6 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
     if org_settings and not org_settings.ai_enabled:
         return await _end_run(db, ai_run, "AI disabled for organization", "ai_disabled")
 
-    from app.core.metrics import ai_runs_total, ai_runs_active
     from app.services.usage_service import record_ai_run as _record_ai_run
     ai_runs_active.inc()
 
@@ -134,7 +159,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
             from app.services.ai_workflow_runner import BILLABLE, run_v2
 
             ai_run = await run_v2(db, ai_run, ticket)
-            ai_runs_total.labels(status="success").inc()
+            ai_runs_total.labels(status="success", trigger=trigger).inc()
             if ai_run.rerun_requested and ai_run.status in BILLABLE:
                 await ai_run_service.enqueue_rerun(db, ai_run)
                 await db.refresh(ai_run)
@@ -145,7 +170,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
         await agent_graph.ainvoke(initial_state)
         # persist_ai_run node already committed; refresh to get final state
         await db.refresh(ai_run)
-        ai_runs_total.labels(status="success").inc()
+        ai_runs_total.labels(status="success", trigger=trigger).inc()
         # Doc 16: one ledger row per run (``ai_run:<id>``), committed here; a repeat is not counted.
         # Doc 19: a run that reserved its AI-run unit at start isn't counted again; a run that
         # didn't complete gives the unit back.
@@ -174,13 +199,13 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
         # Canceled or reaped while running: its new state stands, nothing of this attempt is kept.
         await db.rollback()
         await db.refresh(ai_run)
-        logger.info("ai.run.finalize_conflict", extra={"ai_run_id": ai_run_id, "status": ai_run.status})
+        logger.info("ai.run.finalize_conflict", extra={"status": ai_run.status})
     except Exception as e:
         # Nothing this attempt flushed but did not commit is kept (doc langgraph-all F-20).
         await db.rollback()
         ai_run = await db.get(AIRunORM, ai_run_id, populate_existing=True)
         code, retryable = run_error_code(e)
-        logger.warning("ai.run.failed", extra={"ai_run_id": ai_run_id, "error_class": type(e).__name__,
+        logger.warning("ai.run.failed", extra={"error_class": type(e).__name__,
                                                "error_code": code, "attempt": attempt})
         if ai_run.status != "running" or ai_run.attempt != attempt:
             return ai_run_service.run_payload(ai_run)       # canceled or reaped meanwhile
@@ -218,7 +243,7 @@ async def process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool 
                 logger.exception("usage: could not record failed AI run %s", ai_run.id)
         await db.commit()
         await db.refresh(ai_run)
-        ai_runs_total.labels(status="failed").inc()
+        ai_runs_total.labels(status="failed", trigger=trigger).inc()
     finally:
         ai_runs_active.dec()
 

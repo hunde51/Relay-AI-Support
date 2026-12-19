@@ -1,0 +1,58 @@
+# docker run --rm --entrypoint promtool -v "$PWD/ops/prometheus:/p:ro" prom/prometheus:v3.1.0 test rules /p/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: healthy system, no alert
+    interval: 1m
+    input_series:
+      - {series: 'relayai_ai_run_duration_seconds_count{outcome="completed"}', values: '0+10x60'}
+      - {series: 'relayai_ai_run_duration_seconds_count{outcome="failed"}', values: '0x60'}
+      - {series: 'relayai_ai_run_duration_seconds_count{outcome="retry"}', values: '0+5x60'}
+      - {series: 'relayai_ai_queue_age_seconds_bucket{le="5"}', values: '0+10x60'}
+      - {series: 'relayai_ai_queue_age_seconds_bucket{le="+Inf"}', values: '0+10x60'}
+      - {series: 'relayai_ai_oldest_queued_run_seconds', values: '3x60'}
+      - {series: 'relayai_ai_oldest_pending_proposal_seconds', values: '4000x60'}
+      - {series: 'relayai_ai_retrieval_total{grade="sufficient"}', values: '0+10x60'}
+      - {series: 'relayai_ai_retrieval_total{grade="failed"}', values: '0x60'}
+      - {series: 'relayai_ai_runs_reaped_total{result="failed"}', values: '0x60'}
+      - {series: 'relayai_ai_maintenance_last_run_timestamp_seconds', values: '0+60x60'}
+      - {series: 'up{job="relayai-api"}', values: '1x60'}
+      - {series: 'up{job="relayai-worker"}', values: '1x60'}
+      - {series: 'up{job="relayai-ai-worker"}', values: '1x60'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertstate="firing"})', eval_time: 50m, exp_samples: []}
+  - name: everything wrong
+    interval: 1m
+    input_series:
+      - {series: 'relayai_ai_run_duration_seconds_count{outcome="completed"}', values: '0+9x60'}
+      - {series: 'relayai_ai_run_duration_seconds_count{outcome="failed"}', values: '0+1x60'}
+      - {series: 'relayai_ai_oldest_queued_run_seconds', values: '300x60'}
+      - {series: 'relayai_ai_llm_calls_total{outcome="ai_rate_limited",prompt_id="reply_v1"}', values: '0+2x60'}
+      - {series: 'relayai_ai_retrieval_total{grade="sufficient"}', values: '0+10x60'}
+      - {series: 'relayai_ai_retrieval_total{grade="failed"}', values: '0+1x60'}
+      - {series: 'relayai_ai_runs_reaped_total{result="requeued"}', values: '0+1x60'}
+      - {series: 'relayai_ai_oldest_pending_proposal_seconds', values: '90000x60'}
+      - {series: 'relayai_ai_proposals_total{status="pending",decision_mode="none"}', values: '0+2x200'}
+      - {series: 'relayai_ai_proposals_total{status="expired",decision_mode="none"}', values: '0+1x200'}
+      - {series: 'up{job="relayai-api"}', values: '1x60'}
+      - {series: 'up{job="relayai-ai-worker"}', values: '0x60'}      # and relayai-worker is missing entirely
+    promql_expr_test:
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 59m
+        exp_samples:
+          - {labels: '{alertname="AIRunsFailing"}', value: 1}
+          - {labels: '{alertname="AIQueueSlow"}', value: 1}
+          - {labels: '{alertname="AIProviderRateLimited"}', value: 1}
+          - {labels: '{alertname="AIKnowledgeSearchFailing"}', value: 1}
+          - {labels: '{alertname="AIWorkerDied"}', value: 1}
+          - {labels: '{alertname="AIApprovalBacklog"}', value: 1}
+          - {labels: '{alertname="AIMaintenanceStopped"}', value: 1}
+          - {labels: '{alertname="RelayAITargetDown"}', value: 2}
+      - {expr: 'count(ALERTS{alertname="AIProposalsUnused",alertstate="firing"})', eval_time: 150m, exp_samples: [{labels: '{}', value: 1}]}
+  - name: the very first provider error fires at once
+    interval: 1m
+    input_series:
+      - {series: 'relayai_ai_llm_calls_total{outcome="ai_provider_error",prompt_id="analysis_v1"}', values: '_x30 1x30'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertname="AIProviderConfigurationError",alertstate="firing"})', eval_time: 31m, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'count(ALERTS{alertname="AIProviderConfigurationError",alertstate="firing"})', eval_time: 55m, exp_samples: []}

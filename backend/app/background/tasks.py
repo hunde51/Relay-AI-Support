@@ -245,6 +245,17 @@ def ai_maintenance_task():
     return _run_async(_ai_maintenance_async())
 
 
+@celery_app.task(name="app.background.tasks.ai_retention_task")
+def ai_retention_task():
+    """Once a day (doc 34): delete the step journal past its retention."""
+    async def _run():
+        from app.services.ai_run_service import purge_old_steps
+
+        async with SessionLocal() as db:
+            return {"ai_steps_deleted": await purge_old_steps(db)}
+    return _run_async(_run())
+
+
 @celery_app.task(
     name="app.background.tasks.process_document_ingestion_task",
     bind=True,

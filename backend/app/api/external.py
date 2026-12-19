@@ -70,7 +70,7 @@ async def _log_outcome(
 ) -> None:
     started = getattr(request.state, "v1_started_at", time.monotonic())
     latency_ms = int((time.monotonic() - started) * 1000)
-    req_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())[:8]
+    req_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
     # Doc 16: one log row per request; the middleware logs only requests not marked here.
     request.state.v1_logged = True
     await record_api_request(
@@ -93,7 +93,7 @@ async def _api_key_user(request: Request, db: AsyncSession = Depends(get_db)) ->
     """Authenticate X-API-Key, check the organization, apply both rate limits."""
     request.state.v1_started_at = time.monotonic()
     if not getattr(request.state, "request_id", None):
-        request.state.request_id = str(uuid.uuid4())[:8]
+        request.state.request_id = uuid.uuid4().hex
 
     raw_key = request.headers.get("x-api-key")
     if not raw_key:

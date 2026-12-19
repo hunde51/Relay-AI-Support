@@ -27,9 +27,14 @@ def safe_run_error(exc: BaseException) -> str:
             provider_error = True
             if getattr(e, "code", None) == 429:
                 return "ai_rate_limited: The AI provider's quota or rate limit was reached."
+            if isinstance(getattr(e, "code", None), int) and 500 <= e.code < 600:
+                # The provider's own outage (e.g. 503 overloaded): temporary, so the run is retried.
+                return "ai_unavailable: The AI provider is temporarily unavailable."
         e = e.__cause__ or e.__context__
     if provider_error:
         return "ai_provider_error: The AI provider returned an error."
+    if type(exc).__module__.split(".")[0] in ("sqlalchemy", "asyncpg"):
+        return "ai_run_failed: A database error occurred."      # its text can repeat row values
     message = str(exc).strip()
     if message:
         return message[:_RUN_ERROR_MAX_CHARS]

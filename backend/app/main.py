@@ -120,6 +120,9 @@ async def lifespan(app: FastAPI):
     _assert_environment_explicit()
     _assert_production_secrets()
     _assert_billing_config()
+    from app.core.config import assert_no_external_tracing, settings
+
+    assert_no_external_tracing(settings)
     logger.info("startup event=lifespan_start")
     # Run idempotent seed on every startup (safe — skips if already seeded)
     await run_seed()
@@ -395,7 +398,9 @@ async def health_ready():
 @app.get("/metrics")
 def metrics():
     try:
-        from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+        from app.core.metrics import exposition
+
+        body, media_type = exposition()
+        return Response(body, media_type=media_type)
     except Exception:
         return {"error": "metrics_unavailable"}
