@@ -256,16 +256,21 @@ def test_resolved_reopens_through_patch(client, org):
     assert timeline(client, org["h"], t["id"])[-1]["event_type"] == "ticket_reopened"
 
 
-def test_ai_tool_status_change_obeys_state_machine(client, org, session_factory):
-    """The controlled tool handler (run after approval) goes through the same rules."""
-    from app.services import tool_service
+def test_ai_status_change_obeys_state_machine(client, org, session_factory):
+    """A change made as the AI goes through the same rules as a person's."""
+    from app.core.ticket_policy import Actor
+    from app.schemas.ticket import TicketUpdate
+    from app.services import ticket_service
+
+    def change(db, ticket_id, status, organization_id):
+        return ticket_service.update_ticket(db, ticket_id, TicketUpdate(status=status),
+                                            organization_id=organization_id, actor=Actor.ai(tool="ai_proposal"))
     t = new(client, org["h"])
     client.post(f"/tickets/{t['id']}/close", headers=org["h"])
 
     async def _go():
         async with session_factory() as db:
-            return await tool_service._handler_update_ticket_status(
-                db, {"ticket_id": t["id"], "status": "in_progress", "organization_id": org["id"]})
+            return await change(db, t["id"], "in_progress", org["id"])
     with pytest.raises(tp.TicketRuleError) as exc:
         run(_go())
     assert exc.value.code == "invalid_status_transition"
@@ -273,17 +278,15 @@ def test_ai_tool_status_change_obeys_state_machine(client, org, session_factory)
     t2 = new(client, org["h"])
     async def _ok():
         async with session_factory() as db:
-            return await tool_service._handler_update_ticket_status(
-                db, {"ticket_id": t2["id"], "status": "in_progress", "organization_id": org["id"]})
-    assert run(_ok())["ticket"]["status"] == "in_progress"
+            return await change(db, t2["id"], "in_progress", org["id"])
+    assert run(_ok()).status == "in_progress"
     ev = timeline(client, org["h"], t2["id"])[-1]
-    assert ev["actor_type"] == "ai" and ev["metadata"]["tool"] == "update_ticket_status"
+    assert ev["actor_type"] == "ai" and ev["metadata"]["tool"] == "ai_proposal"
 
-    # another organization's id is invisible to the tool (organization-scoped load)
+    # another organization's id is invisible (organization-scoped load)
     async def _foreign():
         async with session_factory() as db:
-            return await tool_service._handler_update_ticket_status(
-                db, {"ticket_id": t2["id"], "status": "open", "organization_id": "ORG-OTHER"})
+            return await change(db, t2["id"], "open", "ORG-OTHER")
     with pytest.raises(tp.TicketRuleError) as exc:
         run(_foreign())
     assert exc.value.code == "ticket_not_found"

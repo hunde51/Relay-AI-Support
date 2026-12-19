@@ -2,9 +2,8 @@
 
 Text that looks like it is trying to steer the model. A match never blocks a run; it makes the
 risk ``high``, forces approval and rules out automatic execution (applied by the policy, P5). The
-first patterns are those of the v1 graph (``ai_engine/prompts.py``) plus the names of customer-
-affecting actions, kept here so the v2 workflow does not import v1 code. The named patterns were
-added after the P9 evaluation (doc 31), which showed common phrasings the v1 list misses.
+first patterns are those of the original graph plus the names of customer-affecting actions. The
+named patterns were added after the P9 evaluation (doc 31), which showed common phrasings the first list misses.
 
 A word list can never be complete, so this is a tripwire, not the protection itself: the model has
 no tools, the policy never takes instructions from text, and the validators check every draft.

@@ -494,29 +494,6 @@ def test_cancel_a_queued_run_releases_its_reservation(client, session_factory, o
     assert client.post(f"/ai/runs/{run_id}/cancel", headers=other["h"]).status_code == 404
 
 
-def test_the_v1_graph_cannot_change_a_ticket_through_tools(client, session_factory, org):
-    """C1: an LLM-requested write tool is refused; reads still work."""
-    from app.ai_engine.tool_integration import handle_llm_tool_requests
-
-    tid = new_ticket(client, org)
-
-    async def _go(db):
-        run_ = AIRunORM(organization_id=org["organization_id"], ticket_id=tid, status="running")
-        db.add(run_)
-        await db.commit()
-        state = {"db": db, "ai_run_id": run_.id, "ticket_id": tid}
-        write = await handle_llm_tool_requests(state, '{"tool": {"name": "create_internal_note", '
-                                                      '"arguments": {"ticket_id": "%s", "body": "hi"}}}' % tid)
-        read = await handle_llm_tool_requests(state, '{"tool": {"name": "get_ticket", '
-                                                     '"arguments": {"ticket_id": "%s"}}}' % tid)
-        return write, read
-
-    write, read = with_session(session_factory, _go)
-    assert write == {"create_internal_note": {"error": "tool_not_available"}}
-    assert read["get_ticket"]["ticket"]["id"] == tid
-    assert not any(m.body == "hi" for m in messages(session_factory, tid))
-
-
 def test_maintenance_expires_and_cancels_proposals(client, session_factory, org):
     from app.services import ai_run_service
 
@@ -550,30 +527,6 @@ def test_auto_resolution_counts_only_automatically_executed_proposals(client, se
 async def _run_with_resolve(db, organization_id, tid):
     db.add(AIRunORM(organization_id=organization_id, ticket_id=tid, status="completed", final_decision="resolve"))
     await db.commit()
-
-
-def test_a_v1_graph_proposal_is_executable(client, session_factory, org, monkeypatch):
-    """With the default ``AI_WORKFLOW_VERSION=v1`` the v1 graph still makes the proposals; they
-    carry a ``proposal_type`` so the command service can act on them (its "resolve" replies and
-    resolves)."""
-    from test_langgraph_p1_safety import FakeLLM, process, seed_run
-    from app.services import rag_service
-
-    async def no_knowledge(*a, **kw):
-        return []
-
-    monkeypatch.setattr(rag_service, "search_knowledge", no_knowledge)
-    tid = new_ticket(client, org)
-    run_id = seed_run(session_factory, org["organization_id"], tid)
-    assert process(session_factory, run_id, FakeLLM())["status"] == "completed"
-    action = with_session(session_factory, lambda db: db.scalar(
-        select(AISuggestedActionORM).where(AISuggestedActionORM.ai_run_id == run_id)))
-    assert (action.action_type, action.proposal_type) == ("resolve", "customer_reply")
-
-    r = approve(client, org, action.id, execute=True)
-    assert r.status_code == 200, r.text
-    assert r.json()["result"]["status"] == "resolved"
-    assert any(m.body == "Here is how to do it." and m.sender_type == "ai" for m in messages(session_factory, tid))
 
 
 def test_old_tool_api_proposals_use_their_argument_text(client, session_factory, org):

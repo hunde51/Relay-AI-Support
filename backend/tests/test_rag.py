@@ -429,104 +429,6 @@ class TestDeleteAcrossCollections:
         assert [p.payload["metadata"]["organization_id"] for p in left] == ["ORG-B"]
 
 
-class TestLlmText:
-    def test_shapes(self):
-        from langchain_core.messages import AIMessage
-
-        from app.ai_engine.llm import llm_text
-
-        assert llm_text(AIMessage(content="plain")) == "plain"
-        parts = [{"type": "text", "text": "Hello "}, {"type": "thinking", "thinking": "secret"},
-                 {"type": "text", "text": "world"}]
-        assert llm_text(AIMessage(content=parts)) == "Hello world"
-        assert llm_text(None) == ""
-        assert llm_text("raw string") == "raw string"
-
-        class Obj:  # not a LangChain message: list content of strings and text blocks
-            content = ["a", {"type": "text", "text": "b"}, {"type": "image"}, 3]
-        assert llm_text(Obj()) == "ab"
-
-        class Weird:
-            @property
-            def text(self):
-                raise RuntimeError("boom")
-        assert llm_text(Weird()) == ""
-
-    def test_no_llm_response_reads_through_content(self):
-        """Grep gate (doc 21, stage 2): responses are read through llm_text only."""
-        import re
-        from pathlib import Path
-
-        root = Path(__file__).parents[1] / "app" / "ai_engine"
-        offenders = [f"{p.name}:{i}" for p in root.glob("*.py")
-                     for i, line in enumerate(p.read_text().splitlines(), 1)
-                     if re.search(r"\.content\b", line)]
-        assert offenders == []
-
-
-class TestRenderAndValidate:
-    def test_parse_json_object(self):
-        from app.ai_engine.prompts import parse_json_object
-
-        assert parse_json_object('{"a": 1}') == {"a": 1}
-        assert parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
-        assert parse_json_object('Sure! {"a": {"b": 2}} hope that helps') == {"a": {"b": 2}}
-        assert parse_json_object("no json here") is None
-        assert parse_json_object('{"a": ') is None
-        assert parse_json_object("") is None
-
-    @pytest.mark.asyncio
-    async def test_list_content_is_parsed(self):
-        from langchain_core.messages import AIMessage
-
-        from app.ai_engine.prompts import ClassifyOutput, render_and_validate
-
-        llm = MagicMock()
-        llm.ainvoke = AsyncMock(return_value=AIMessage(content=[
-            {"type": "thinking", "thinking": "x"},
-            {"type": "text", "text": '```json\n{"category": "billing", "intent": "refund", "confidence": 0.9}\n```'},
-        ]))
-        with patch("app.ai_engine.prompts.get_llm", return_value=llm):
-            out = await render_and_validate("p", ClassifyOutput, {"category": "general", "intent": "x", "confidence": 0})
-        assert out == {"category": "billing", "intent": "refund", "confidence": 0.9}
-
-    @pytest.mark.asyncio
-    async def test_unparseable_output_logs_length_not_content(self, caplog):
-        import logging
-
-        from langchain_core.messages import AIMessage
-
-        from app.ai_engine.prompts import ClassifyOutput, render_and_validate
-
-        fallback = {"category": "general", "intent": "unknown", "confidence": 0.0}
-        llm = MagicMock()
-        llm.ainvoke = AsyncMock(return_value=AIMessage(content="SECRET customer text, no json"))
-        with patch("app.ai_engine.prompts.get_llm", return_value=llm), caplog.at_level(logging.WARNING):
-            out = await render_and_validate("p", ClassifyOutput, fallback, node="classify_ticket")
-        assert out == fallback
-        records = [r for r in caplog.records if r.getMessage() == "ai.llm.unparseable_output"]
-        assert len(records) == 1
-        assert records[0].node == "classify_ticket" and records[0].response_length == 29
-        assert "SECRET" not in caplog.text
-
-    @pytest.mark.asyncio
-    async def test_validated_output_uses_model_dump_without_deprecation(self):
-        """Doc 21 follow-up: Pydantic v2 ``model_dump`` replaces the deprecated ``.dict()``."""
-        import warnings
-
-        from langchain_core.messages import AIMessage
-
-        from app.ai_engine.prompts import ClassifyOutput, render_and_validate
-
-        llm = MagicMock()
-        llm.ainvoke = AsyncMock(return_value=AIMessage(
-            content='{"category": "general", "intent": "hello", "confidence": 0.5}'))
-        with patch("app.ai_engine.prompts.get_llm", return_value=llm), warnings.catch_warnings():
-            warnings.simplefilter("error", DeprecationWarning)
-            out = await render_and_validate("p", ClassifyOutput, {})
-        assert out == {"category": "general", "intent": "hello", "confidence": 0.5}
-
-
 class TestSafeRunError:
     """Doc 21 follow-up: a failed AI run always stores a non-empty, safe error."""
 
@@ -594,6 +496,8 @@ def test_failed_ai_run_stores_non_empty_safe_error(client, session_factory, monk
     """A run whose graph raised an exception with an empty message used to store ``error=""``."""
     import asyncio
 
+    from ai_fakes import install_workflow
+
     from app.models.ai import AIRunORM
     from app.services import ai_service
 
@@ -607,11 +511,7 @@ def test_failed_ai_run_stores_non_empty_safe_error(client, session_factory, monk
                          headers={"Authorization": f"Bearer {owner['access_token']}"})
     assert ticket.status_code in (200, 201), ticket.text
 
-    class Graph:
-        async def ainvoke(self, state):
-            raise raised
-
-    monkeypatch.setattr(ai_service, "agent_graph", Graph())
+    install_workflow(monkeypatch, script={"reply_v1": raised})
 
     async def _go():
         async with session_factory() as db:
@@ -630,10 +530,10 @@ def test_failed_ai_run_stores_non_empty_safe_error(client, session_factory, monk
 
 def test_llm_has_request_timeout_and_bounded_retries():
     """Doc 21: a stalled Gemini call must not hang an AI run forever."""
-    from app.ai_engine.llm import LLM_MAX_ATTEMPTS, get_llm
+    from app.ai_engine.workflow.llm_gateway import LLM_MAX_ATTEMPTS, _default_client
     from app.core.config import settings
 
-    llm = get_llm()
+    llm = _default_client(settings.LLM_MODEL, 0.2, 100)
     assert llm.timeout == settings.LLM_REQUEST_TIMEOUT_SECONDS == 60.0
     assert llm.max_retries == LLM_MAX_ATTEMPTS == 2
 

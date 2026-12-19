@@ -782,37 +782,21 @@ def test_upload_rechecks_the_limit_under_the_lock(client, org, monkeypatch):
 # ── AI runs ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture()
-def graph(monkeypatch):
-    from app.models.ai import AIRunORM
-    from app.services import ai_service
+def ai(monkeypatch):
+    """AI runs use the real workflow with a scripted model."""
+    from ai_fakes import install_workflow
 
-    class Graph:
-        fail = False
-        runs = 0
-
-        async def ainvoke(self, state):
-            self.runs += 1
-            db = state["db"]
-            r = await db.get(AIRunORM, state["ai_run_id"])
-            r.prompt_tokens, r.completion_tokens = 1000, 500
-            if self.fail:
-                raise RuntimeError("model error")
-            r.status = "completed"
-            await db.commit()
-
-    g = Graph()
-    monkeypatch.setattr(ai_service, "agent_graph", g)
-    return g
+    return install_workflow(monkeypatch)
 
 
-def test_ai_run_limit_is_enforced(client, org, session_factory, graph):
+def test_ai_run_limit_is_enforced(client, org, session_factory, ai):
     cap(client, org, monthly_ai_run_limit=1)
     t = client.post("/tickets", json={"title": "Help", "message": "Broken"}, headers=org["h"]).json()
     r = client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"])
     assert r.status_code == 200 and r.json()["status"] == "completed", r.text
     r = client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"])
     assert r.status_code == 402 and code(r) == "ai_run_limit_exceeded"
-    assert graph.runs == 1 and record(session_factory, org["id"]).ai_runs_executed == 1  # counted once
+    assert len(ai.gateways) == 1 and record(session_factory, org["id"]).ai_runs_executed == 1  # counted once
 
     async def _reconcile():
         async with session_factory() as db:
@@ -820,18 +804,18 @@ def test_ai_run_limit_is_enforced(client, org, session_factory, graph):
     assert run(_reconcile())["differences"] == {}
 
 
-def test_failed_ai_run_releases_its_reservation(client, org, session_factory, graph):
+def test_failed_ai_run_releases_its_reservation(client, org, session_factory, ai):
     cap(client, org, monthly_ai_run_limit=1)
     t = client.post("/tickets", json={"title": "Help", "message": "Broken"}, headers=org["h"]).json()
-    graph.fail = True
+    reply, ai.script["reply_v1"] = ai.script["reply_v1"], RuntimeError("model error")
     assert client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"]).json()["status"] == "failed"
     assert record(session_factory, org["id"]).ai_runs_executed == 0
-    graph.fail = False
+    ai.script["reply_v1"] = reply
     assert client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"]).json()["status"] == "completed"
     assert record(session_factory, org["id"]).ai_runs_executed == 1
 
 
-def test_automatic_ai_is_skipped_on_inbound_tickets_with_an_event(client, org, session_factory, graph):
+def test_automatic_ai_is_skipped_on_inbound_tickets_with_an_event(client, org, session_factory, ai):
     from app.models.ticket import TicketEventORM
 
     cap(client, org, monthly_ai_run_limit=1)
@@ -840,7 +824,7 @@ def test_automatic_ai_is_skipped_on_inbound_tickets_with_an_event(client, org, s
     r = client.post("/widget/tickets", json={"name": "V", "email": "v@x.io", "message": "hi"},
                     headers={"X-Widget-Key": wkey})
     assert r.status_code == 201, r.text  # the ticket is still created
-    assert graph.runs == 0
+    assert ai.gateways == []
     assert count(session_factory, TicketEventORM, TicketEventORM.ticket_id == r.json()["ticket_id"],
                  TicketEventORM.event_type == "ai_skipped") == 1
 

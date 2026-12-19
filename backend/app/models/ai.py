@@ -10,16 +10,6 @@ from app.models.base import Base, make_id, utc_now
 PROPOSAL_STATUSES = ("pending", "approved", "executing", "executed", "rejected", "expired", "superseded", "stale",
                      "canceled", "failed")
 PROPOSAL_STATUSES_SQL = ", ".join(f"'{s}'" for s in PROPOSAL_STATUSES)
-# The typed proposal (doc 29) of each legacy ``action_type``. Migration B backfilled existing rows
-# with the same table; the v1 graph uses it for new rows, so the command service (doc 30), which
-# executes by ``proposal_type``, can act on v1 proposals too.
-PROPOSAL_TYPE_OF = {
-    "draft_only": "customer_reply", "resolve": "customer_reply", "send_customer_reply": "customer_reply",
-    "ask_customer": "clarifying_question",
-    "escalate": "escalation",
-    "add_internal_note": "internal_note", "create_internal_note": "internal_note",
-    "no_action": "no_action",
-}
 
 
 class AIRunORM(Base):

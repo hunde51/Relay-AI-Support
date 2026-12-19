@@ -6,14 +6,12 @@ from sqlalchemy import func, select
 
 from app.core.ws_manager import manager
 from app.db.models import (
-    AIResponseORM,
     AIToolCallORM,
     AIRunORM,
     CustomerORM,
     IntegrationORM,
     NotificationSettingsORM,
     OrganizationSettingsORM,
-    TicketEventORM,
     TicketORM,
     UserORM,
 )
@@ -22,7 +20,7 @@ from app.services import rag_service, ticket_service
 
 
 class ToolNotAvailable(Exception):
-    """The tool may not be invoked (doc 30, D18): it would change a ticket."""
+    """No such tool. Tools only read (doc 30, D18); nothing registered here changes a ticket."""
 
 
 class ToolTargetNotFound(LookupError):
@@ -36,8 +34,7 @@ class ToolTargetNotFound(LookupError):
 async def _assert_tool_targets_in_org(db, organization_id: str, ticket_id: str | None, arguments: dict) -> None:
     """Every record id a tool may read or write must belong to ``organization_id``.
 
-    Covers ids supplied by API callers *and* ids produced by the LLM inside the
-    agent graph (prompt-injection defence): ticket_id (positional and in the
+    Covers every id an API caller supplies: ticket_id (positional and in the
     arguments), customer_id and assignee_id.
     """
     checks = (
@@ -52,10 +49,11 @@ async def _assert_tool_targets_in_org(db, organization_id: str, ticket_id: str |
             )).first()
             if not row or row[0] != organization_id:
                 raise ToolTargetNotFound(f"{model.__tablename__[:-1]} not found")
-from app.core.ticket_policy import Actor
-from app.schemas.ticket import MessageCreate, TicketUpdate
 
 
+# The portal's tool API (``/ai/tools``; doc 30, D18). Everything registered here only reads;
+# ``draft_customer_reply`` drafts text for a person and changes nothing. AI proposals are applied to
+# tickets only by ``ai_command_service``.
 TOOL_REGISTRY: dict[str, dict[str, Any]] = {}
 
 
@@ -279,26 +277,6 @@ async def _handler_search_knowledge(db, args: dict):
     return {"results": results}
 
 
-async def _handler_create_internal_note(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    body = args.get("body") or args.get("note") or ""
-    msg = await ticket_service.add_message(
-        db,
-        ticket_id,
-        MessageCreate(body=body, is_internal=True),
-        organization_id=args.get("organization_id"),
-        actor=Actor.ai(tool="create_internal_note"),
-    )
-    return {
-        "message": {
-            "id": msg.id,
-            "ticket_id": msg.ticket_id,
-            "body": msg.body,
-            "is_internal": msg.is_internal,
-        }
-    }
-
-
 async def _handler_draft_customer_reply(db, args: dict):
     ticket = await _get_ticket_or_none(db, args.get("ticket_id"), args.get("organization_id"))
     if not ticket:
@@ -330,76 +308,6 @@ async def _handler_draft_customer_reply(db, args: dict):
     }
 
 
-async def _handler_send_customer_reply(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    body = args.get("body") or args.get("draft") or ""
-    msg = await ticket_service.add_message(
-        db,
-        ticket_id,
-        MessageCreate(body=body, is_internal=False),
-        organization_id=args.get("organization_id"),
-        actor=Actor.ai(tool="send_customer_reply"),
-    )
-    return {
-        "message": {
-            "id": msg.id,
-            "ticket_id": msg.ticket_id,
-            "body": msg.body,
-            "is_internal": msg.is_internal,
-        }
-    }
-
-
-async def _handler_update_ticket_status(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    status = args.get("status")
-    if status not in {"open", "in_progress", "waiting_on_customer", "resolved", "closed"}:
-        raise ValueError("invalid status")
-    ticket = await ticket_service.update_ticket(
-        db, ticket_id, TicketUpdate(status=status),
-        organization_id=args.get("organization_id"), actor=Actor.ai(tool="update_ticket_status"),
-    )
-    if not ticket:
-        raise ValueError("ticket not found")
-    return {"ticket": {"id": ticket.id, "status": ticket.status}}
-
-
-async def _handler_update_ticket_priority(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    priority = args.get("priority")
-    if priority not in {"low", "medium", "high", "critical"}:
-        raise ValueError("invalid priority")
-    ticket = await ticket_service.update_ticket(
-        db, ticket_id, TicketUpdate(priority=priority),
-        organization_id=args.get("organization_id"), actor=Actor.ai(tool="update_ticket_priority"),
-    )
-    if not ticket:
-        raise ValueError("ticket not found")
-    return {"ticket": {"id": ticket.id, "priority": ticket.priority}}
-
-
-async def _handler_assign_ticket(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    assignee_id = args.get("assignee_id")
-    ticket = await ticket_service.assign_ticket(
-        db, ticket_id, assignee_id,
-        organization_id=args.get("organization_id"), actor=Actor.ai(tool="assign_ticket"),
-    )
-    if not ticket:
-        raise ValueError("ticket not found")
-    return {"ticket": {"id": ticket.id, "assignee_id": ticket.assignee_id}}
-
-
-async def _handler_resolve_ticket(db, args: dict):
-    ticket_id = args.get("ticket_id")
-    ticket = await ticket_service.resolve_ticket(
-        db, ticket_id, organization_id=args.get("organization_id"), actor=Actor.ai(tool="resolve_ticket"),
-    )
-    if not ticket:
-        raise ValueError("ticket not found")
-    return {"ticket": {"id": ticket.id, "status": ticket.status}}
-
-
 register_tool("get_ticket", _handler_get_ticket, tool_type="read", description="Fetch a ticket with its core fields.")
 register_tool("get_ticket_messages", _handler_get_ticket_messages, tool_type="read", description="Fetch customer and agent messages for a ticket.")
 register_tool("get_ticket_timeline", _handler_get_ticket_timeline, tool_type="read", description="Fetch the event timeline for a ticket.")
@@ -408,12 +316,6 @@ register_tool("get_customer_ticket_history", _handler_get_customer_ticket_histor
 register_tool("get_organization_settings", _handler_get_organization_settings, tool_type="read", description="Fetch AI, notification, and integration settings for an org.")
 register_tool("search_knowledge", _handler_search_knowledge, tool_type="read", description="Search the knowledge base.")
 register_tool("draft_customer_reply", _handler_draft_customer_reply, tool_type="write", description="Draft a customer-facing response.")
-register_tool("create_internal_note", _handler_create_internal_note, tool_type="write", description="Create an internal note on a ticket.")
-register_tool("send_customer_reply", _handler_send_customer_reply, tool_type="controlled", description="Send a customer reply with human approval when required.")
-register_tool("update_ticket_status", _handler_update_ticket_status, tool_type="controlled", description="Update a ticket status with human approval when required.")
-register_tool("update_ticket_priority", _handler_update_ticket_priority, tool_type="controlled", description="Update ticket priority with human approval when required.")
-register_tool("resolve_ticket", _handler_resolve_ticket, tool_type="controlled", description="Resolve a ticket with human approval when required.")
-register_tool("assign_ticket", _handler_assign_ticket, tool_type="controlled", description="Assign a ticket with human approval when required.")
 
 
 async def invoke_tool(
@@ -433,8 +335,6 @@ async def invoke_tool(
     arguments = arguments or {}
     entry = TOOL_REGISTRY.get(tool_name)
     if not entry:
-        raise RuntimeError(f"Unknown tool: {tool_name}")
-    if tool_name not in AVAILABLE_TOOLS:
         raise ToolNotAvailable(tool_name)
 
     if not ai_run_id:
@@ -463,7 +363,7 @@ async def invoke_tool(
         ai_run_id = new_run.id
 
     run_org_id = await _get_run_org_id(db, ai_run_id)
-    # Tenant enforcement for every caller (portal API, agent graph, services):
+    # Tenant enforcement for every caller:
     # the run's organization is authoritative; a different organization_id in
     # the arguments is rejected, and every referenced record must belong to it.
     supplied_org = arguments.get("organization_id")
@@ -500,15 +400,3 @@ async def invoke_tool(
         await db.commit()
         await manager.stream_tool_call(run_org_id or "", ticket_id or "", {"id": call.id, "tool_name": tool_name, "status": "failed", "error": str(e)})
         raise
-
-
-# Doc 30 (D18, C1): the tools anyone may invoke — over HTTP (``/ai/tools``) or from the v1 graph.
-# All read; ``draft_customer_reply`` only drafts text for a person and changes nothing. The write
-# and controlled handlers stay registered (doc-14 tests call them directly) until P13 removes
-# them; they are no longer reachable through ``invoke_tool``: AI proposals are executed only by
-# ``ai_command_service``. ``check_policy`` was removed: the AI policy is
-# ``core.ai_policy``.
-AVAILABLE_TOOLS = frozenset({
-    "get_ticket", "get_ticket_messages", "get_ticket_timeline", "get_customer_profile",
-    "get_customer_ticket_history", "get_organization_settings", "search_knowledge", "draft_customer_reply",
-})

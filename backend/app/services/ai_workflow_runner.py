@@ -1,16 +1,15 @@
-"""Running the v2 workflow for a claimed run, and saving its outcome (doc 29 — LangGraph rebuild
+"""Running the AI workflow for a claimed run, and saving its outcome (doc 29 — LangGraph rebuild
 phase P7; docs/recovery/langgraph-all.md §10, §20.4 T4; D2, D3, D6, D7, D15, D17).
 
-``run_v2`` is called by ``ai_service.process_ai_run`` when ``AI_WORKFLOW_VERSION`` is ``v2``,
-after the run was claimed and the ticket, organization and AI switch were checked. The graph is
+``run_v2`` is called by ``ai_service.process_ai_run`` after the run was claimed and the ticket, organization and AI switch were checked. The graph is
 side-effect-free and holds no database session while the model is called (its ports open short
 sessions of their own). ``finalize_run`` then saves everything in **one transaction**:
 
 1. compare-and-set ``running(attempt) → completed | needs_review | no_action | skipped``: a run
    canceled, reaped or taken over meanwhile is left alone (``RunNoLongerActive``);
 2. versions, tokens and a text-free outcome record on the run;
-3. the proposal (``ai_suggested_actions``, D6: the v1 ``action_type`` names are kept so the
-   existing approve / execute flow works until the P8 command layer) and its ``ai_responses`` row;
+3. the proposal (``ai_suggested_actions``; D6: the original ``action_type`` names are kept for the
+   portal) and its ``ai_responses`` row;
 4. older pending proposals of the ticket become ``superseded``;
 5. a proposal whose ticket changed while the run worked is saved as ``stale`` and a new run is
    requested (D7);
@@ -20,7 +19,7 @@ sessions of their own). ``finalize_run`` then saves everything in **one transact
    passes (P10, doc 32) — nothing: the proposal is handed to ``execute_proposal_task``;
 8. the ``ai.proposal.created`` webhook deliveries (P11, doc 33), unless the proposal is stale.
 
-After the commit: that hand-over, and the portal event ``ai_run_completed`` (same shape as v1).
+After the commit: that hand-over, and the portal event ``ai_run_completed``.
 """
 from __future__ import annotations
 

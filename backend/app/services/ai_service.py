@@ -3,8 +3,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.db.models import AIRunORM, AIStepORM, AISuggestedActionORM, TicketORM
-from app.ai_engine.graph import agent_graph
-from app.ai_engine.state import AgentState
 from app.repositories import ticket_repository
 from app.db.models import OrganizationSettingsORM
 from app.core import log_context
@@ -22,53 +20,6 @@ def _utc_now():
 
 
 from app.ai_engine.errors import run_error_code, safe_run_error  # noqa: E402,F401 (re-exported)
-
-
-def _build_initial_state(ticket, ai_run) -> AgentState:
-    return {
-        # Required inputs
-        "ticket_id": ticket.id,
-        # The run is authoritative for the tenant (doc langgraph-all I1); the ticket was
-        # loaded scoped by it in process_ai_run.
-        "organization_id": ai_run.organization_id or "",
-        "environment": getattr(ticket, "environment", None) or "production",
-        "ai_run_id": ai_run.id,
-        "run_attempt": ai_run.attempt,  # persist_ai_run completes only this attempt (doc 24)
-        "db": None,  # injected per execution path
-        # Ticket fields (refreshed by load_ticket_context node)
-        "title": ticket.title,
-        "message": ticket.message,
-        "latest_customer_message": "",
-        "category": ticket.category,
-        "priority": ticket.priority,
-        "customer_id": ticket.customer_id,
-        "assignee_id": ticket.assignee_id,
-        "ticket_context_loaded": False,
-        # Defaults — filled by nodes
-        "classified_category": ticket.category,
-        "intent": "",
-        "confidence": 0.5,
-        "sentiment": "neutral",
-        "urgency": "medium",
-        "sla_risk": False,
-        "knowledge_results": [],
-        "has_relevant_knowledge": False,
-        "repeat_issue": False,
-        "recent_escalations": 0,
-        "decision": "escalate",
-        "decision_confidence": 0.5,
-        "risk_level": "medium",
-        "decision_reason": "",
-        "response": "",
-        "citations": [],
-        "validation_valid": True,
-        "validation_issues": [],
-        "escalation_team": "",
-        "escalation_note": "",
-        "suggested_action_id": "",
-        "requires_approval": True,
-        "steps": [],
-    }
 
 
 class RunNoLongerActive(RuntimeError):
@@ -154,45 +105,12 @@ async def _process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool
     usage_environment = getattr(ticket, "environment", None) or "production"
     extra: dict = {}
     try:
-        if settings.AI_WORKFLOW_VERSION == "v2":
-            # Doc 29 (D15): the rebuilt workflow; it saves its outcome in one transaction.
-            from app.services.ai_workflow_runner import BILLABLE, run_v2
+        # Doc 29: the workflow saves its outcome, usage and proposal in one transaction.
+        from app.services.ai_workflow_runner import BILLABLE, run_v2
 
-            ai_run = await run_v2(db, ai_run, ticket)
-            ai_runs_total.labels(status="success", trigger=trigger).inc()
-            if ai_run.rerun_requested and ai_run.status in BILLABLE:
-                await ai_run_service.enqueue_rerun(db, ai_run)
-                await db.refresh(ai_run)
-            return ai_run_service.run_payload(ai_run, **extra)
-
-        initial_state = _build_initial_state(ticket, ai_run)
-        initial_state["db"] = db
-        await agent_graph.ainvoke(initial_state)
-        # persist_ai_run node already committed; refresh to get final state
-        await db.refresh(ai_run)
+        ai_run = await run_v2(db, ai_run, ticket)
         ai_runs_total.labels(status="success", trigger=trigger).inc()
-        # Doc 16: one ledger row per run (``ai_run:<id>``), committed here; a repeat is not counted.
-        # Doc 19: a run that reserved its AI-run unit at start isn't counted again; a run that
-        # didn't complete gives the unit back.
-        reserved = ai_run.quota_period is not None
-        if reserved and ai_run.status != "completed":
-            await _release_reservation(db, ai_run.id)
-            reserved = False
-        if usage_org_id:
-            await _record_ai_run(
-                db,
-                organization_id=usage_org_id,
-                ai_run_id=ai_run.id,
-                model=ai_run.model_name,
-                prompt_tokens=ai_run.prompt_tokens or 0,
-                completion_tokens=ai_run.completion_tokens or 0,
-                environment=usage_environment,
-                succeeded=ai_run.status == "completed",
-                attempt=str(attempt),
-                quota_reserved=reserved,
-            )
-            await db.commit()
-        if ai_run.rerun_requested and ai_run.status == "completed":
+        if ai_run.rerun_requested and ai_run.status in BILLABLE:
             await ai_run_service.enqueue_rerun(db, ai_run)
             await db.refresh(ai_run)
     except RunNoLongerActive:
@@ -210,7 +128,7 @@ async def _process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool
         if ai_run.status != "running" or ai_run.attempt != attempt:
             return ai_run_service.run_payload(ai_run)       # canceled or reaped meanwhile
         failed_tokens = (max(0, ai_run.prompt_tokens or 0), max(0, ai_run.completion_tokens or 0))
-        spent = getattr(e, "ai_usage", None)                # v2: tokens of the failed attempt
+        spent = getattr(e, "ai_usage", None)                # tokens of the failed attempt
         if spent is not None:
             failed_tokens = (spent.input_tokens, spent.output_tokens)
         if allow_retry and retryable and attempt < ai_run.max_attempts:

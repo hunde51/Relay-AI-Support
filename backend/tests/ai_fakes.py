@@ -164,3 +164,48 @@ def seed_document(session_factory, organization_id: str, document_id: str, versi
             await db.commit()
 
     asyncio.run(_seed())
+
+
+def install_workflow(monkeypatch, *, script: dict | None = None, results: list | None = None,
+                     real_retrieval: bool = False) -> SimpleNamespace:
+    """Runs use the real service, graph and finalize; only the model (and, unless
+    ``real_retrieval``, the knowledge search) are fakes. By default the model drafts a cited reply.
+
+    ``script`` may be changed between runs. ``gateways`` has one entry per run, ``queries`` one per
+    fake search. To fail a run use ``script["reply_v1"] = <exception>``: that step runs alone.
+    """
+    from app.ai_engine.workflow.nodes import proposal as p
+    from app.ai_engine.workflow.nodes.analyze import AnalysisOutput
+    from app.services import ai_workflow_runner
+    from app.services.rag_service import SearchOutcome
+
+    found = [{"chunk_id": "c1", "document_id": "DOC-c1", "version_id": "VER-c1", "title": "Export guide",
+              "source": "Export guide", "score": 0.9, "content": "Exports are under Settings → Data → Export.",
+              "citation": {"document_id": "DOC-c1", "version_id": "VER-c1", "chunk_id": "c1"}}]
+    fakes = SimpleNamespace(gateways=[], queries=[], script={
+        "analysis_v1": AnalysisOutput(
+            category="technical", intent="export_data", requested_action="how_to", sentiment="neutral", urgency="low",
+            language="en", missing_information=[], is_spam=False, recommends_human=False, confidence=0.95),
+        "reply_v1": p.ReplyOutput(body="Open Settings → Data → Export [1].", cited_indices=[1], confidence=0.9),
+        **(script or {})})
+
+    def gateway(model, budget):
+        gw = FakeGateway(fakes.script, on_call=lambda _prompt_id: budget.charge(gw.usage))
+        fakes.gateways.append(gw)
+        return gw
+
+    class Retrieval:
+        async def search(self, **kw):
+            fakes.queries.append(kw)
+            hits = found if results is None else results
+            return SearchOutcome(list(hits), len(hits))
+
+    monkeypatch.setattr(ai_workflow_runner, "workflow_gateway", gateway)
+    if not real_retrieval:
+        monkeypatch.setattr(ai_workflow_runner, "workflow_retrieval", lambda sessions: Retrieval())
+    return fakes
+
+
+def prompt_texts(fakes) -> list[str]:
+    """Every prompt sent to the fake model, system and user messages joined."""
+    return ["\n".join(m.content for m in call["messages"]) for gw in fakes.gateways for call in gw.calls]

@@ -1,5 +1,8 @@
 # LangGraph Audit
 
+> **Superseded.** This describes the original pipeline, which was removed on 2026-12-19 (doc 35). See
+> `langgraph-all.md` for the design and docs 22–35 for the new workflow.
+
 **Date:** 2026-12-04  
 **Files:** `backend/app/ai_engine/agents.py`, `graph.py`, `state.py`, `prompts.py`, `llm.py`, `tool_integration.py`
 

@@ -1,44 +1,24 @@
+"""The original agent endpoints, gone since P13 (docs/recovery/35-langgraph-p13-decommission.md).
+
+They answer 410 for one release so that a forgotten caller gets an explanation; then this file goes.
+"""
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_permission, require_portal_user
-from app.core.rbac import Permission
-from app.db.database import get_db
-from app.repositories import ticket_repository
-from app.services import agent_service
+from app.api.auth import require_portal_user
 
-router = APIRouter(prefix="/agent", tags=["agent"])
+router = APIRouter(prefix="/agent", tags=["agent"], deprecated=True)
+
+
+def _gone(instead: str) -> HTTPException:
+    return HTTPException(status_code=410, detail={"code": "endpoint_removed",
+                                                  "message": f"This endpoint was removed. Use {instead}."})
 
 
 @router.post("/process/{ticket_id}")
-async def process_ticket(
-    ticket_id: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_permission(Permission.AI_RUN)),
-):
-    ticket = await ticket_repository.get_by_id_scoped(db, ticket_id, current_user["organization_id"])
-    if not ticket or ticket.organization_id != current_user["organization_id"]:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-
-    return await agent_service.process_ticket(
-        ticket_id=ticket.id,
-        title=ticket.title,
-        message=ticket.message,
-        category=ticket.category,
-        priority=ticket.priority,
-    )
+async def process_ticket(ticket_id: str, current_user: dict = Depends(require_portal_user)):
+    raise _gone("POST /ai/tickets/{ticket_id}/run")
 
 
 @router.get("/logs/{ticket_id}")
-async def get_logs(
-    ticket_id: str,
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_portal_user),
-):
-    ticket = await ticket_repository.get_by_id_scoped(db, ticket_id, current_user["organization_id"])
-    if not ticket or ticket.organization_id != current_user["organization_id"]:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    logs = agent_service.get_logs(ticket_id)
-    if not logs:
-        raise HTTPException(status_code=404, detail="No agent logs found for this ticket")
-    return logs
+async def get_logs(ticket_id: str, current_user: dict = Depends(require_portal_user)):
+    raise _gone("GET /ai/tickets/{ticket_id}/runs")

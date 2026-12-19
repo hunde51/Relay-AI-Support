@@ -1397,10 +1397,4 @@ export const api = {
       request<ApiRequestSummary>(`${BASE}/usage/requests/summary?days=${days}`),
   },
 
-  // Legacy — kept for backward compat with agent.py route
-  agent: {
-    process: (ticketId: string) =>
-      request(`${BASE}/ai/tickets/${ticketId}/run`, { method: "POST" }),
-    logs: (ticketId: string) => request(`${BASE}/agent/logs/${ticketId}`),
-  },
 };

@@ -1,7 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator, model_validator
 import os
-from typing import Literal
 import sys
 
 
@@ -120,9 +119,6 @@ class Settings(BaseSettings):
     # The LLM grounding check before an automatic customer-visible action (doc 32). It only costs a
     # call when a message could be sent without a person; without it no such message is sent.
     AI_GROUNDING_CHECK: bool = True
-    # Which AI workflow runs (doc 29, D15): "v1" (the original graph, default) or "v2" (the
-    # rebuilt evidence → policy → proposal workflow). Switching back to v1 needs no migration.
-    AI_WORKFLOW_VERSION: Literal["v1", "v2"] = "v1"
     # The step journal of AI runs (``ai_steps``) is deleted after this many days; 0 = kept forever
     # (doc 34 §5). Runs, proposals and usage are not touched.
     AI_STEP_RETENTION_DAYS: int = 90

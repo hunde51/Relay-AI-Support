@@ -77,11 +77,10 @@ def org(client):
 
 @pytest.fixture()
 def v2(monkeypatch):
-    """AI_WORKFLOW_VERSION=v2, a recording broker, and fakes for the model and the knowledge search."""
+    """A recording broker, and fakes for the model and the knowledge search."""
     from app.services import ai_run_service
 
     sent = []
-    monkeypatch.setattr(settings, "AI_WORKFLOW_VERSION", "v2")
     monkeypatch.setattr(settings, "REDIS_URL", "redis://test-broker:6379/0")
     monkeypatch.setattr(ai_run_service, "dispatch", lambda run_id, *, countdown=None: sent.append(run_id) or True)
     state = {"script": dict(GOOD), "retrieval": Retrieval(SearchOutcome([kb_result()], 1)), "gateways": [],
@@ -130,12 +129,6 @@ async def _reserved(db, org_id):
 
 
 # ── A complete v2 run ────────────────────────────────────────────────────────────────────────
-
-def test_v1_stays_the_default():
-    from app.core.config import Settings
-
-    assert Settings.model_fields["AI_WORKFLOW_VERSION"].default == "v1"
-
 
 def test_v2_run_saves_run_proposal_response_usage_and_notification(client, session_factory, org, v2):
     tid = new_ticket(client, org)

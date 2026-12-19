@@ -44,9 +44,9 @@ settings API and by the policy** until `AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF`
 
 ## 3. Turning it on
 
-With docker-compose, steps 1 and 2 only work since P12: the switches were not passed to the containers (doc 34 §1).
+With docker-compose, the switches only work since P12: the switches were not passed to the containers (doc 34 §1).
 
-1. Run the v2 workflow: `AI_WORKFLOW_VERSION=v2`. v1 proposals are never automatic.
+1. Nothing to switch on: since P13 (doc 35) every run uses the new workflow. Proposals made before it are never automatic.
 2. Set `AI_AUTO_EXECUTION_ENABLED=true` for the API **and** the workers, then restart both.
 3. An organization opens Settings → AI agents, turns on "Let AI act without approval" and picks the types.
 

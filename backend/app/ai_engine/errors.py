@@ -1,5 +1,5 @@
-"""Error classification for AI runs and LLM calls (shared by the v1 graph service and the
-v2 workflow, doc 25). Messages are customer-safe: raw provider text is never returned."""
+"""Error classification for AI runs and LLM calls (shared by the run service and the
+workflow, doc 25). Messages are customer-safe: raw provider text is never returned."""
 from __future__ import annotations
 
 _RUN_ERROR_MAX_CHARS = 500

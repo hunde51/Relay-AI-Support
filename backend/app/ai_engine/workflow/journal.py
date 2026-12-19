@@ -5,7 +5,7 @@ error code and a summary of counts and codes — never ticket, document or draft
 streamed to the portal's AI sockets only (never the widget, D11). Journal writes are best effort:
 a failure is logged and never stops the run.
 
-Published step-name contract for the portal (replaces the v1 node names): ``STEP_NAMES``.
+Published step-name contract for the portal: ``STEP_NAMES``.
 """
 from __future__ import annotations
 

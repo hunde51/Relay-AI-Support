@@ -4,7 +4,7 @@ The only place the v2 workflow talks to the model. It owns structured output, us
 the per-run token ceiling, error codes and logging (never content).
 
 Retries (D16, one owner per dependency): transient provider errors are retried by the client
-itself (``max_retries = LLM_MAX_ATTEMPTS``, as in ``llm.get_llm``); the gateway adds exactly one
+itself (``max_retries = LLM_MAX_ATTEMPTS``); the gateway adds exactly one
 retry for an answer that does not match the schema, and nothing else.
 """
 from __future__ import annotations
@@ -18,6 +18,10 @@ from app.ai_engine.workflow.state import Usage
 from app.core.metrics import ai_llm_calls_total, ai_llm_latency, ai_llm_tokens_total
 
 logger = logging.getLogger(__name__)
+
+# Attempts per call (the library's default is 6): with the request timeout, one call is bounded
+# to about LLM_MAX_ATTEMPTS x LLM_REQUEST_TIMEOUT_SECONDS.
+LLM_MAX_ATTEMPTS = 2
 
 SCHEMA_RETRY_HINT = ("Your previous answer did not match the required JSON schema. "
                      "Reply again with JSON only, exactly matching the schema.")
@@ -65,7 +69,6 @@ def usage_from_message(message) -> Usage:
 def _default_client(model: str, temperature: float, max_output_tokens: int):
     from langchain_google_genai import ChatGoogleGenerativeAI
 
-    from app.ai_engine.llm import LLM_MAX_ATTEMPTS
     from app.core.config import require_gemini_api_key, settings
 
     return ChatGoogleGenerativeAI(

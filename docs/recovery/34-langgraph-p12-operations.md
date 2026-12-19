@@ -18,7 +18,7 @@
 - The step journal `ai_steps` is **deleted after 90 days** (§5).
 - Production refuses to start if a LangSmith tracing variable is on, because it would send
   customer text to a third party. `AI_ALLOW_EXTERNAL_TRACING=true` allows it after approval.
-- A temporary outage at Google (HTTP 5xx) is now retried. Before, the run failed at once, like a wrong API key.
+- A temporary outage at Google (HTTP 5xx) has its own code, `ai_unavailable`. Before, it looked like a wrong API key.
 - Database errors no longer contain row values, such as message texts, in logs or `ai_runs.error`.
 
 ## 2. Logs
@@ -91,7 +91,7 @@ Runs, proposals, messages, audit and usage are kept. Old runs then show no step 
 | Need | Do |
 |---|---|
 | Stop automatic actions only | `AI_AUTO_EXECUTION_ENABLED=false`, then recreate (below). Waiting ones go to a person. |
-| Back to the old workflow | `AI_WORKFLOW_VERSION=v1`, then recreate. No migration. |
+| Back to the old workflow | Only by undoing the P13 commit (doc 35 §2). No migration. |
 | Stop AI for one company | Settings → AI agents → "AI enabled" off. Works at once. |
 | Stop all AI now | `docker compose stop celery_ai_worker`. Automatic runs waiting more than 15 minutes are skipped; manual ones wait. |
 
@@ -104,8 +104,8 @@ docker compose up -d backend celery_worker celery_ai_worker celery_beat    # aft
 | Alert | Look at | Do |
 |---|---|---|
 | `AIRunsFailing` | `ai.run.failed` → `error_code` | see the codes below |
-| `AIProviderConfigurationError` | `GEMINI_API_KEY`, `LLM_MODEL` | fix and recreate. These runs are not retried: start them again by hand |
-| `AIProviderRateLimited` | the key's quota at Google | raise it, or lower `AI_MAX_CONCURRENT_RUNS_PER_ORG`; runs retry 3 times |
+| `AIProviderConfigurationError` | `GEMINI_API_KEY`, `LLM_MODEL` | fix and recreate, then run the AI again on the affected tickets by hand |
+| `AIProviderRateLimited` | the key's quota at Google | raise it, or lower `AI_MAX_CONCURRENT_RUNS_PER_ORG` |
 | `AIQueueSlow` | is `celery_ai_worker` up? | start it, or add one: `docker compose up -d --scale celery_ai_worker=2` |
 | `AIWorkerDied` | worker logs, memory | nothing is lost: runs restart within about 6 minutes, at most 3 times |
 | `AIKnowledgeSearchFailing` | Qdrant, embedding quota | fix it; until then tickets get an internal note, never a reply |
@@ -114,7 +114,10 @@ docker compose up -d backend celery_worker celery_ai_worker celery_beat    # aft
 | `AIProposalsUnused` | stale or expired proposals | reviews are too slow, or the lifetime (72 h) is too short |
 | `RelayAITargetDown` | `docker compose ps` | restart the service |
 
-`error_code`: `ai_timeout`, `ai_unavailable`, `ai_rate_limited`, `db_unavailable`, `ai_run_deadline` are retried.
+**When Gemini fails** (limit, outage, wrong key), the run does not fail: after 2 tries the ticket goes to a person with a note,
+and `ai_runs.outcome` → `errors` has the code. Run the AI again by hand if you want a draft.
+
+`error_code` of a failed run: `ai_timeout`, `db_unavailable`, `ai_run_deadline` are retried up to 3 times.
 `ai_provider_error`, `ai_run_failed` are not. `lease_expired` = the worker died. `queue_backlog` = skipped, too old.
 
 ```sql
@@ -132,7 +135,6 @@ SELECT error_code, count(*) FROM ai_runs WHERE status = 'failed' AND created_at 
 - **OpenTelemetry (D14).** It needs five more packages and a collector to run. The ids in the logs already connect
   a request to its run.
 - **The request id is not a column of `ai_runs`.** The log line `ai.run.enqueued` holds both ids.
-- **v1 has no metrics per model call.** It is removed in P13.
 - `AIProposalsUnused` starts at 30%, a guess. Set it after a few weeks of real use.
 
 ## 8. Docker fixes
@@ -147,6 +149,8 @@ SELECT error_code, count(*) FROM ai_runs WHERE status = 'failed' AND created_at 
   SQLAlchemy no longer brings `greenlet`. The image now installs exactly the tested versions (`backend/constraints.txt`).
 - **Inbound email was never read.** The minute-by-minute polls of Gmail and Outlook were scheduled under task names that
   do not exist, so every worker threw them away. From now on, connected mailboxes are really polled.
+- **The frontend image could not be built or used.** Its bun 1.1 cannot read `bun.lock` (now 1.3), nothing sent the CSS and
+  JavaScript files (now `frontend/serve.mjs`), and its health check needed `curl`, which the image does not have.
 - `BILLING_MODE`, `STRIPE_SECRET_KEY` and the OAuth redirect addresses are passed on when set.
 - The folders of the volumes now exist in the image and belong to the app user, so uploads can be written.
 
@@ -164,4 +168,5 @@ SELECT error_code, count(*) FROM ai_runs WHERE status = 'failed' AND created_at 
   database, all services healthy, one ticket from the API through the queue to the AI worker (handed to a person), the same
   `request_id` in both logs, all three Prometheus targets up. PostgreSQL ran outside Docker, because its image could not be
   downloaded.
-- **Not tested:** the frontend image, and a real mailbox.
+- The frontend image, with the whole stack from the published PostgreSQL image: pages, all their files, health check.
+- **Not tested:** a real mailbox, and a Gemini call from inside Docker.

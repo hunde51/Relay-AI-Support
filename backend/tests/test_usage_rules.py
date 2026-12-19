@@ -338,6 +338,7 @@ def test_price_by_effective_date(session_factory):
 
 def test_process_ai_run_commits_usage(client, org, session_factory, monkeypatch):
     """U15: the AI-run usage write used to be flushed and then rolled back."""
+    from ai_fakes import install_workflow
     from app.models.ai import AIRunORM
     from app.services import ai_service
 
@@ -353,21 +354,7 @@ def test_process_ai_run_commits_usage(client, org, session_factory, monkeypatch)
                 await db.commit()
         run(_go())
 
-    class Graph:
-        fail = False
-
-        async def ainvoke(self, state):
-            db = state["db"]
-            r = await db.get(AIRunORM, state["ai_run_id"])
-            r.prompt_tokens, r.completion_tokens = 200, 100
-            await db.commit()
-            if self.fail:
-                raise RuntimeError("model error")
-            r.status = "completed"
-            await db.commit()
-
-    graph = Graph()
-    monkeypatch.setattr(ai_service, "agent_graph", graph)
+    fakes = install_workflow(monkeypatch)
 
     def process(run_id):
         async def _go():
@@ -377,12 +364,12 @@ def test_process_ai_run_commits_usage(client, org, session_factory, monkeypatch)
 
     make_run("AIR-OK")
     assert process("AIR-OK")["status"] == "completed"
-    graph.fail = True
+    fakes.script["reply_v1"] = RuntimeError("model error")
     make_run("AIR-BAD")
     assert process("AIR-BAD")["status"] == "failed"
 
     rec = record(session_factory, org["id"])
-    assert rec.ai_runs_executed == 1 and rec.llm_prompt_tokens == 200
+    assert rec.ai_runs_executed == 1 and rec.llm_prompt_tokens == 200      # two calls of 100 (fake model)
     ev = UsageEventORM
     assert count(session_factory, ev, ev.event_type == "ai_run_failed", ev.resource_id == "AIR-BAD",
                  ev.billable.is_(False), ev.prompt_tokens == 200) == 1

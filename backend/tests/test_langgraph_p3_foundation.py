@@ -534,13 +534,11 @@ def _imports_in_fresh_process(code: str) -> str:
     return out.stdout.strip().splitlines()[-1]
 
 
-def test_v2_does_not_import_v1_and_production_does_not_import_v2():
+def test_the_workflow_does_not_import_the_run_service():
+    """The graph is side-effect-free: it knows ports, not the service that saves its outcome."""
     assert _imports_in_fresh_process(
         "import sys, app.ai_engine.workflow.graph, app.services.ai_workflow_ports;"
-        "print([m for m in ('app.ai_engine.agents', 'app.ai_engine.graph', 'app.services.ai_service') if m in sys.modules])"
-    ) == "[]"
-    assert _imports_in_fresh_process(
-        "import sys, app.main; print([m for m in sys.modules if m.startswith('app.ai_engine.workflow')])"
+        "print([m for m in ('app.services.ai_service', 'app.services.ai_command_service') if m in sys.modules])"
     ) == "[]"
 
 

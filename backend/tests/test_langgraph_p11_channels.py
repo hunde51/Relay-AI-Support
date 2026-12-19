@@ -332,17 +332,17 @@ def test_test_tickets_never_reach_a_production_endpoint(client, session_factory,
     assert [e["environment"] for e in sent(session_factory, test)] == ["test"]
 
 
-def test_a_v1_proposal_is_announced_and_always_says_it_needs_a_person(client, session_factory, org):  # noqa: F811
-    """v1 is still the default workflow; its low-risk proposals wait for a person too."""
-    from test_langgraph_p1_safety import FakeLLM, seed_run
-    from test_langgraph_p1_safety import process as process_v1
+def test_a_proposal_of_the_old_workflow_always_says_it_needs_a_person(client, session_factory, org):  # noqa: F811
+    """Proposals stored before P13 may say ``requires_approval = False``, but never ran on their own."""
+    from ai_fakes import seed_proposal
 
     ep = endpoint(client, org)
     tid = new_ticket(client, org)
-    assert process_v1(session_factory, seed_run(session_factory, org["organization_id"], tid), FakeLLM())["status"] == "completed"
-    p = proposal(session_factory, tid)
+    pid = seed_proposal(session_factory, org["organization_id"], tid, requires_approval=False)
+    for step in ("approve", "execute"):
+        assert client.post(f"/ai/actions/{pid}/{step}", headers=org["h"]).status_code == 200
     [event] = sent(session_factory, ep)
-    assert event["data"]["proposal"]["id"] == p.id and event["data"]["proposal"]["requires_approval"] is True
+    assert event["data"]["proposal"]["id"] == pid and event["data"]["proposal"]["requires_approval"] is True
 
 
 def test_ai_events_are_in_the_catalog(client, org):  # noqa: F811

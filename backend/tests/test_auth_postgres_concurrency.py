@@ -871,21 +871,15 @@ def test_parallel_uploads_at_the_document_limit_never_exceed_it(monkeypatch):
 
 
 def test_parallel_ai_runs_at_the_ai_run_limit_never_exceed_it(monkeypatch):
+    from ai_fakes import install_workflow
     from app.core import usage_policy as up
     from app.core.config import settings
     from app.models.ai import AIRunORM
     from app.models.usage import UsageRecordORM
-    from app.services import ai_service
 
     monkeypatch.setattr(settings, "REDIS_URL", None)
 
-    class Graph:
-        async def ainvoke(self, state):
-            db = state["db"]
-            r = await db.get(AIRunORM, state["ai_run_id"])
-            r.prompt_tokens, r.completion_tokens, r.status = 10, 5, "completed"
-            await db.commit()
-    monkeypatch.setattr(ai_service, "agent_graph", Graph())
+    install_workflow(monkeypatch)
 
     async def body(client, factory):
         owner = (await _signup(client, "AI Race", "owner@ai-race.example.com")).json()

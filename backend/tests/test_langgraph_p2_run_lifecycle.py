@@ -1,8 +1,8 @@
 """Phase P2: AI run lifecycle and worker reliability (docs/recovery/langgraph-all.md §26 P2,
 docs/recovery/24-langgraph-p2-run-lifecycle.md).
 
-Fake graphs stand in for the LLM; the broker is replaced by a recorder, so nothing leaves the
-process.
+Runs go through the real workflow with a scripted model; the broker is replaced by a recorder, so
+nothing leaves the process.
 """
 import asyncio
 from datetime import timedelta
@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select, update
 
+from ai_fakes import install_workflow
 from app.core import usage_policy as up
 from app.core.config import settings
 from app.models.ai import AIRunORM
@@ -60,29 +61,6 @@ def broker(monkeypatch):
     monkeypatch.setattr(settings, "REDIS_URL", "redis://test-broker:6379/0")
     monkeypatch.setattr(ai_run_service, "dispatch", fake_dispatch)
     return {"sent": sent, "state": state}
-
-
-class Graph:
-    """Completes the run like persist_ai_run (status + attempt CAS) unless told to fail."""
-
-    def __init__(self, error: BaseException | None = None):
-        self.calls = 0
-        self.error = error
-
-    async def ainvoke(self, state):
-        self.calls += 1
-        if self.error is not None:
-            raise self.error
-        db = state["db"]
-        result = await db.execute(
-            update(AIRunORM).where(AIRunORM.id == state["ai_run_id"], AIRunORM.status == "running",
-                                   AIRunORM.attempt == state["run_attempt"])
-            .values(status="completed", final_decision="draft_only", lease_expires_at=None)
-            .execution_options(synchronize_session=False))
-        if result.rowcount != 1:
-            await db.rollback()
-            raise ai_service.RunNoLongerActive(state["ai_run_id"])
-        await db.commit()
 
 
 def new_ticket(client, org, title="Help") -> str:
@@ -194,7 +172,7 @@ def test_broker_down_leaves_the_run_queued_and_the_dispatcher_resends_it(client,
 
 
 def test_idempotency_key_replays_the_same_run(client, session_factory, org, monkeypatch):
-    monkeypatch.setattr(ai_service, "agent_graph", Graph())
+    install_workflow(monkeypatch)
     tid = new_ticket(client, org)
     first = client.post(f"/ai/tickets/{tid}/run", headers={**org["h"], "Idempotency-Key": "run-1"})
     second = client.post(f"/ai/tickets/{tid}/run", headers={**org["h"], "Idempotency-Key": "run-1"})
@@ -225,13 +203,12 @@ def test_tool_calls_do_not_create_active_runs(client, session_factory, org, brok
 # ── Claim and processing ─────────────────────────────────────────────────────────────────────
 
 def test_a_duplicate_delivery_runs_the_graph_once(client, session_factory, org, broker, monkeypatch):
-    graph = Graph()
-    monkeypatch.setattr(ai_service, "agent_graph", graph)
+    fakes = install_workflow(monkeypatch)
     out = enqueue(session_factory, new_ticket(client, org))
 
     assert process(session_factory, out["run_id"])["status"] == "completed"
     again = process(session_factory, out["run_id"])
-    assert again["duplicate_delivery"] is True and graph.calls == 1
+    assert again["duplicate_delivery"] is True and len(fakes.gateways) == 1
     row = get_run(session_factory, out["run_id"])
     assert row.attempt == 1 and row.lease_expires_at is None
 
@@ -255,7 +232,7 @@ def test_organization_concurrency_cap_defers_the_claim(client, session_factory, 
 
 
 def test_retryable_failures_are_retried_then_failed_and_released(client, session_factory, org, broker, monkeypatch):
-    monkeypatch.setattr(ai_service, "agent_graph", Graph(error=TimeoutError()))
+    install_workflow(monkeypatch, script={"reply_v1": TimeoutError()})
     out = enqueue(session_factory, new_ticket(client, org))
     org_id = org["organization_id"]
 
@@ -272,7 +249,7 @@ def test_retryable_failures_are_retried_then_failed_and_released(client, session
 
 
 def test_permanent_failures_are_not_retried(client, session_factory, org, broker, monkeypatch):
-    monkeypatch.setattr(ai_service, "agent_graph", Graph(error=RuntimeError("bad prompt")))
+    install_workflow(monkeypatch, script={"reply_v1": RuntimeError("bad prompt")})
     out = enqueue(session_factory, new_ticket(client, org))
     result = process(session_factory, out["run_id"])
     assert result["status"] == "failed" and "retry_in" not in result
@@ -282,7 +259,7 @@ def test_permanent_failures_are_not_retried(client, session_factory, org, broker
 
 def test_inline_processing_never_retries(client, session_factory, org, monkeypatch):
     """Without a broker (dev/tests) a failed run fails at once: nobody would re-send it."""
-    monkeypatch.setattr(ai_service, "agent_graph", Graph(error=TimeoutError()))
+    install_workflow(monkeypatch, script={"reply_v1": TimeoutError()})
     r = client.post(f"/ai/tickets/{new_ticket(client, org)}/run", headers=org["h"])
     assert r.status_code == 200 and r.json()["status"] == "failed"
 
@@ -290,15 +267,19 @@ def test_inline_processing_never_retries(client, session_factory, org, monkeypat
 def test_finished_attempt_cannot_complete_a_canceled_run(client, session_factory, org, broker, monkeypatch):
     out = enqueue(session_factory, new_ticket(client, org))
 
-    class CanceledMidway(Graph):
-        async def ainvoke(self, state):
-            async with session_factory() as other:          # the organization is suspended meanwhile
-                await other.execute(update(AIRunORM).where(AIRunORM.id == state["ai_run_id"])
-                                    .values(status="failed", error="organization_inactive"))
-                await other.commit()
-            await super().ainvoke(state)
+    from app.services import ai_workflow_runner
 
-    monkeypatch.setattr(ai_service, "agent_graph", CanceledMidway())
+    install_workflow(monkeypatch)
+    finalize = ai_workflow_runner.finalize_run
+
+    async def canceled_midway(db, **kw):
+        async with session_factory() as other:              # the organization is suspended meanwhile
+            await other.execute(update(AIRunORM).where(AIRunORM.id == kw["run_id"])
+                                .values(status="failed", error="organization_inactive"))
+            await other.commit()
+        return await finalize(db, **kw)
+
+    monkeypatch.setattr(ai_workflow_runner, "finalize_run", canceled_midway)
     result = process(session_factory, out["run_id"])
     assert result["status"] == "failed" and result["error"] == "organization_inactive"
 

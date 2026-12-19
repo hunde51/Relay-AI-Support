@@ -171,19 +171,22 @@ def test_live_end_to_end_two_companies(client, live, session_factory):
                   f"decision={run_row.final_decision} risk={run_row.risk_level} error={run_row.error}")
             for st in steps:
                 out = st.output or {}
-                print(f"  step {st.step_name}: {str(out.get('message', ''))[:160]}")
+                print(f"  step {st.step_name}: {st.status} {str(out)[:160]}")
             return run_row, (await db.execute(
                 select(AIResponseORM).where(AIResponseORM.ai_run_id == run_id))).scalars().all()
         return with_session(session_factory, _resp)
 
     run_row, replies = ai_run(alpha)
-    assert run_row.status == "completed", run_row.error
+    assert run_row.status in ("completed", "needs_review"), run_row.error
+    print("OUTCOME:", run_row.graph_version, run_row.model_name, run_row.prompt_tokens, run_row.completion_tokens,
+          {k: run_row.outcome[k] for k in ("proposal_type", "generated_by", "policy_reasons", "errors")})
+    assert run_row.outcome["errors"] == []
     assert replies, f"no AI response (decision={run_row.final_decision})"
     reply = replies[0]
     print("\nALPHA DRAFT:", reply.body)
     refs = (reply.citations or {}).get("references", [])
     if reply.body and "[1]" in reply.body:
-        assert refs and refs[0]["document_id"] == a_doc["id"] and refs[0]["page_start"] == 2
+        assert refs and refs[0]["document_id"] == a_doc["id"]
         assert "30" in reply.body
 
     _, beta_replies = ai_run(beta)

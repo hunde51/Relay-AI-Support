@@ -52,11 +52,9 @@ async def _assert_run_access(db: AsyncSession, run_id: str, current_user: dict) 
 async def list_tools(current_user: dict = Depends(require_portal_user)):
     from app.services.tool_service import TOOL_REGISTRY
 
-    from app.services.tool_service import AVAILABLE_TOOLS
-
     return [
         {"name": k, "type": v.get("type", "read"), "description": v.get("description", "")}
-        for k, v in TOOL_REGISTRY.items() if k in AVAILABLE_TOOLS
+        for k, v in TOOL_REGISTRY.items()
     ]
 
 
@@ -67,11 +65,11 @@ async def invoke_tool_api(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_permission(Permission.AI_RUN)),
 ):
-    from app.services.tool_service import AVAILABLE_TOOLS, invoke_tool
+    from app.services.tool_service import TOOL_REGISTRY, invoke_tool
 
     # Doc 30 (D18): over HTTP the tool API only reads. People change tickets through the ticket
     # endpoints (attributed to them); the AI changes them only through approved proposals.
-    if tool_name not in AVAILABLE_TOOLS:
+    if tool_name not in TOOL_REGISTRY:
         raise HTTPException(status_code=404, detail={"code": "tool_not_available",
                                                      "message": "This tool is not available over the API."})
     org_id = current_user["organization_id"]
@@ -86,8 +84,7 @@ async def invoke_tool_api(
         await _assert_run_access(db, ai_run_id, current_user)
     arguments["organization_id"] = org_id
 
-    # A client-supplied "confidence" is ignored: it can never authorize a controlled tool
-    # (doc langgraph-all F-01). Controlled tools only create pending actions.
+    # A client-supplied "confidence" is ignored (doc langgraph-all F-01).
     from app.services.tool_service import ToolTargetNotFound
     try:
         return await invoke_tool(

@@ -7,7 +7,8 @@
 | **Type** | Audit, architecture design and implementation plan. **No application code was changed.** |
 | **Supersedes** | `docs/recovery/05-langgraph-audit.md` (2026-12-04) for the AI workflow; corrections in §4.8 |
 | **Builds on** | `fullapplicationplan.md` §4–5; docs `14` (tickets), `16` (usage), `17` (webhooks), `19` (billing limits), `21` (RAG step 5) |
-| **Decision status** | Proposal. Decisions D1–D18 (§28.1) must be approved before Phase 1 starts. |
+| **Decision status** | Approved phase by phase (doc 22). |
+| **Implementation** | **P0–P13 done (2026-12-19), docs 22–35.** "Now" and "exists" below describe the original pipeline, which is removed. |
 
 **Conventions**
 

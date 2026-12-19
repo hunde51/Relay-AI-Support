@@ -190,7 +190,7 @@ def build_proposal_event(event_type: str, p, environment: str) -> dict:
         "ai_run_id": p.ai_run_id,
         "type": p.proposal_type,
         "status": p.approval_status,
-        # A v1 proposal may say False here but still waits for a person: only v2 saves auto_facts.
+        # A proposal from before P13 may say False here but still waits for a person (no auto_facts).
         "requires_approval": bool(p.requires_approval) or "auto_facts" not in (p.payload or {}),
         "revision": p.revision or 1,
         "parent_id": p.parent_id,               # set when a person edited an earlier proposal
