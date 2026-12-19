@@ -1,5 +1,5 @@
 # ── Stage 1: install dependencies ─────────────────────────────────────────────
-FROM oven/bun:1.1 AS deps
+FROM oven/bun:1.3 AS deps
 
 WORKDIR /app
 
@@ -9,7 +9,7 @@ COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile
 
 # ── Stage 2: build ─────────────────────────────────────────────────────────────
-FROM oven/bun:1.1 AS builder
+FROM oven/bun:1.3 AS builder
 
 WORKDIR /app
 
@@ -26,7 +26,7 @@ ENV VITE_WS_BASE_URL=$VITE_WS_BASE_URL
 RUN bun run build
 
 # ── Stage 3: runtime ───────────────────────────────────────────────────────────
-FROM oven/bun:1.1 AS runtime
+FROM oven/bun:1.3 AS runtime
 
 WORKDIR /app
 
@@ -34,13 +34,12 @@ WORKDIR /app
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
+COPY serve.mjs ./
 
-# Non-root user
-RUN addgroup --system app && adduser --system --ingroup app --no-create-home app \
-    && chown -R app:app /app
-USER app
+# Non-root user that comes with the image; it only needs to read the files
+USER bun
 
 EXPOSE 3000
 
-# TanStack Start SSR server listens on port 3000 by default
-CMD ["bun", "run", "dist/server/server.js"]
+# Sends the static files and renders the pages
+CMD ["bun", "serve.mjs"]
