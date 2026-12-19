@@ -20,6 +20,7 @@ API_VERSION = "2026-12-15"
 # ── Event catalog ────────────────────────────────────────────────────────────
 # Exactly the events the ticket service emits (doc 14 + this change). ticket.updated keeps
 # firing for every change it covered before; the specific events fire next to it.
+# The ai.* events (doc 33) carry ids and types only, never the AI's text.
 EVENT_CATALOG: tuple[str, ...] = (
     "ticket.created",
     "ticket.updated",
@@ -28,6 +29,8 @@ EVENT_CATALOG: tuple[str, ...] = (
     "ticket.reopened",
     "ticket.assigned",
     "ticket.escalated",
+    "ai.proposal.created",
+    "ai.proposal.executed",
 )
 TEST_EVENT = "webhook.test"  # internal: sent only by the test action, never subscribable
 

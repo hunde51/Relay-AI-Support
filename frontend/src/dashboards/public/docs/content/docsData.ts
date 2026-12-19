@@ -93,6 +93,7 @@ export const DOC_PAGES: DocPageMeta[] = [
       { id: "base-url", label: "Base URL and headers" },
       { id: "create-ticket", label: "POST /v1/tickets" },
       { id: "get-ticket", label: "GET /v1/tickets/{ticket_id}" },
+      { id: "ticket-messages", label: "GET /v1/tickets/{ticket_id}/messages" },
       { id: "ticket-schema", label: "TicketResponse schema" },
       { id: "planned-endpoints", label: "Planned /v1 endpoints" },
     ],

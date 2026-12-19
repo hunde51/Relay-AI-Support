@@ -275,6 +275,7 @@ async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, use
     commit. The caller holds both row locks."""
     from app.services.ticket_service.core import Effects
     from app.services.ticket_service.message import deliver_email
+    from app.services.webhook_service import stage_proposal_event
 
     proposal_id, organization_id = p.id, p.organization_id
     actor, ai_assisted = _actor(p, user_id, mode)
@@ -287,6 +288,7 @@ async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, use
         p.execution_result = {**result, **({"idempotency_key": idempotency_key} if idempotency_key else {})}
         _audit(db, p, user_id, "execute", {"approved_by": p.approved_by_user_id, "decision_mode": mode,
                                           "ai_assisted": ai_assisted, "message_id": result.get("message_id"), "ticket_status": result["status"]})
+        fx.deliveries.extend(await stage_proposal_event(db, "ai.proposal.executed", p))
         await db.commit()
     except TicketRuleError as exc:
         await db.rollback()
@@ -482,6 +484,7 @@ async def edit(db: AsyncSession, proposal_id: str, *, organization_id: str, user
     """A person's revision (§19.4): approved by its editor, the original superseded."""
     from app.ai_engine.workflow.validators import validate_edit
     from app.models.ticket import TicketMessageORM
+    from app.services.webhook_service import dispatch_deliveries, stage_proposal_event
 
     p = await _lock(db, proposal_id, organization_id)
     await _authorize(db, user_id, organization_id)
@@ -521,7 +524,10 @@ async def edit(db: AsyncSession, proposal_id: str, *, organization_id: str, user
     await db.flush()
     p.approval_status, p.superseded_by_id = "superseded", revision.id
     _audit(db, revision, user_id, "edit", {"parent_id": p.id, "warnings": list(warnings)})
+    # A revision has its own id, so receivers are told about it before it is executed (doc 33).
+    deliveries = await stage_proposal_event(db, "ai.proposal.created", revision)
     await db.commit()
+    await dispatch_deliveries(db, deliveries)
     await _broadcast(p, "ai_action_updated", superseded_by_id=revision.id)
     await _broadcast(revision, "ai_action_approved", parent_id=p.id)
     return Outcome(revision, warnings=warnings)

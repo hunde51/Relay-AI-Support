@@ -359,11 +359,15 @@ export type WorkspaceSettings = {
 
 export type AIProposalType = "internal_note" | "escalation" | "clarifying_question" | "customer_reply";
 
+export type AITriggerChannel = "widget" | "api" | "email";
+
 export type AISettings = {
   ai_enabled: boolean;
   auto_resolve_enabled: boolean;
   human_approval_threshold: string;
   auto_allowed_types: AIProposalType[];
+  /** Channels whose tickets start an AI run on their own. */
+  auto_trigger_channels: AITriggerChannel[];
   /** False while automatic actions are switched off for the whole platform. */
   auto_execution_available: boolean;
 };

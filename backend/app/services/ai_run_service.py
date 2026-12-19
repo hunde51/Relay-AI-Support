@@ -2,7 +2,8 @@
 
 A run moves ``queued → running → completed | failed | skipped | canceled``:
 
-- ``enqueue``: one transaction. Automatic triggers are skipped (with an ``ai_skipped`` ticket
+- ``enqueue``: one transaction. A trigger from a channel the organization did not turn on does
+  nothing (D12, doc 33). Other automatic triggers are skipped (with an ``ai_skipped`` ticket
   event) when the organization is inactive, AI is disabled, the ticket is closed or the ticket hit
   its hourly cap. A ticket has at most one active run: a new trigger while a run is ``queued`` does
   nothing (the run will read the newest message), while ``running`` it sets ``rerun_requested``.
@@ -23,12 +24,13 @@ from datetime import timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
 from app.core.ticket_policy import Actor
 from app.models.ai import AIRunORM
 from app.models.base import utc_now
+from app.models.ticket import TicketORM
 from app.repositories import ticket_repository
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,10 @@ logger = logging.getLogger(__name__)
 MANUAL = "manual"
 AUTOMATIC_TRIGGERS = ("widget_ticket", "widget_message", "api_ticket", "api_message", "email", "rerun")
 TRIGGERS = (MANUAL, *AUTOMATIC_TRIGGERS)
+# Trigger → ``auto_trigger_channels`` value. "rerun" continues a run that was allowed to start.
+CHANNEL_OF = {"widget_ticket": "widget", "widget_message": "widget", "api_ticket": "api", "api_message": "api",
+              "email": "email"}
+CHANNEL_OFF = "channel_off"
 # Not a trigger: ``ai_runs`` rows that only group portal tool calls (tool_service) use "tool_api"
 # and start as ``skipped``.
 ACTIVE_STATUSES = ("queued", "running")
@@ -99,18 +105,23 @@ async def _active_run(db: AsyncSession, ticket_id: str) -> AIRunORM | None:
     )).scalar_one_or_none()
 
 
-async def _automatic_skip_reason(db: AsyncSession, ticket) -> str | None:
+async def _automatic_skip_reason(db: AsyncSession, ticket, trigger: str) -> str | None:
+    from app.core.ai_policy import stored_policy
     from app.models.org import OrganizationORM, OrganizationSettingsORM
 
+    org_settings = (await db.execute(
+        select(OrganizationSettingsORM.ai_enabled, OrganizationSettingsORM.settings)
+        .where(OrganizationSettingsORM.organization_id == ticket.organization_id)
+    )).first()
+    channel = CHANNEL_OF.get(trigger)
+    if channel and channel not in stored_policy(org_settings.settings if org_settings else None).auto_trigger_channels:
+        return CHANNEL_OFF
     org_status = (await db.execute(
         select(OrganizationORM.status).where(OrganizationORM.id == ticket.organization_id)
     )).scalar_one_or_none()
     if org_status != "active":
         return "org_inactive"
-    ai_enabled = (await db.execute(
-        select(OrganizationSettingsORM.ai_enabled).where(OrganizationSettingsORM.organization_id == ticket.organization_id)
-    )).scalar_one_or_none()
-    if ai_enabled is False:
+    if org_settings is not None and org_settings.ai_enabled is False:
         return "ai_disabled"
     if ticket.status == "closed":
         return "ticket_closed"
@@ -122,6 +133,15 @@ async def _automatic_skip_reason(db: AsyncSession, ticket) -> str | None:
     )).scalar_one()
     if recent >= settings.AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR:
         return "ticket_rate_limited"
+    if (ticket.environment or "production") != "production":
+        today = (await db.execute(
+            select(func.count()).select_from(AIRunORM).join(TicketORM, TicketORM.id == AIRunORM.ticket_id).where(
+                AIRunORM.organization_id == ticket.organization_id, TicketORM.environment == ticket.environment,
+                AIRunORM.trigger.in_(AUTOMATIC_TRIGGERS), AIRunORM.created_at >= utc_now() - timedelta(days=1),
+            )
+        )).scalar_one()
+        if today >= settings.AI_MAX_TEST_AUTO_RUNS_PER_ORG_PER_DAY:
+            return "test_runs_limited"
     return None
 
 
@@ -164,7 +184,10 @@ async def enqueue(
             return run_payload(replay, idempotent_replay=True)
 
     if automatic:
-        reason = await _automatic_skip_reason(db, ticket)
+        reason = await _automatic_skip_reason(db, ticket, trigger)
+        if reason == CHANNEL_OFF:                             # the normal state of a channel: no ticket event
+            await db.rollback()
+            return {"skipped": True, "reason": reason, "ticket_id": ticket_id}
         if reason:
             return await _record_skip(db, ticket, reason)
 
@@ -218,6 +241,17 @@ async def enqueue(
     from app.services.ai_service import process_ai_run
 
     return await process_ai_run(db, run.id)
+
+
+async def start_automatic(db: AsyncSession, ticket_id: str, trigger: str) -> dict | None:
+    """``enqueue`` for a channel that already committed its ticket or message (P11). It uses its own
+    session and never raises: an AI problem must not fail an API request or re-read an email."""
+    try:
+        async with async_sessionmaker(db.bind, expire_on_commit=False)() as own:
+            return await enqueue(own, ticket_id, trigger=trigger)
+    except Exception:
+        logger.warning("ai.run.trigger_failed", extra={"ticket_id": ticket_id, "trigger": trigger}, exc_info=True)
+        return None
 
 
 @dataclass

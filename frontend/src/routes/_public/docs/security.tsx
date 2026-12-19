@@ -85,6 +85,15 @@ function SecurityDocsPage() {
           next to <code className="font-mono text-xs">ticket.updated</code>. The Test button sends{" "}
           <code className="font-mono text-xs">webhook.test</code>.
         </p>
+        <p className="text-sm leading-relaxed text-[#696969]">
+          <code className="font-mono text-xs">ai.proposal.created</code> is sent when the AI
+          suggests an action, or a person edits one, and{" "}
+          <code className="font-mono text-xs">ai.proposal.executed</code> when it was carried out.
+          Their <code className="font-mono text-xs">data.proposal</code> holds ids, the type and the
+          state, never the text. When the customer can see the result,{" "}
+          <code className="font-mono text-xs">message_id</code> points to the message in{" "}
+          <code className="font-mono text-xs">GET /v1/tickets/{"{ticket_id}"}/messages</code>.
+        </p>
         <CodeBlock
           title="Payload (api_version 2026-12-15)"
           language="json"

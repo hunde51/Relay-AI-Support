@@ -43,21 +43,9 @@ AI_POLICY_FIELDS = ("auto_allowed_types", "auto_resolve_after_reply", "auto_trig
 
 
 def _stored_ai_policy(s) -> dict:
-    """The organization's ``settings["ai_policy"]`` as valid values: anything invalid stored before
-    doc 27 falls back to its default, field by field (never to something looser)."""
-    from pydantic import ValidationError
+    from app.core.ai_policy import stored_policy
 
-    from app.core.ai_policy import OrgAIPolicySettings
-
-    stored = ((s.settings or {}).get("ai_policy") or {}) if s is not None else {}
-    values = OrgAIPolicySettings().model_dump()
-    for name in AI_POLICY_FIELDS:
-        if name in stored:
-            try:
-                values[name] = getattr(OrgAIPolicySettings(**{name: stored[name]}), name)
-            except ValidationError:
-                pass
-    return values
+    return stored_policy(s.settings if s is not None else None).model_dump()
 
 
 def _ai_payload(s) -> dict:

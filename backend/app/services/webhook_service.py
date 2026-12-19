@@ -180,6 +180,38 @@ def build_ticket_event(event_type: str, ticket, changes: dict | None = None, ext
     return build_event(event_type, ticket.organization_id, environment, data, legacy)
 
 
+def build_proposal_event(event_type: str, p, environment: str) -> dict:
+    """``ai.proposal.*`` (doc 33): ids, types and states only. The text is never included; a message
+    the customer can see is read through ``GET /v1/tickets/{id}/messages`` with ``message_id``."""
+    result = p.execution_result or {}
+    proposal = {
+        "id": p.id,
+        "ticket_id": p.ticket_id,
+        "ai_run_id": p.ai_run_id,
+        "type": p.proposal_type,
+        "status": p.approval_status,
+        # A v1 proposal may say False here but still waits for a person: only v2 saves auto_facts.
+        "requires_approval": bool(p.requires_approval) or "auto_facts" not in (p.payload or {}),
+        "revision": p.revision or 1,
+        "parent_id": p.parent_id,               # set when a person edited an earlier proposal
+        "decision_mode": p.decision_mode,       # "human" | "auto" once executed
+        "message_id": result.get("message_id") if result.get("is_internal") is False else None,
+        "executed_at": _iso(p.executed_at),
+    }
+    return build_event(event_type, p.organization_id, environment, {"proposal": proposal},
+                       {"ticket_id": p.ticket_id})
+
+
+async def stage_proposal_event(db: AsyncSession, event_type: str, p) -> list[str]:
+    """Stage an ``ai.proposal.*`` event in the caller's transaction. Returns the ids to dispatch."""
+    from app.models.ticket import TicketORM
+
+    # The ticket decides the environment, so a test ticket can never reach a production endpoint.
+    environment = (await db.execute(select(TicketORM.environment).where(TicketORM.id == p.ticket_id))).scalar_one_or_none()
+    payload = build_proposal_event(event_type, p, environment or wp.ENV_PRODUCTION)
+    return await stage_deliveries(db, p.organization_id, event_type, payload)
+
+
 def build_test_event(ep: WebhookEndpointORM) -> dict:
     environment = wp.ENV_TEST if ep.environment == wp.ENV_TEST else wp.ENV_PRODUCTION
     data = {"endpoint_id": ep.id, "message": "Test event from RelayAI."}

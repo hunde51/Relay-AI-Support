@@ -23,6 +23,7 @@ from app.core import customer_policy as cp
 from app.core import ticket_policy as tp
 from app.schemas.ticket import MessageCreate, TicketCreate
 from app.services import customer_service, ticket_service
+from app.services.ai_run_service import start_automatic
 
 logger = logging.getLogger(__name__)
 
@@ -460,6 +461,7 @@ async def ingest_inbound_email(
 
     db.add(EmailMessageORM(ticket_id=ticket_id, **record))
     await db.commit()
+    await start_automatic(db, ticket_id, "email")      # only if the organization turned email on (doc 33)
     return True
 
 
@@ -582,6 +584,7 @@ async def _release_one(db: AsyncSession, message_id: str, *, held: str = "quota"
         .values(quota_blocked=False, inbound_status=None, ticket_id=ticket_id)
     )
     await db.commit()
+    await start_automatic(db, ticket_id, "email")
     return True
 
 

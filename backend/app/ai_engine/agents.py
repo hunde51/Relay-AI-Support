@@ -712,7 +712,15 @@ async def persist_ai_run(state: AgentState) -> AgentState:
         await db.rollback()
         raise RunNoLongerActive(state["ai_run_id"])
 
+    deliveries = []
+    action = await db.get(AISuggestedActionORM, state["suggested_action_id"]) if state.get("suggested_action_id") else None
+    if action is not None and action.proposal_type:
+        from app.services.webhook_service import dispatch_deliveries, stage_proposal_event
+
+        deliveries = await stage_proposal_event(db, "ai.proposal.created", action)     # doc 33
     await db.commit()
+    if deliveries:
+        await dispatch_deliveries(db, deliveries)
 
     step = await _emit(state, "persist_ai_run", "AI run persisted")
     return {**state, "steps": state["steps"] + [step]}

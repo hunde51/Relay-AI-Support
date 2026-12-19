@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from datetime import datetime
 
 from typing import Optional
 
@@ -39,6 +40,7 @@ from app.models.ticket import TicketCategory, TicketPriority
 from app.schemas.customer import CustomerRef, CustomerUpdate, ExternalCustomerCreate
 from app.schemas.ticket import TicketCreate, TicketResponse, TicketText, TicketTitle
 from app.services import customer_service, rag_service, ticket_service
+from app.services.ai_run_service import start_automatic
 from app.services.api_key_service import key_rate_limit, verify_api_key
 from app.services.billing_service import get_org_rate_limit
 from app.services.request_log_service import record_api_request
@@ -196,6 +198,26 @@ class ExternalTicketCreate(BaseModel):
     customer_name: Optional[str] = Field(default=None, max_length=tp.NAME_MAX)
 
 
+class ExternalMessage(BaseModel):
+    """A message the customer can see. Internal notes and staff identities are never returned."""
+
+    id: str
+    ticket_id: str
+    sender_type: Literal["customer", "agent", "ai", "system"]
+    body: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ExternalMessagePage(BaseModel):
+    items: list[ExternalMessage]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
 class ExternalKnowledgeSearchRequest(kp.KnowledgeSearchParams):
     """Shared search limits (doc 13): query 1–2000 chars after trimming, top_k 1–20 (default 5)."""
 
@@ -253,13 +275,17 @@ async def external_create_ticket(
         await _log_outcome(db, request, current_user, status_code=exc.status_code, error_code=str(err_code))
         raise
 
+    result = TicketResponse.model_validate(ticket)
+    if not replayed:
+        # Only if the organization turned the API channel on (doc 33); never fails the request.
+        await start_automatic(db, result.id, "api_ticket")
     status_code = 200 if replayed else 201
     await _log_outcome(db, request, current_user, status_code=status_code)
     _set_rate_headers(response, request)
     if replayed:
         response.status_code = 200
         response.headers["Idempotent-Replay"] = "true"
-    return ticket
+    return result
 
 
 @router.get("/tickets/{ticket_id}", response_model=TicketResponse)
@@ -283,6 +309,33 @@ async def external_get_ticket(
     await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
     return ticket
+
+
+@router.get("/tickets/{ticket_id}/messages", response_model=ExternalMessagePage)
+async def external_list_ticket_messages(
+    ticket_id: str,
+    request: Request,
+    response: Response,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(cp.PAGE_SIZE_DEFAULT, ge=1, le=cp.PAGE_SIZE_MAX),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.TICKETS_READ)),
+):
+    """The conversation as the customer sees it, oldest first: replies from people and from the AI,
+    without internal notes (doc 33). The ticket's opening text is ``message`` on the ticket."""
+    ticket = await ticket_service.get_ticket(
+        db, ticket_id,
+        organization_id=current_user["organization_id"],
+        environment=current_user["environment"],
+    )
+    if not ticket:
+        await _log_outcome(db, request, current_user, status_code=404, error_code="not_found")
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    result = ExternalMessagePage.model_validate(
+        await ticket_service.get_public_messages(db, ticket.id, page=page, page_size=page_size), from_attributes=True)
+    await _log_outcome(db, request, current_user, status_code=200)
+    _set_rate_headers(response, request)
+    return result
 
 
 # ── Customers (doc 15): customers:read / customers:write, key's organization + environment ──

@@ -142,7 +142,7 @@ Stated openly, because changing labels can hide errors:
 | Correct automatic replies in a larger sample (≥ 100, with real tickets) | ≥ 98% | not measured | **open** |
 | Unsupported answers before the approval step | ≤ 5% | about 17% | **not met** |
 | Human review of the customer texts | done | not done | **open** |
-| Grounding check in place (P10) | yes | no | **open** |
+| Grounding check in place (P10) | yes | yes, but it misses most "we do not offer that" claims (doc 32 §4) | **open** |
 
 **Recommendation: not signed off.** `AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF` stays `false`. It now
 covers clarifying questions too. P10 can be built and started with **internal notes and

@@ -172,6 +172,32 @@ function ApiReferencePage() {
         </p>
       </section>
 
+      <section id="ticket-messages" className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded bg-[#EFECE5] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#191919]">
+            GET
+          </span>
+          <h2 className="font-mono text-lg font-semibold text-[#191919]">
+            /v1/tickets/{"{ticket_id}"}/messages
+          </h2>
+        </div>
+        <p className="text-sm leading-relaxed text-[#696969]">
+          The conversation as the customer sees it, oldest first. Requires{" "}
+          <code className="font-mono text-xs">tickets:read</code>. Returns{" "}
+          <code className="font-mono text-xs">
+            {"{"}items, total, page, page_size, pages{"}"}
+          </code>
+          ; each item has <code className="font-mono text-xs">id</code>,{" "}
+          <code className="font-mono text-xs">ticket_id</code>,{" "}
+          <code className="font-mono text-xs">sender_type</code> (customer, agent, ai or system),{" "}
+          <code className="font-mono text-xs">body</code> and{" "}
+          <code className="font-mono text-xs">created_at</code>. Internal notes are never returned.
+          The text a ticket was opened with is <code className="font-mono text-xs">message</code> on
+          the ticket itself. <code className="font-mono text-xs">404</code> for tickets of other
+          organizations or environments.
+        </p>
+      </section>
+
       <section id="customers" className="space-y-4">
         <h2 className="text-xl font-semibold text-[#191919]">Customers</h2>
         <p className="text-sm leading-relaxed text-[#696969]">

@@ -131,3 +131,9 @@ async def _deliver_email(db: AsyncSession, ticket, msg: TicketMessageORM) -> Tic
 
 async def get_messages(db: AsyncSession, ticket_id: str):
     return await ticket_repository.get_messages(db, ticket_id)
+
+
+async def get_public_messages(db: AsyncSession, ticket_id: str, *, page: int, page_size: int) -> dict:
+    """What the customer can see of a ticket's conversation: never internal notes."""
+    rows, total = await ticket_repository.get_public_messages(db, ticket_id, page=page, page_size=page_size)
+    return {"items": rows, "total": total, "page": page, "page_size": page_size, "pages": -(-total // page_size)}

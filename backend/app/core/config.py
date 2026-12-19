@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     AI_RUN_MAX_ATTEMPTS: int = 3
     # Automatic (non-manual) runs per ticket per rolling hour; more are skipped with an event.
     AI_MAX_AUTO_RUNS_PER_TICKET_PER_HOUR: int = 6
+    # Automatic runs on test tickets (test API keys) per organization per rolling day. Test tickets
+    # use no monthly quota, so this is their only limit (doc 33). 0 = none.
+    AI_MAX_TEST_AUTO_RUNS_PER_ORG_PER_DAY: int = 50
     # Runs of one organization running at the same time; extra claims wait and retry.
     AI_MAX_CONCURRENT_RUNS_PER_ORG: int = 3
     # Automatic runs still queued after this long are skipped (no stale answers).

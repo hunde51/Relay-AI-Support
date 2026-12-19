@@ -21,7 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.ai_engine.workflow.state import (
     ApprovalDecision, CustomerSignals, Eligibility, Evidence, Grounding, OrgAIPolicy, PolicyPlan,
@@ -58,13 +58,29 @@ class OrgAIPolicySettings(BaseModel):
 
     auto_allowed_types: list[Literal["internal_note", "escalation", "clarifying_question", "customer_reply"]] = []
     auto_resolve_after_reply: bool = False
-    auto_trigger_channels: list[Literal["widget", "api", "email"]] = ["widget"]   # used from P11 (D12)
+    # Channels whose tickets and customer messages start an AI run on their own (D12, doc 33).
+    auto_trigger_channels: list[Literal["widget", "api", "email"]] = ["widget"]
     proposal_ttl_hours: int = Field(default=72, ge=1, le=720)
 
     @field_validator("auto_allowed_types", "auto_trigger_channels")
     @classmethod
     def _unique(cls, values: list) -> list:
         return list(dict.fromkeys(values))
+
+
+def stored_policy(org_settings: dict | None) -> OrgAIPolicySettings:
+    """An organization's stored ``settings["ai_policy"]`` as valid values: anything invalid falls
+    back to its default, field by field (never to something looser)."""
+    stored = (org_settings or {}).get("ai_policy")
+    stored = stored if isinstance(stored, dict) else {}
+    values = {}
+    for name in OrgAIPolicySettings.model_fields:
+        if name in stored:
+            try:
+                values[name] = getattr(OrgAIPolicySettings(**{name: stored[name]}), name)
+            except ValidationError:
+                pass
+    return OrgAIPolicySettings(**values)
 
 
 # ── Inputs ────────────────────────────────────────────────────────────────────────────────────

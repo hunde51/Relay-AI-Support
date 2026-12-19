@@ -35,7 +35,7 @@ Every decision is **proposed and awaiting the owner's approval**. The recommenda
 | D9 | Automatic execution | Off by default; per-org opt-in; customer replies only after P9 | **Approved** (owner go-ahead for P5, 2026-12-18); P9 recommends **no sign-off yet** for customer messages (doc 31 §8), owner to confirm; **built in P10**, switched off (doc 32) | P10 |
 | D10 | Edited proposals | Sent as the editing agent with `ai_assisted` metadata | **Approved** (owner go-ahead for P8, 2026-12-18) | P8 |
 | D11 | Widget | Receives only customer-visible messages, no AI steps | **Approved** (owner go-ahead for P1, 2026-12-18) | **P1** |
-| D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Owner decision** | P11 |
+| D12 | Channels that start AI automatically | Widget on (as today); `/v1` and email per org, default off | **Approved** (owner go-ahead for P11, 2026-12-19); built in P11 (doc 33) | P11 |
 | D13 | Queues | Dedicated Celery `ai` queue and worker | **Approved** (owner, 2026-12-18) | **P2** |
 | D14 | Tracing | Optional self-hosted OpenTelemetry; no LangSmith with customer data | Proposed | P12 |
 | D15 | Migration | v2 next to v1 behind `AI_WORKFLOW_VERSION` | **Approved** (owner go-ahead for P7, 2026-12-18) | P7 |

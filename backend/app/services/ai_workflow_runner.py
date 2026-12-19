@@ -17,7 +17,8 @@ sessions of their own). ``finalize_run`` then saves everything in **one transact
 6. the usage ledger (D17: completed, needs_review and no_action are billable; skipped gives the
    quota reservation back);
 7. one "needs review" notification for the organization, or — only when every automation rule
-   passes (P10, doc 32) — nothing: the proposal is handed to ``execute_proposal_task``.
+   passes (P10, doc 32) — nothing: the proposal is handed to ``execute_proposal_task``;
+8. the ``ai.proposal.created`` webhook deliveries (P11, doc 33), unless the proposal is stale.
 
 After the commit: that hand-over, and the portal event ``ai_run_completed`` (same shape as v1).
 """
@@ -159,6 +160,7 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
     from app.services.ai_run_service import dispatch_execution
     from app.services.ai_service import RunNoLongerActive
     from app.services.usage_service import record_ai_run, release_ai_run
+    from app.services.webhook_service import dispatch_deliveries, stage_proposal_event
 
     outcome = out["outcome"]
     usage: Usage = out.get("usage") or Usage()
@@ -189,7 +191,7 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
         if claimed.rowcount != 1:
             raise RunNoLongerActive(run_id)
 
-        proposal = None
+        proposal, deliveries = None, []
         if draft is not None and outcome["status"] in ("proposed", "handoff"):
             stale, ticket = await _is_stale(db, ticket_id, org_id, outcome.get("context_cursor"),
                                             outcome.get("ticket_status"))
@@ -236,6 +238,8 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
                 refusal = await auto_refusal(db, proposal)
                 if refusal is not None:
                     require_person(db, proposal, refusal)
+            if not stale:                                     # a stale proposal can never be used
+                deliveries = await stage_proposal_event(db, "ai.proposal.created", proposal)
 
         # Usage (D17). The run reserved one unit of the monthly limit when it was queued.
         reserved = run.quota_period is not None
@@ -259,6 +263,7 @@ async def finalize_run(db: AsyncSession, *, run_id: str, attempt: int, out: dict
         await db.rollback()
         raise
 
+    await dispatch_deliveries(db, deliveries)
     run = await db.get(AIRunORM, run_id, populate_existing=True)
     if proposal is not None:
         await db.refresh(proposal)

@@ -12,7 +12,7 @@ import {
   useUsageSummary, useUsageHistory, useUsageLimits,
   usePlanSettings,
 } from "@/lib/queries";
-import type { WorkspaceSettings, AISettings, AIProposalType, NotificationSettings, ApiKey, WidgetKey } from "@/lib/api/client";
+import type { WorkspaceSettings, AISettings, AIProposalType, AITriggerChannel, NotificationSettings, ApiKey, WidgetKey } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_app/settings")({
   head: () => ({
@@ -120,6 +120,22 @@ function Settings() {
           <>
             <Toggle label="AI enabled" checked={ai.ai_enabled} saving={patchAi.isPending}
               onChange={(v) => patchAi.mutate({ ai_enabled: v })} />
+            {ai.ai_enabled && (
+              <>
+                {TRIGGER_CHANNELS.map(({ channel, label }) => (
+                  <Toggle key={channel} label={label} saving={patchAi.isPending}
+                    checked={ai.auto_trigger_channels.includes(channel)}
+                    onChange={(v) => patchAi.mutate({
+                      auto_trigger_channels: v
+                        ? [...ai.auto_trigger_channels, channel]
+                        : ai.auto_trigger_channels.filter((c) => c !== channel),
+                    })} />
+                ))}
+                <p className="px-5 py-3 text-xs text-muted-foreground">
+                  Each ticket the AI starts on uses your monthly AI runs. You can always start it yourself on a ticket.
+                </p>
+              </>
+            )}
             <Toggle label="Let AI act without approval" checked={ai.auto_resolve_enabled} saving={patchAi.isPending}
               onChange={(v) => patchAi.mutate({ auto_resolve_enabled: v })} />
             {ai.auto_resolve_enabled && (
@@ -527,6 +543,12 @@ function EditableField({ label, value, onSave, saving }: {
     </div>
   );
 }
+
+const TRIGGER_CHANNELS: { channel: AITriggerChannel; label: string }[] = [
+  { channel: "widget", label: "Start AI on chat widget tickets" },
+  { channel: "email", label: "Start AI on email tickets" },
+  { channel: "api", label: "Start AI on API tickets" },
+];
 
 // Customer messages are not listed: the API refuses them until automatic replies are signed off.
 const AUTOMATABLE: { type: AIProposalType; label: string }[] = [
