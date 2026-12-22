@@ -1,423 +1,509 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowRight,
-  BookOpen,
-  Building2,
   Check,
-  Code2,
-  Cpu,
-  FileText,
-  KeyRound,
-  Layers,
-  ShieldCheck,
-  Terminal,
+  Globe,
+  Mail,
+  MessageSquare,
+  Minus,
+  Server,
+  UserRound,
 } from "lucide-react";
-import { HeroApiDemo } from "@/dashboards/public/components/HeroApiDemo";
-import { IntegrationDiagram } from "@/dashboards/public/components/IntegrationDiagram";
-import { DeveloperExperienceSection } from "@/dashboards/public/components/DeveloperExperienceSection";
-import { FaqAccordion } from "@/dashboards/public/components/FaqAccordion";
-import { PUBLIC_PLANS } from "@/dashboards/public/content/plans";
+import { TicketTrace } from "@/dashboards/public/components/landing/TicketTrace";
+import { WorkflowSection } from "@/dashboards/public/components/landing/WorkflowSection";
+import { KnowledgeDemo } from "@/dashboards/public/components/landing/KnowledgeDemo";
+import { ApprovalDemo } from "@/dashboards/public/components/landing/ApprovalDemo";
+import { DeveloperSection } from "@/dashboards/public/components/landing/DeveloperSection";
 
 export const Route = createFileRoute("/_public/")({
   head: () => ({
     meta: [
-      { title: "RelayAI — Intelligent support, built into your product" },
+      { title: "RelayAI · AI customer support infrastructure for your product" },
       {
         name: "description",
         content:
-          "Connect your application to RelayAI and build intelligent customer support experiences using your company's own knowledge.",
+          "RelayAI drafts answers to your customers' questions from your own documents, inside your product, and brings your team in when it matters.",
       },
     ],
   }),
   component: PublicHomePage,
 });
 
-const CAPABILITIES = [
-  {
-    title: "AI Support API",
-    description:
-      "Integrate support intake and status workflows into your existing applications through authenticated HTTP endpoints.",
-    status: "v1 ticket endpoints live · /v1 answers planned",
-    icon: Terminal,
-  },
-  {
-    title: "Knowledge Retrieval",
-    description:
-      "Ground support workflows in company-specific information indexed per organization with vector filtering.",
-    status: "Workspace retrieval live · /v1 endpoint planned",
-    icon: BookOpen,
-  },
-  {
-    title: "Document Intelligence",
-    description:
-      "Upload .txt, .md, and .pdf company documents with chunking, SHA-256 deduplication, and citation metadata.",
-    status: "Available in workspace",
-    icon: FileText,
-  },
-  {
-    title: "Developer Integration",
-    description:
-      "Connect your backend with scoped X-API-Key credentials, key rotation, and HMAC-signed outgoing webhooks.",
-    status: "Available today",
-    icon: Code2,
-  },
+/* ── Content ─────────────────────────────────────────────────────────────── */
+
+const WITHOUT = [
+  "A chatbot guesses when your documents don't have the answer.",
+  "Every question lands in a queue someone has to read from scratch.",
+  "Support lives in a separate tool, outside your product.",
 ];
 
-const HOW_IT_WORKS = [
+const WITH = [
+  "Answers are drafted from your own documents, with the sources shown.",
+  "Your team approves in one click. Risky tickets reach a person with a note.",
+  "It runs inside your application, through an API.",
+];
+
+const CHANNELS = [
+  { icon: Server, label: "Your app", detail: "REST API" },
+  { icon: Globe, label: "Website widget", detail: "One script tag" },
+  { icon: Mail, label: "Support email", detail: "Inbound email" },
+];
+
+const HOW_STEPS = [
   {
-    step: "01",
     title: "Connect",
-    description:
-      "Integrate RelayAI into your application's backend using our versioned API and scoped keys.",
-    previewLabel: "Header",
-    previewCode: "X-API-Key: relay_live_9a4f...",
+    text: "Create an organization and an API key, then send tickets from your backend, your widget or your inbox.",
   },
   {
-    step: "02",
-    title: "Configure",
-    description:
-      "Upload your company's documents, set approval thresholds, and register webhook endpoints.",
-    previewLabel: "Knowledge",
-    previewCode: "billing_policy.pdf · chunked & indexed",
+    title: "Teach",
+    text: "Upload your help articles, policies and guides. RelayAI indexes them for your organization only.",
   },
   {
-    step: "03",
-    title: "Build",
-    description:
-      "Route support requests from your own product UI and handle structured responses and events.",
-    previewLabel: "Webhook",
-    previewCode: "X-RelayAI-Event: ticket.resolved",
+    title: "Review",
+    text: "Proposals arrive in your team's queue. What you approve is sent, and your app is told by webhook.",
   },
 ];
 
-const BENEFITS = [
+const KNOWLEDGE_POINTS = [
+  "PDF, Word, Markdown and plain-text files",
+  "Searched only within your organization",
+  "New versions replace old ones without downtime",
+  "Every answer cites the document and page it came from",
+];
+
+const CONTROLS = [
+  { title: "Choose where AI starts", text: "Turn the AI on per channel: widget, email or API." },
   {
-    title: "Designed for existing applications",
-    description:
-      "Keep your own product UI, customer accounts, and backend workflows while delegating support operations to RelayAI.",
-    icon: Layers,
+    title: "Approval on every reply",
+    text: "Nothing reaches a customer until a person approves it.",
   },
   {
-    title: "Company-specific knowledge",
-    description:
-      "Responses and ticket triage reference your organization's uploaded documents instead of generic templates.",
-    icon: BookOpen,
-  },
-  {
-    title: "API-first architecture",
-    description:
-      "Predictable JSON payloads, scoped API credentials, and webhook notifications built for server-to-server integration.",
-    icon: Cpu,
-  },
-  {
-    title: "Company-level data isolation",
-    description:
-      "API keys resolve strictly to their owning organization, and vector search filters chunks by organization_id.",
-    icon: Building2,
-  },
-  {
-    title: "Developer-friendly security",
-    description:
-      "Secrets are shown once on creation, hashed with SHA-256 at rest, and rotated or revoked without downtime.",
-    icon: KeyRound,
-  },
-  {
-    title: "Human-in-the-loop controls",
-    description:
-      "High-risk or sensitive categories require human approval before executing customer-facing actions.",
-    icon: ShieldCheck,
+    title: "People for hard cases",
+    text: "Angry, sensitive or suspicious tickets go to your team with a note, never an AI answer.",
   },
 ];
+
+const SECURITY = [
+  {
+    title: "Your data stays separate",
+    text: "Tickets, documents, search and webhooks are scoped to one organization, tested company against company.",
+  },
+  {
+    title: "Roles for your team",
+    text: "Owner, admin, developer and viewer, each with its own permissions.",
+  },
+  {
+    title: "Keys you control",
+    text: "Shown once, stored hashed, rotate or revoke them at any time.",
+  },
+  {
+    title: "Test and live kept apart",
+    text: "Test keys and test tickets never mix with production data or quota.",
+  },
+  {
+    title: "Signed webhooks",
+    text: "Every event is signed with a timestamp so your app can verify where it came from.",
+  },
+  {
+    title: "A record of decisions",
+    text: "Each AI run, proposal and approval is recorded with who did what and when.",
+  },
+];
+
+/* ── Shared bits ─────────────────────────────────────────────────────────── */
+
+const primaryDark =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-sage px-5 text-[15px] font-medium text-forest transition-colors duration-150 hover:bg-[#C9E3C2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 focus-visible:ring-offset-forest";
+const secondaryDark =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#323B35] px-5 text-[15px] font-medium text-ivory transition-colors duration-150 hover:border-[#46514A] hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage";
+
+function SectionHeading({ title, text, id }: { title: string; text?: string; id?: string }) {
+  return (
+    <div className="mb-10 max-w-2xl sm:mb-14">
+      <h2
+        id={id}
+        className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[40px] lg:text-[44px]"
+      >
+        {title}
+      </h2>
+      {text && <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">{text}</p>}
+    </div>
+  );
+}
+
+/** Organic curves behind the hero: a few slow dots travelling along them stand for information moving. */
+function HeroCurves() {
+  const paths = [
+    "M-40 520 C 220 420, 380 640, 640 520 S 1060 360, 1480 470",
+    "M-40 600 C 260 520, 420 700, 700 610 S 1100 470, 1480 560",
+    "M-40 160 C 300 260, 520 60, 820 170 S 1200 300, 1480 180",
+  ];
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+      viewBox="0 0 1440 760"
+      preserveAspectRatio="xMidYMid slice"
+      fill="none"
+    >
+      {paths.map((d) => (
+        <path key={d} d={d} stroke="#B8D8B0" strokeOpacity="0.07" strokeWidth="1" />
+      ))}
+      {paths.map((d) => (
+        <path
+          key={d + "f"}
+          d={d}
+          className="landing-flow-line"
+          stroke="#B8D8B0"
+          strokeOpacity="0.28"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      ))}
+    </svg>
+  );
+}
+
+/* ── Page ────────────────────────────────────────────────────────────────── */
 
 function PublicHomePage() {
   return (
-    <div>
-      {/* 1. Hero + 2. Hero API demonstration */}
-      <section className="border-b border-[#E6E3DD] py-16 sm:py-24">
-        <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-          <div className="lg:col-span-6 space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#E6E3DD] bg-white px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-[#9C3D32]">
-              AI Support Infrastructure
-            </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[#191919] sm:text-4xl lg:text-[42px] lg:leading-[1.15]">
-              Intelligent support, built into your product.
+    <div className="font-geist text-ink">
+      {/* 1. Hero */}
+      <section
+        className="relative -mt-16 overflow-hidden bg-forest pt-16 text-ivory"
+        aria-labelledby="hero-title"
+      >
+        <HeroCurves />
+        <div className="relative mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-4 pb-20 pt-14 sm:px-6 sm:pt-20 lg:grid-cols-12 lg:gap-14 lg:px-8 lg:pb-28 lg:pt-24">
+          <div className="lg:col-span-6">
+            <h1
+              id="hero-title"
+              className="text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-ivory sm:text-[52px] lg:text-[54px] xl:text-[60px]"
+            >
+              Customer support that moves at the speed of your business.
             </h1>
-            <p className="max-w-xl text-base leading-relaxed text-[#696969]">
-              Connect your application to RelayAI and build intelligent customer support experiences
-              using your company&apos;s own knowledge.
+            <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-night-mute sm:text-[19px]">
+              AI agents that understand your business, answer customer questions from your own
+              knowledge, and bring your team in when it matters.
             </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link
-                to="/signup"
-                className="inline-flex items-center gap-2 rounded-md bg-[#9C3D32] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F6F2]"
-              >
+            <div className="mt-8 flex flex-col gap-3 xs:flex-row">
+              <Link to="/signup" className={primaryDark}>
                 Get started
                 <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link
-                to="/docs"
-                className="inline-flex items-center gap-2 rounded-md border border-[#E6E3DD] bg-white px-5 py-2.5 text-sm font-medium text-[#191919] transition-colors hover:border-[#CFCAC0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32]"
-              >
-                Read the documentation
-                <ArrowRight className="h-4 w-4 text-[#696969]" />
-              </Link>
+              <a href="#how-it-works" className={secondaryDark}>
+                Explore the platform
+              </a>
             </div>
-          </div>
-
-          <div className="lg:col-span-6">
-            <HeroApiDemo />
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Integration overview */}
-      <section id="integration" className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-          <div className="lg:col-span-5 space-y-4">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              One API. Your application. Smarter support.
-            </h2>
-            <p className="text-sm leading-relaxed text-[#696969] sm:text-base">
-              RelayAI connects your application with intelligent support capabilities powered by
-              your company&apos;s knowledge—without forcing your end users out of your product.
-            </p>
-            <ul className="space-y-2.5 pt-2 text-sm text-[#191919]">
-              <li className="flex items-start gap-2.5">
-                <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#23865B]" />
-                <span>Your backend owns customer identity and API credentials.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#23865B]" />
-                <span>RelayAI scopes every request, document, and event to your organization.</span>
-              </li>
+            <ul className="mt-8 flex flex-col gap-2 text-[14px] text-night-mute sm:flex-row sm:flex-wrap sm:gap-x-6">
+              {[
+                "Works through your own API",
+                "A person approves every reply",
+                "Data kept separate per company",
+              ].map((t) => (
+                <li key={t} className="flex items-center gap-2">
+                  <Check className="h-3.5 w-3.5 text-sage" aria-hidden="true" />
+                  {t}
+                </li>
+              ))}
             </ul>
           </div>
-          <div className="lg:col-span-7">
-            <IntegrationDiagram />
+          <div className="min-w-0 lg:col-span-6">
+            <TicketTrace />
           </div>
         </div>
       </section>
 
-      {/* 4. Product capabilities */}
-      <section id="capabilities" className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              Everything you need to build intelligent support.
-            </h2>
-            <p className="text-sm text-[#696969] sm:text-base">
-              Core building blocks for backend support intake, knowledge indexing, and controlled AI
-              workflows.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {CAPABILITIES.map((cap) => {
-              const Icon = cap.icon;
-              return (
-                <div
-                  key={cap.title}
-                  className="public-card-lift group flex flex-col justify-between rounded-xl border border-[#E6E3DD] bg-white p-6"
-                >
-                  <div className="space-y-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6E3DD] bg-[#F7F6F2] text-[#9C3D32] transition-colors group-hover:border-[#9C3D32]/40">
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <h3 className="text-base font-semibold text-[#191919]">{cap.title}</h3>
-                    <p className="text-sm leading-relaxed text-[#696969]">{cap.description}</p>
-                  </div>
-                  <p className="mt-5 border-t border-[#E6E3DD] pt-3 font-mono text-[11px] text-[#696969]">
-                    {cap.status}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Developer experience */}
-      <section className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              Built for developers. Easy to integrate.
-            </h2>
-            <p className="text-sm text-[#696969] sm:text-base">
-              Start integrating RelayAI into your backend with clear documentation and familiar HTTP
-              workflows.
-            </p>
-          </div>
-          <DeveloperExperienceSection />
-        </div>
-      </section>
-
-      {/* 6. How it works */}
-      <section id="how-it-works" className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              From integration to intelligent support.
-            </h2>
-            <p className="text-sm text-[#696969] sm:text-base">
-              Three straightforward steps to connect your product backend.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-            {HOW_IT_WORKS.map((item) => (
-              <div
-                key={item.step}
-                className="flex flex-col justify-between rounded-xl border border-[#E6E3DD] bg-white p-6 space-y-5"
-              >
-                <div className="space-y-2.5">
-                  <div className="font-mono text-xs font-semibold text-[#9C3D32]">
-                    {item.step} — {item.title.toUpperCase()}
-                  </div>
-                  <h3 className="text-lg font-semibold text-[#191919]">{item.title}</h3>
-                  <p className="text-sm leading-relaxed text-[#696969]">{item.description}</p>
-                </div>
-                <div className="rounded-md border border-[#E6E3DD] bg-[#F7F6F2] px-3 py-2">
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-[#696969]">
-                    {item.previewLabel}
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-[#191919]">
-                    {item.previewCode}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 7. Product benefits */}
-      <section className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-10">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              Why engineering teams use RelayAI.
-            </h2>
-            <p className="text-sm text-[#696969] sm:text-base">
-              Built around multi-tenant isolation, verified schemas, and human oversight.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {BENEFITS.map((b) => {
-              const Icon = b.icon;
-              return (
-                <div
-                  key={b.title}
-                  className="space-y-2 rounded-xl border border-[#E6E3DD] bg-white p-5"
-                >
-                  <Icon className="h-4 w-4 text-[#9C3D32]" aria-hidden="true" />
-                  <h3 className="text-sm font-semibold text-[#191919]">{b.title}</h3>
-                  <p className="text-sm leading-relaxed text-[#696969]">{b.description}</p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 8. Pricing summary */}
-      <section className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div className="space-y-2">
-              <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-                Transparent plan tiers.
-              </h2>
-              <p className="text-sm text-[#696969] sm:text-base">
-                Configured platform quotas per organization. Public billing rates are configurable
-                and not yet finalized.
-              </p>
+      {/* 2. Problem and solution */}
+      <section className="bg-ivory py-20 sm:py-28" aria-labelledby="problem-title">
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
+          <SectionHeading
+            id="problem-title"
+            title="AI support shouldn't make you choose between speed and trust."
+            text="Most tools either answer everything automatically and hope for the best, or leave your team doing all the work. RelayAI drafts, checks and asks."
+          />
+          <div className="grid grid-cols-1 border-t border-rule md:grid-cols-2">
+            <div className="py-8 md:border-r md:border-rule md:pr-12">
+              <h3 className="mb-5 text-[15px] font-medium text-mute">Without RelayAI</h3>
+              <ul className="space-y-4">
+                {WITHOUT.map((t) => (
+                  <li key={t} className="flex gap-3 text-[17px] leading-snug text-mute">
+                    <Minus className="mt-1 h-4 w-4 flex-none text-[#A9AFA8]" aria-hidden="true" />
+                    {t}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <Link
-              to="/pricing"
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9C3D32] hover:underline"
-            >
-              View full plan details
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-            {PUBLIC_PLANS.map((plan) => (
-              <div
-                key={plan.id}
-                className={`rounded-xl border bg-white p-6 flex flex-col justify-between ${
-                  plan.highlighted ? "border-[#9C3D32]/50" : "border-[#E6E3DD]"
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-semibold text-[#191919]">{plan.name}</h3>
-                    <span className="rounded bg-[#F7F6F2] px-2 py-0.5 font-mono text-[11px] text-[#696969]">
-                      {plan.id}
-                    </span>
-                  </div>
-                  <p className="text-xs font-medium text-[#9C3D32]">{plan.priceLabel}</p>
-                  <p className="text-sm text-[#696969]">{plan.description}</p>
-                  <ul className="space-y-1.5 border-t border-[#E6E3DD] pt-3 text-xs text-[#191919]">
-                    <li>{plan.limits.monthlyTickets}</li>
-                    <li>{plan.limits.apiRateLimit}</li>
-                    <li>{plan.limits.knowledgeDocs}</li>
-                  </ul>
-                </div>
-                <Link
-                  to={plan.ctaTo}
-                  className={`mt-6 inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium transition-colors ${
-                    plan.highlighted
-                      ? "bg-[#9C3D32] text-white hover:bg-[#843228]"
-                      : "border border-[#E6E3DD] bg-[#F7F6F2] text-[#191919] hover:bg-[#EFECE5]"
-                  }`}
-                >
-                  {plan.ctaLabel}
-                </Link>
-              </div>
-            ))}
+            <div className="border-t border-rule py-8 md:border-t-0 md:pl-12">
+              <h3 className="mb-5 text-[15px] font-medium text-moss">With RelayAI</h3>
+              <ul className="space-y-4">
+                {WITH.map((t) => (
+                  <li key={t} className="flex gap-3 text-[17px] leading-snug text-ink">
+                    <Check className="mt-1 h-4 w-4 flex-none text-moss" aria-hidden="true" />
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 9. FAQ */}
-      <section className="border-b border-[#E6E3DD] py-16 sm:py-20">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8 space-y-8">
-          <div className="space-y-2 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-              Frequently asked questions.
+      {/* 3. How RelayAI works */}
+      <section
+        id="how-it-works"
+        className="scroll-mt-16 border-t border-rule bg-paper py-20 sm:py-28"
+        aria-labelledby="how-title"
+      >
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
+          <SectionHeading
+            id="how-title"
+            title="Your app sends the ticket. Your team makes the call."
+            text="RelayAI sits between the places your customers write and the people who support them."
+          />
+
+          {/* Where RelayAI sits */}
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_56px_minmax(0,1.15fr)_56px_minmax(0,1fr)] lg:gap-0">
+            <div className="space-y-2">
+              <div className="mb-1 text-[13px] text-mute">Customers write in</div>
+              {CHANNELS.map(({ icon: Icon, label, detail }) => (
+                <div
+                  key={label}
+                  className="flex items-center gap-3 rounded-lg border border-rule bg-ivory px-4 py-3"
+                >
+                  <Icon className="h-4 w-4 flex-none text-mute" aria-hidden="true" />
+                  <span className="text-[15px] text-ink">{label}</span>
+                  <span className="ml-auto text-[13px] text-mute">{detail}</span>
+                </div>
+              ))}
+            </div>
+            <FlowConnector />
+            <div className="flex flex-col justify-center rounded-xl bg-forest p-6 text-ivory">
+              <div className="mb-4 flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-sage" aria-hidden="true" />
+                <span className="text-[17px] font-semibold">RelayAI</span>
+              </div>
+              <ul className="space-y-2.5 text-[14px] text-[#C9CEC6]">
+                <li>Your organization&apos;s rules and settings</li>
+                <li>Your documents, searched for each ticket</li>
+                <li>A workflow that drafts, checks and decides who should act</li>
+              </ul>
+            </div>
+            <FlowConnector />
+            <div className="space-y-2">
+              <div className="mb-1 text-[13px] text-mute">Then</div>
+              <div className="rounded-lg border border-clay/35 bg-[#FBF3EE] px-4 py-3">
+                <div className="flex items-center gap-2 text-[15px] text-ink">
+                  <UserRound className="h-4 w-4 text-clay" aria-hidden="true" />
+                  Your team approves
+                </div>
+                <p className="mt-1 text-[13px] text-mute">
+                  In the RelayAI portal: approve, edit or reject.
+                </p>
+              </div>
+              <div className="rounded-lg border border-rule bg-ivory px-4 py-3">
+                <div className="flex items-center gap-2 text-[15px] text-ink">
+                  <MessageSquare className="h-4 w-4 text-moss" aria-hidden="true" />
+                  The customer gets the reply
+                </div>
+                <p className="mt-1 text-[13px] text-mute">Your app hears about it by webhook.</p>
+              </div>
+            </div>
+          </div>
+
+          <ol className="mt-16 grid grid-cols-1 gap-x-12 gap-y-8 border-t border-rule pt-10 md:grid-cols-3">
+            {HOW_STEPS.map((s, i) => (
+              <li key={s.title}>
+                <div className="mb-3 flex items-center gap-3">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-pale text-[13px] font-semibold text-moss">
+                    {i + 1}
+                  </span>
+                  <h3 className="text-[19px] font-semibold tracking-[-0.01em] text-ink">
+                    {s.title}
+                  </h3>
+                </div>
+                <p className="text-[16px] leading-relaxed text-mute">{s.text}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* 4. AI agent capabilities */}
+      <section
+        id="capabilities"
+        className="scroll-mt-16 border-t border-rule bg-ivory py-20 sm:py-28"
+        aria-labelledby="capabilities-title"
+      >
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
+          <SectionHeading
+            id="capabilities-title"
+            title="What the AI agent does with every ticket."
+            text="Seven steps, in the same order every time. The model does the reading and writing; fixed rules decide what is allowed."
+          />
+          <WorkflowSection />
+        </div>
+      </section>
+
+      {/* 5. Knowledge and RAG */}
+      <section
+        className="border-t border-rule bg-paper py-20 sm:py-28"
+        aria-labelledby="knowledge-title"
+      >
+        <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-16 lg:px-8">
+          <div className="lg:col-span-5">
+            <h2
+              id="knowledge-title"
+              className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[40px] lg:text-[44px]"
+            >
+              Answers from your own knowledge.
             </h2>
-            <p className="text-sm text-[#696969]">
-              Answers grounded in RelayAI&apos;s current API and workspace architecture.
+            <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">
+              Upload the documents your team already uses. Each ticket is matched to the passages
+              that answer it, and when nothing relevant is found, RelayAI says so instead of
+              guessing.
+            </p>
+            <ul className="mt-8 space-y-3 border-t border-rule pt-6">
+              {KNOWLEDGE_POINTS.map((t) => (
+                <li key={t} className="flex gap-3 text-[16px] text-ink">
+                  <Check className="mt-1 h-4 w-4 flex-none text-moss" aria-hidden="true" />
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="min-w-0 lg:col-span-7">
+            <KnowledgeDemo />
+            <p className="mt-2 text-[12px] text-mute">Sample documents.</p>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Human and AI collaboration */}
+      <section
+        className="border-t border-rule bg-ivory py-20 sm:py-28"
+        aria-labelledby="team-title"
+      >
+        <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-16 lg:px-8">
+          <div className="order-2 min-w-0 lg:order-1 lg:col-span-7">
+            <ApprovalDemo />
+            <p className="mt-2 text-[12px] text-mute">Sample tickets.</p>
+          </div>
+          <div className="order-1 lg:order-2 lg:col-span-5">
+            <h2
+              id="team-title"
+              className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[40px] lg:text-[44px]"
+            >
+              The AI knows when to ask a person.
+            </h2>
+            <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">
+              RelayAI does the reading, searching and writing. Your team keeps the final word, and
+              sees the sources behind every draft.
+            </p>
+            <dl className="mt-8 divide-y divide-rule border-y border-rule">
+              {CONTROLS.map((c) => (
+                <div key={c.title} className="py-4">
+                  <dt className="text-[16px] font-medium text-ink">{c.title}</dt>
+                  <dd className="mt-1 text-[15px] leading-relaxed text-mute">{c.text}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Developer experience and APIs */}
+      <section
+        id="developers"
+        className="scroll-mt-16 bg-forest py-20 text-ivory sm:py-28"
+        aria-labelledby="dev-title"
+      >
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
+          <div className="mb-12 max-w-2xl sm:mb-14">
+            <h2
+              id="dev-title"
+              className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ivory sm:text-[40px] lg:text-[44px]"
+            >
+              Three calls to a working integration.
+            </h2>
+            <p className="mt-4 text-[17px] leading-relaxed text-night-mute sm:text-[18px]">
+              A versioned REST API, scoped keys and signed webhooks. Your backend stays in charge of
+              your customers.
             </p>
           </div>
-          <FaqAccordion />
+          <DeveloperSection />
         </div>
       </section>
 
-      {/* 10. Final CTA */}
-      <section className="bg-[#EFECE5]/65 py-16 sm:py-20">
-        <div className="mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8 space-y-5">
-          <h2 className="text-2xl font-semibold tracking-tight text-[#191919] sm:text-3xl">
-            Build intelligent support into your application.
-          </h2>
-          <p className="text-sm text-[#696969] sm:text-base">
-            Start building with RelayAI and bring intelligent support capabilities into your
-            product.
-          </p>
-          <div className="pt-1">
+      {/* 8. Security and organizational control */}
+      <section className="bg-ivory py-20 sm:py-28" aria-labelledby="security-title">
+        <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+            <SectionHeading
+              id="security-title"
+              title="Built for more than one company from day one."
+              text="Every organization on RelayAI is isolated from every other, and every action is accounted for."
+            />
             <Link
-              to="/signup"
-              className="inline-flex items-center gap-2 rounded-md bg-[#9C3D32] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2 focus-visible:ring-offset-[#EFECE5]"
+              to="/docs/security"
+              className="mb-10 inline-flex min-h-11 flex-none items-center gap-1.5 text-[15px] font-medium text-moss hover:underline sm:mb-14"
             >
-              Create your account
+              Security details
               <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+          <dl className="grid grid-cols-1 gap-x-12 border-t border-rule sm:grid-cols-2 lg:grid-cols-3">
+            {SECURITY.map((s) => (
+              <div key={s.title} className="border-b border-rule py-6">
+                <dt className="flex items-center gap-2.5 text-[17px] font-medium text-ink">
+                  <span className="h-1.5 w-1.5 rounded-full bg-moss" aria-hidden="true" />
+                  {s.title}
+                </dt>
+                <dd className="mt-2 text-[15px] leading-relaxed text-mute">{s.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
+
+      {/* 9. Final CTA (the footer, 10, continues the same dark band) */}
+      <section className="bg-forest text-ivory" aria-labelledby="cta-title">
+        <div className="mx-auto max-w-[1240px] px-4 py-20 text-center sm:px-6 sm:py-28 lg:px-8">
+          <h2
+            id="cta-title"
+            className="mx-auto max-w-3xl text-[32px] font-semibold leading-[1.06] tracking-[-0.03em] sm:text-[48px]"
+          >
+            Put your first ticket through RelayAI.
+          </h2>
+          <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-night-mute sm:text-[18px]">
+            Create an organization, upload a few documents and send a test ticket. It takes a few
+            minutes.
+          </p>
+          <div className="mt-8 flex flex-col justify-center gap-3 xs:flex-row">
+            <Link to="/signup" className={primaryDark}>
+              Get started
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link to="/docs/quickstart" className={secondaryDark}>
+              Read the quickstart
             </Link>
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+/** Arrow between the columns of the "where RelayAI sits" diagram. */
+function FlowConnector() {
+  return (
+    <div className="flex items-center justify-center py-1 lg:py-0" aria-hidden="true">
+      <svg className="h-8 w-8 rotate-90 lg:h-6 lg:w-14 lg:rotate-0" viewBox="0 0 56 24" fill="none">
+        <path d="M2 12 H50" stroke="#C9CBBF" strokeWidth="1.5" />
+        <path d="M44 6 L52 12 L44 18" stroke="#C9CBBF" strokeWidth="1.5" fill="none" />
+        <circle cx="10" cy="12" r="3" fill="#2F6A3F" className="landing-enter" />
+      </svg>
     </div>
   );
 }
