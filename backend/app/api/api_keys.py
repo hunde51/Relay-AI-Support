@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_permission, require_portal_user
+from app.api.auth import ensure_email_verified, require_permission, require_portal_user
 from app.core.errors import api_error
 from app.core.rbac import Permission
 from app.db.database import get_db
@@ -138,6 +138,8 @@ async def create_key(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_writer),
 ):
+    if (data.environment or "").strip().lower() == "production":
+        ensure_email_verified(request, current_user)
     try:
         key, full_key = await api_key_service.create_api_key(
             db,

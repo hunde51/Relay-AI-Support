@@ -3,6 +3,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu, X, ArrowRight } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { ThemeToggle } from "./ThemeToggle";
 
 const NAV_ITEMS = [
   { label: "Product", href: "/#capabilities", matchPrefix: "" },
@@ -12,26 +13,15 @@ const NAV_ITEMS = [
   { label: "Pricing", to: "/pricing" as const, matchPrefix: "/pricing" },
 ];
 
-/** Scroll distance after which the landing page's dark hero is behind the bar. */
-const HERO_SCROLL = 560;
-
 /** RelayAI mark: a node on a line, the motif of the workflow diagrams. */
-export function RelayAIMark({ dark }: { dark: boolean }) {
+export function RelayAIMark() {
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "relative flex h-7 w-7 items-center justify-center rounded-lg",
-        dark ? "bg-sage" : "bg-forest",
-      )}
+      className="relative flex h-7 w-7 items-center justify-center rounded-lg bg-brand"
     >
-      <span
-        className={cn(
-          "absolute left-1.5 right-1.5 top-1/2 h-px",
-          dark ? "bg-forest/40" : "bg-sage/50",
-        )}
-      />
-      <span className={cn("relative h-2.5 w-2.5 rounded-full", dark ? "bg-forest" : "bg-sage")} />
+      <span className="absolute left-1.5 right-1.5 top-1/2 h-px bg-on-brand/40" />
+      <span className="relative h-2.5 w-2.5 rounded-full bg-on-brand" />
     </span>
   );
 }
@@ -62,38 +52,27 @@ export function PublicNavbar() {
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen]);
 
-  const onLanding = pathname === "/";
-  const dark = onLanding && scrollY < HERO_SCROLL && !mobileOpen;
   const scrolled = scrollY > 12;
-
   const linkBase =
-    "rounded py-1 text-[14px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2";
-  const primary = dark
-    ? "bg-sage text-forest hover:bg-[#C9E3C2] focus-visible:ring-sage focus-visible:ring-offset-forest"
-    : "bg-moss text-ivory hover:bg-moss-dark focus-visible:ring-moss focus-visible:ring-offset-ivory";
+    "rounded py-1 text-[14px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand";
+  const primary =
+    "bg-brand text-on-brand hover:bg-brand-hover focus-visible:ring-brand focus-visible:ring-offset-page";
 
   return (
     <header
       className={cn(
         "sticky top-0 z-40 border-b transition-colors duration-200",
-        dark
-          ? scrolled
-            ? "border-night-rule bg-forest/90 backdrop-blur-md"
-            : "border-transparent bg-transparent"
-          : scrolled || mobileOpen
-            ? "border-rule bg-ivory/95 backdrop-blur-md"
-            : "border-transparent bg-ivory/85 backdrop-blur-sm",
+        scrolled || mobileOpen
+          ? "border-line bg-page/90 backdrop-blur-md"
+          : "border-transparent bg-page/0",
       )}
     >
       <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-4 font-geist sm:px-6 lg:px-8">
         <Link
           to="/"
-          className={cn(
-            "inline-flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2",
-            dark ? "text-ivory focus-visible:ring-sage" : "text-ink focus-visible:ring-moss",
-          )}
+          className="inline-flex items-center gap-2.5 rounded-md text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >
-          <RelayAIMark dark={dark} />
+          <RelayAIMark />
           <span className="text-[17px] font-semibold tracking-[-0.02em]">RelayAI</span>
         </Link>
 
@@ -102,12 +81,7 @@ export function PublicNavbar() {
             const active =
               item.matchPrefix &&
               (pathname === item.matchPrefix || pathname.startsWith(item.matchPrefix + "/"));
-            const tone = dark
-              ? "text-night-mute hover:text-ivory focus-visible:ring-sage"
-              : cn(
-                  active ? "font-medium text-ink" : "text-mute hover:text-ink",
-                  "focus-visible:ring-moss",
-                );
+            const tone = active ? "font-medium text-ink" : "text-ink-muted hover:text-ink";
             return item.to ? (
               <Link key={item.label} to={item.to} className={cn(linkBase, tone)}>
                 {item.label}
@@ -121,6 +95,7 @@ export function PublicNavbar() {
         </nav>
 
         <div className="hidden items-center gap-2 lg:flex">
+          <ThemeToggle />
           {auth.token ? (
             <Link
               to="/dashboard"
@@ -136,12 +111,7 @@ export function PublicNavbar() {
             <>
               <Link
                 to="/login"
-                className={cn(
-                  "rounded-md px-3 py-2 text-[14px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2",
-                  dark
-                    ? "text-night-mute hover:text-ivory focus-visible:ring-sage"
-                    : "text-mute hover:text-ink focus-visible:ring-moss",
-                )}
+                className="rounded-md px-3 py-2 text-[14px] font-medium text-ink-muted transition-colors duration-150 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               >
                 Sign in
               </Link>
@@ -159,32 +129,30 @@ export function PublicNavbar() {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setMobileOpen((v) => !v)}
-          aria-expanded={mobileOpen}
-          aria-controls="public-mobile-menu"
-          aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
-          className={cn(
-            "inline-flex h-11 w-11 items-center justify-center rounded-lg border focus-visible:outline-none focus-visible:ring-2 lg:hidden",
-            dark
-              ? "border-night-rule text-ivory focus-visible:ring-sage"
-              : "border-rule bg-paper text-ink focus-visible:ring-moss",
-          )}
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        <div className="flex items-center gap-2 lg:hidden">
+          <ThemeToggle className="h-11 w-11" />
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            aria-expanded={mobileOpen}
+            aria-controls="public-mobile-menu"
+            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-line text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </div>
 
       {mobileOpen && (
         <div
           id="public-mobile-menu"
-          className="flex h-[calc(100dvh-4rem)] flex-col overflow-y-auto border-t border-rule bg-ivory px-4 pb-6 pt-2 font-geist lg:hidden"
+          className="flex h-[calc(100dvh-4rem)] flex-col overflow-y-auto border-t border-line bg-page px-4 pb-6 pt-2 font-geist lg:hidden"
         >
           <nav aria-label="Mobile navigation" className="flex flex-col">
             {NAV_ITEMS.map((item) => {
               const cls =
-                "border-b border-rule py-4 text-[20px] font-medium tracking-[-0.01em] text-ink";
+                "border-b border-line py-4 text-[20px] font-medium tracking-[-0.01em] text-ink";
               return item.to ? (
                 <Link
                   key={item.label}
@@ -211,7 +179,7 @@ export function PublicNavbar() {
               <Link
                 to="/dashboard"
                 onClick={() => setMobileOpen(false)}
-                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg bg-moss text-[16px] font-medium text-ivory"
+                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg bg-brand text-[16px] font-medium text-ink"
               >
                 Open dashboard
                 <ArrowRight className="h-4 w-4" />
@@ -221,7 +189,7 @@ export function PublicNavbar() {
                 <Link
                   to="/signup"
                   onClick={() => setMobileOpen(false)}
-                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg bg-moss text-[16px] font-medium text-ivory"
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg bg-brand text-[16px] font-medium text-ink"
                 >
                   Get started
                   <ArrowRight className="h-4 w-4" />
@@ -229,7 +197,7 @@ export function PublicNavbar() {
                 <Link
                   to="/login"
                   onClick={() => setMobileOpen(false)}
-                  className="inline-flex min-h-12 items-center justify-center rounded-lg border border-rule bg-paper text-[16px] font-medium text-ink"
+                  className="inline-flex min-h-12 items-center justify-center rounded-lg border border-line bg-raised text-[16px] font-medium text-ink"
                 >
                   Sign in
                 </Link>

@@ -165,7 +165,7 @@ def _custom_openapi():
         "/", "/health", "/metrics", "/widget.js",
         "/auth/login", "/auth/token", "/auth/forgot-password",
         "/auth/reset-password", "/auth/reset-password/validate",
-        "/organizations",
+        "/organizations", "/auth/signup/verify", "/auth/signup/resend",
         "/platform-admin/api/auth/login",
         "/platform-admin/api/bootstrap",
         "/invitations/validate/{token}", "/invitations/accept",
@@ -204,15 +204,15 @@ async def _prometheus_duration(request: Request, call_next):
     request_duration.observe(time.monotonic() - start)
     return response
 
+_IS_PRODUCTION = (getattr(settings, "ENVIRONMENT", "development") or "").lower() in ("production", "prod")
 app.add_middleware(
     CORSMiddleware,
-    # Dev: localhost SPA ports. Prod: the configured FRONTEND_URL only.
-    allow_origins=[
-        settings.FRONTEND_URL.rstrip("/"),
-        "http://localhost:5173",
-        "http://localhost:3000",
-    ],
-    allow_origin_regex=r"http://localhost:\d+",
+    # Production: the configured FRONTEND_URL only. Elsewhere also any local
+    # dev port on localhost or 127.0.0.1 (Vite, preview servers, Docker).
+    allow_origins=[settings.FRONTEND_URL.rstrip("/")] + (
+        [] if _IS_PRODUCTION else ["http://localhost:5173", "http://localhost:3000"]
+    ),
+    allow_origin_regex=None if _IS_PRODUCTION else r"http://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id", "X-Platform-Reauth"],
     allow_credentials=False,

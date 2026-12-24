@@ -31,6 +31,11 @@ os.environ["GEMINI_API_KEY"] = "test-key"
 os.environ["JWT_SECRET"] = "test-jwt-secret-at-least-32-characters-long"
 os.environ["PLATFORM_ADMIN_SECRET"] = "test-platform-secret-at-least-32char"
 os.environ["ENVIRONMENT"] = "test"
+# Many tests sign up repeatedly from one TestClient IP; the throttle has its own test.
+os.environ["SIGNUP_MAX_ATTEMPTS_PER_IP"] = "100000"
+os.environ["RESEND_API_KEY"] = ""
+# Verification gate off unless a test opts in (tests/test_signup_verification.py).
+os.environ["EMAIL_VERIFICATION_REQUIRED"] = "false"
 # Uploads and the local vector store go to a temporary folder, never to the developer's real ones.
 _TEST_DATA = tempfile.mkdtemp(prefix="relayai-tests-")
 atexit.register(shutil.rmtree, _TEST_DATA, ignore_errors=True)
@@ -198,13 +203,19 @@ def make_org(session_factory: async_sessionmaker):
 @pytest.fixture(autouse=True)
 def _reset_login_rate_limiter():
     """Each test starts with no failed-login counters or lockouts."""
-    from app.core.login_rate_limit import get_login_rate_limiter
+    from app.core.login_rate_limit import (
+        get_login_rate_limiter,
+        get_signup_rate_limiter,
+        get_verify_resend_rate_limiter,
+    )
     from app.services.platform_admin_service import get_platform_login_limiter
-    get_login_rate_limiter().clear_local_state()
-    get_platform_login_limiter().clear_local_state()
+    limiters = (get_login_rate_limiter(), get_platform_login_limiter(),
+                get_signup_rate_limiter(), get_verify_resend_rate_limiter())
+    for limiter in limiters:
+        limiter.clear_local_state()
     yield
-    get_login_rate_limiter().clear_local_state()
-    get_platform_login_limiter().clear_local_state()
+    for limiter in limiters:
+        limiter.clear_local_state()
 
 
 @pytest.fixture(autouse=True)

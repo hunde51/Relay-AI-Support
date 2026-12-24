@@ -1,16 +1,24 @@
 from fastapi import APIRouter, Body, HTTPException, Request, Depends, Query, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr
 from datetime import timedelta
 import hashlib
+import hmac
 import logging
 import secrets
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import organization_lifecycle_service as lifecycle
 from app.core.config import settings
 from app.core.errors import api_error
-from app.core.login_rate_limit import get_login_rate_limiter
+from app.core.login_rate_limit import (
+    SIGNUP_SUBJECT,
+    get_login_rate_limiter,
+    get_signup_rate_limiter,
+    get_verify_resend_rate_limiter,
+)
 from app.core.rbac import CompanyRole, Permission, has_permission
 from app.core.identity import (
     IdentityValidationError,
@@ -18,14 +26,21 @@ from app.core.identity import (
     password_exceeds_bcrypt_limit,
     validate_email,
     validate_password,
+    validate_person_name,
 )
 from app.db.database import get_db
-from app.models.base import utc_now
+from app.models.base import make_id, utc_now
 from app.models.org import OrganizationORM, UserORM, OrganizationSettingsORM, NotificationSettingsORM
 from app.models.password_reset import PasswordResetTokenORM
+from app.models.email_verification import EmailVerificationTokenORM
+from app.models.pending_signup import PendingSignupORM
 from app.services import auth_session_service as sessions
 from app.services import organization_service as org_service
-from app.services.email_sender import is_email_configured, send_password_reset_email
+from app.services.email_sender import (
+    is_email_configured,
+    send_password_reset_email,
+    send_verification_email,
+)
 from passlib.context import CryptContext
 
 logger = logging.getLogger("app.auth")
@@ -36,6 +51,7 @@ _dummy_hash: str | None = None
 INVALID_CREDENTIALS_MESSAGE = "Invalid email or password"
 SUSPENDED_MESSAGE = "This account has been suspended. Contact support for assistance."
 TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed sign-in attempts. Please try again later."
+TOO_MANY_SIGNUPS_MESSAGE = "Too many sign-up attempts from your network. Please try again later."
 
 
 def _hash_password(password: str) -> str:
@@ -116,6 +132,12 @@ async def require_portal_user(
             raise blocked_error(request, org)
         restricted = True
 
+    # Email verification gate: until the code is entered, an unverified user can
+    # only reach the verification endpoints (when the server requires it).
+    if (user.email_verified_at is None and request.url.path not in UNVERIFIED_ALLOWED_PATHS
+            and email_verification_required()):
+        raise api_error(request, 403, "email_not_verified", EMAIL_NOT_VERIFIED_MESSAGE)
+
     return {
         "auth_method": "jwt",
         "user_id": user.id,
@@ -124,6 +146,7 @@ async def require_portal_user(
         "is_owner": bool(org.owner_user_id) and org.owner_user_id == user.id,
         "email": user.email,
         "name": user.name,
+        "email_verified": user.email_verified_at is not None,
         "session_id": token_user.get("session_id"),
         "organization_status": org.status,
         "restricted": restricted,
@@ -158,6 +181,28 @@ def require_permission(permission: Permission):
         return current_user
     _dep.permission = permission  # introspection for tests / docs
     return _dep
+
+
+EMAIL_NOT_VERIFIED_MESSAGE = "Verify your email address first. Enter the code we emailed you."
+
+
+def email_verification_required() -> bool:
+    """Whether unverified users are held back (see EMAIL_VERIFICATION_REQUIRED)."""
+    forced = getattr(settings, "EMAIL_VERIFICATION_REQUIRED", None)
+    if forced is not None:
+        return bool(forced)
+    env = (getattr(settings, "ENVIRONMENT", "") or "").lower()
+    return env in ("production", "prod") or is_email_configured()
+
+
+def ensure_email_verified(request: Request | None, current_user: dict) -> None:
+    """403 email_not_verified for a signed-in user whose address is unproven.
+
+    Guards actions that reach outside the account: production API keys and
+    team invitations. Callers without the flag (API keys, dev tokens) pass.
+    """
+    if current_user.get("email_verified", True) is False and email_verification_required():
+        raise api_error(request, 403, "email_not_verified", EMAIL_NOT_VERIFIED_MESSAGE)
 
 
 def optional_current_user(request: Request):
@@ -341,6 +386,12 @@ class SignupResponse(BaseModel):
     role: str = "admin"
     expires_in: int | None = None
     refresh_token: str | None = None
+    email_verified: bool = False
+    # False when no email provider is configured or delivery failed; the user
+    # can ask for a new link from the dashboard.
+    verification_email_sent: bool = False
+    # True when the user must enter the emailed code before using the portal.
+    email_verification_required: bool = False
 
 
 EMAIL_TAKEN_MESSAGE = "An account with this email address already exists."
@@ -374,42 +425,64 @@ def _integrity_target(exc: IntegrityError) -> str | None:
     return None
 
 
-@router.post("/organizations", status_code=201, response_model=SignupResponse)
-async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
-    try:
-        admin_email = validate_email(req.admin_email)
-    except IdentityValidationError as exc:
-        raise validation_error(request, exc, "admin_email")
-    try:
-        validate_password(req.password)
-    except IdentityValidationError as exc:
-        raise validation_error(request, exc, "password")
-    try:
-        org_name = org_service.normalize_org_name(req.org_name)
-    except IdentityValidationError as exc:
-        raise validation_error(request, exc, "org_name")
-    admin_name = " ".join((req.admin_name or "").split())
-    if not admin_name:
-        raise api_error(request, 422, "invalid_name", "Your name is required.",
-                        {"admin_name": "Your name is required."})
+class SignupPendingResponse(BaseModel):
+    """Signup accepted, account not created yet: the emailed code must be entered."""
+    status: str = "verification_required"
+    # Opaque, single-purpose: it only lets this browser finish (or resend for)
+    # this signup. Kept by the client until the code is entered.
+    signup_token: str
+    email: str
+    code_expires_in_minutes: int
+    verification_email_sent: bool
 
+
+class CompleteSignupRequest(BaseModel):
+    signup_token: str
+    code: str
+
+
+class SignupTokenRequest(BaseModel):
+    signup_token: str
+
+
+class ResendSignupCodeResponse(BaseModel):
+    message: str
+    sent: bool
+    code_expires_in_minutes: int
+
+
+SIGNUP_PENDING_TTL_HOURS = 24
+SIGNUP_EXPIRED_MESSAGE = "This sign-up has expired. Please sign up again."
+
+
+async def _create_account(
+    db: AsyncSession,
+    request: Request,
+    *,
+    org_name: str,
+    admin_name: str,
+    admin_email: str,
+    password_hash: str,
+    verified_at,
+    pending_id: str | None = None,
+):
+    """Create organization + admin owner + settings + first session in one transaction.
+
+    ``pending_id``: the pending signup is deleted in the same transaction, so a
+    completed signup can never be completed twice.
+    """
     def _email_taken():
         return api_error(request, 409, "email_already_registered", EMAIL_TAKEN_MESSAGE,
                          {"admin_email": EMAIL_TAKEN_MESSAGE})
 
-    # Fast-path check for a friendly error. It is NOT the guarantee: two
-    # concurrent signups can both pass it, so the unique indexes plus the
-    # IntegrityError handling below are what actually enforce uniqueness.
-    if (await db.execute(select(UserORM.id).where(UserORM.email == admin_email))).first():
-        raise _email_taken()
-
-    password_hash = _hash_password(req.password)
     base = org_service.slug_base(org_name)
     # Organization names need not be unique; slugs must be. A slug collision
     # (including one lost to a concurrent signup) retries with the next
     # suffix — company, company-2, company-3 … — inside a fresh transaction.
     for attempt in range(org_service.SLUG_MAX_ATTEMPTS):
         try:
+            if pending_id:
+                await db.execute(delete(PendingSignupORM).where(PendingSignupORM.id == pending_id))
             slug = await org_service.next_available_slug(db, base, attempt)
             org = OrganizationORM(name=org_name, slug=slug)
             db.add(org)
@@ -421,6 +494,7 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
                 email=admin_email,
                 role=CompanyRole.ADMIN.value,
                 password_hash=password_hash,
+                email_verified_at=verified_at,
             )
             db.add(user)
             await db.flush()
@@ -431,7 +505,7 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
             # The first refresh session is part of the same atomic signup.
             issued = await sessions.start_session(db, user)
             await db.commit()
-            break
+            return org, user, issued
         except IntegrityError as exc:
             # Org, admin user and settings are one transaction: roll all of it back.
             await db.rollback()
@@ -447,17 +521,362 @@ async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depend
             await db.rollback()
             logger.exception("organization signup failed")
             raise api_error(request, 500, "signup_failed", "Organization creation failed")
-    else:
-        logger.warning("signup gave up after %s slug collisions", org_service.SLUG_MAX_ATTEMPTS)
-        raise api_error(request, 409, "organization_slug_unavailable",
-                        "Could not reserve an address for this organization. Please try again.")
+    logger.warning("signup gave up after %s slug collisions", org_service.SLUG_MAX_ATTEMPTS)
+    raise api_error(request, 409, "organization_slug_unavailable",
+                    "Could not reserve an address for this organization. Please try again.")
 
+
+def _account_response(org, user, issued, *, verified: bool) -> dict:
     return {
         **issued.as_response(),
         "organization_id": org.id,
         "user_id": user.id,
         "role": "admin",
+        "email_verified": verified,
+        "verification_email_sent": False,
+        "email_verification_required": email_verification_required(),
     }
+
+
+def _new_code() -> str:
+    return f"{secrets.randbelow(10 ** VERIFY_CODE_LENGTH):0{VERIFY_CODE_LENGTH}d}"
+
+
+def _normalize_code(request: Request, raw: str | None) -> str:
+    code = "".join((raw or "").split())
+    if not (len(code) == VERIFY_CODE_LENGTH and code.isdigit()):
+        msg = f"Enter the {VERIFY_CODE_LENGTH}-digit code from the email."
+        raise api_error(request, 422, "invalid_code_format", msg, {"code": msg})
+    return code
+
+
+async def _find_pending(db: AsyncSession, request: Request, raw_token: str | None, *, lock: bool = False):
+    token = (raw_token or "").strip()
+    stmt = select(PendingSignupORM).where(PendingSignupORM.signup_token_hash == _hash_reset_token(token))
+    if lock:
+        stmt = stmt.with_for_update()
+    pending = (await db.execute(stmt)).scalar_one_or_none() if token else None
+    if not pending or pending.expires_at <= utc_now():
+        raise api_error(request, 400, "signup_expired", SIGNUP_EXPIRED_MESSAGE)
+    return pending
+
+
+@router.post("/organizations", status_code=201)
+async def signup(req: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Start a self-signup.
+
+    When email verification is required (an email provider is configured, or
+    production) nothing is written to users/organizations: the request waits in
+    ``pending_signups`` and a 6-digit code is emailed (202). The account is
+    created by POST /auth/signup/verify. Otherwise the account is created now (201).
+    """
+    limiter = get_signup_rate_limiter()
+    client_ip = request.client.host if request.client else None
+    retry_after = await limiter.locked_for(SIGNUP_SUBJECT, client_ip)
+    if retry_after:
+        raise api_error(request, 429, "too_many_signups", TOO_MANY_SIGNUPS_MESSAGE,
+                        headers={"Retry-After": str(retry_after)})
+    try:
+        admin_name = validate_person_name(req.admin_name)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "admin_name")
+    try:
+        admin_email = validate_email(req.admin_email)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "admin_email")
+    try:
+        validate_password(req.password)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "password")
+    try:
+        org_name = org_service.normalize_org_name(req.org_name)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "org_name")
+    # Every well-formed attempt counts (taken emails included), so the limit
+    # caps account creation and email probing per IP. Typos do not count.
+    await limiter.register_failure(SIGNUP_SUBJECT, client_ip)
+
+    # Fast-path check for a friendly error. It is NOT the guarantee: two
+    # concurrent signups can both pass it, so the unique indexes plus the
+    # IntegrityError handling in _create_account are what enforce uniqueness.
+    if (await db.execute(select(UserORM.id).where(UserORM.email == admin_email))).first():
+        raise api_error(request, 409, "email_already_registered", EMAIL_TAKEN_MESSAGE,
+                        {"admin_email": EMAIL_TAKEN_MESSAGE})
+
+    password_hash = _hash_password(req.password)
+
+    if not email_verification_required():
+        org, user, issued = await _create_account(
+            db, request, org_name=org_name, admin_name=admin_name, admin_email=admin_email,
+            password_hash=password_hash, verified_at=None,
+        )
+        return _account_response(org, user, issued, verified=False)
+
+    now = utc_now()
+    # Housekeeping: abandoned signups disappear once expired.
+    await db.execute(delete(PendingSignupORM).where(PendingSignupORM.expires_at <= now))
+    # Starting again for the same address replaces the earlier pending signup.
+    await db.execute(delete(PendingSignupORM).where(PendingSignupORM.email == admin_email))
+    pending_id = make_id("PSU")
+    raw_token = secrets.token_urlsafe(32)
+    code = _new_code()
+    db.add(PendingSignupORM(
+        id=pending_id,
+        email=admin_email,
+        name=admin_name,
+        org_name=org_name,
+        password_hash=password_hash,
+        signup_token_hash=_hash_reset_token(raw_token),
+        code_hash=_hash_verify_code(pending_id, code),
+        code_expires_at=now + timedelta(minutes=VERIFY_CODE_TTL_MINUTES),
+        expires_at=now + timedelta(hours=SIGNUP_PENDING_TTL_HOURS),
+    ))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()  # a concurrent signup for the same address won
+        raise api_error(request, 409, "signup_conflict", "A sign-up for this email is already in progress. Please try again.")
+
+    sent = await _deliver_verification(admin_email, admin_name, code)
+    return JSONResponse(status_code=202, content=SignupPendingResponse(
+        signup_token=raw_token,
+        email=admin_email,
+        code_expires_in_minutes=VERIFY_CODE_TTL_MINUTES,
+        verification_email_sent=sent,
+    ).model_dump())
+
+
+@router.post("/auth/signup/verify", status_code=201, response_model=SignupResponse)
+async def complete_signup(req: CompleteSignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Enter the emailed code: creates the organization and admin, signs them in."""
+    code = _normalize_code(request, req.code)
+    pending = await _find_pending(db, request, req.signup_token, lock=True)
+    now = utc_now()
+    if pending.code_expires_at <= now:
+        msg = "This code has expired. Send a new code and try again."
+        raise api_error(request, 400, "verification_code_expired", msg, {"code": msg})
+
+    if not hmac.compare_digest(pending.code_hash, _hash_verify_code(pending.id, code)):
+        pending.attempts = int(pending.attempts or 0) + 1
+        left = VERIFY_CODE_MAX_ATTEMPTS - pending.attempts
+        if left <= 0:
+            pending.code_expires_at = now  # burned: a new code must be requested
+            await db.commit()
+            msg = "Too many incorrect attempts. Send a new code and try again."
+            raise api_error(request, 400, "verification_code_locked", msg, {"code": msg})
+        await db.commit()
+        msg = f"That code is not correct. {left} attempt{'s' if left != 1 else ''} left."
+        raise api_error(request, 400, "invalid_verification_code", msg, {"code": msg})
+
+    fields = dict(org_name=pending.org_name, admin_name=pending.name, admin_email=pending.email,
+                  password_hash=pending.password_hash)
+    if (await db.execute(select(UserORM.id).where(UserORM.email == pending.email))).first():
+        await db.delete(pending)
+        await db.commit()
+        raise api_error(request, 409, "email_already_registered", EMAIL_TAKEN_MESSAGE,
+                        {"admin_email": EMAIL_TAKEN_MESSAGE})
+    org, user, issued = await _create_account(db, request, verified_at=now, pending_id=pending.id, **fields)
+    return _account_response(org, user, issued, verified=True)
+
+
+@router.post("/auth/signup/resend", response_model=ResendSignupCodeResponse)
+async def resend_signup_code(req: SignupTokenRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Email a fresh code for a pending signup (the previous code stops working)."""
+    pending = await _find_pending(db, request, req.signup_token, lock=True)
+    limiter = get_verify_resend_rate_limiter()
+    retry_after = await limiter.locked_for(pending.id, None)
+    if retry_after:
+        raise api_error(request, 429, "too_many_verification_emails",
+                        "Too many codes requested. Please try again later.",
+                        headers={"Retry-After": str(retry_after)})
+    await limiter.register_failure(pending.id, None)
+
+    code = _new_code()
+    pending.code_hash = _hash_verify_code(pending.id, code)
+    pending.code_expires_at = utc_now() + timedelta(minutes=VERIFY_CODE_TTL_MINUTES)
+    pending.attempts = 0
+    email, name = pending.email, pending.name
+    await db.commit()
+
+    if not await _deliver_verification(email, name, code):
+        raise api_error(request, 503, "email_unavailable",
+                        "We could not send the verification email right now. Please try again later.")
+    return ResendSignupCodeResponse(message=f"We sent a new code to {email}.", sent=True,
+                                    code_expires_in_minutes=VERIFY_CODE_TTL_MINUTES)
+
+
+# ── Email verification (6-digit code) ────────────────────────────────────────
+
+VERIFY_CODE_LENGTH = 6
+VERIFY_CODE_TTL_MINUTES = 15
+VERIFY_CODE_MAX_ATTEMPTS = 5
+VERIFIED_MESSAGE = "Your email address is verified."
+
+# While verification is required, an unverified user may only reach these
+# paths: everything else answers 403 email_not_verified (see require_portal_user).
+UNVERIFIED_ALLOWED_PATHS = ("/auth/me", "/auth/verify-email", "/auth/verify-email/resend")
+
+
+class VerifyEmailRequest(BaseModel):
+    code: str
+
+
+class VerifyEmailResponse(BaseModel):
+    message: str
+    email_verified: bool = True
+
+
+class ResendVerificationResponse(BaseModel):
+    message: str
+    email_verified: bool
+    sent: bool
+
+
+class MeResponse(BaseModel):
+    user_id: str
+    organization_id: str
+    name: str
+    email: str
+    role: str
+    is_owner: bool
+    email_verified: bool
+    # False when this server does not hold unverified users back (no email
+    # provider in development): the UI then skips the verification step.
+    email_verification_required: bool
+
+
+def _hash_verify_code(user_id: str, code: str) -> str:
+    """Keyed hash: a 6-digit code is guessable offline, so a leaked table must not reveal it."""
+    key = (getattr(settings, "JWT_SECRET", "") or "").encode()
+    return hmac.new(key, f"{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def _add_verification_code(db: AsyncSession, user: UserORM) -> str:
+    """Stage a new code for ``user`` and return it (it is only ever emailed)."""
+    code = f"{secrets.randbelow(10 ** VERIFY_CODE_LENGTH):0{VERIFY_CODE_LENGTH}d}"
+    db.add(EmailVerificationTokenORM(
+        user_id=user.id,
+        email=user.email,
+        token_hash=_hash_verify_code(user.id, code),
+        expires_at=utc_now() + timedelta(minutes=VERIFY_CODE_TTL_MINUTES),
+    ))
+    return code
+
+
+async def _deliver_verification(email: str, name: str, code: str) -> bool:
+    """Email the code after the commit. Never raises; never logs the code."""
+    try:
+        ok = await run_in_threadpool(send_verification_email, email, name, code, VERIFY_CODE_TTL_MINUTES)
+    except Exception:  # noqa: BLE001 — a mail failure must not fail the request
+        logger.warning("verification email failed", exc_info=False)
+        return False
+    return bool(ok) and is_email_configured()
+
+
+@router.get("/auth/me", response_model=MeResponse)
+async def me(current_user: dict = Depends(require_portal_user)):
+    return MeResponse(
+        user_id=current_user["user_id"],
+        organization_id=current_user["organization_id"],
+        name=current_user["name"],
+        email=current_user["email"],
+        role=current_user["role"],
+        is_owner=current_user["is_owner"],
+        email_verified=current_user["email_verified"],
+        email_verification_required=email_verification_required(),
+    )
+
+
+@router.post("/auth/verify-email", response_model=VerifyEmailResponse)
+async def verify_email(
+    req: VerifyEmailRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """Signed-in user: confirm the address with the emailed 6-digit code.
+
+    Only the newest code works, for 15 minutes; 5 wrong entries burn it and a
+    new one must be requested (5 per hour), so guessing is not practical.
+    """
+    if current_user["email_verified"]:
+        return VerifyEmailResponse(message=VERIFIED_MESSAGE)
+    code = "".join((req.code or "").split())
+    if not (len(code) == VERIFY_CODE_LENGTH and code.isdigit()):
+        msg = f"Enter the {VERIFY_CODE_LENGTH}-digit code from the email."
+        raise api_error(request, 422, "invalid_code_format", msg, {"code": msg})
+
+    user = (await db.execute(select(UserORM).where(UserORM.id == current_user["user_id"]))).scalar_one()
+    now = utc_now()
+    record = (await db.execute(
+        select(EmailVerificationTokenORM)
+        .where(
+            EmailVerificationTokenORM.user_id == user.id,
+            EmailVerificationTokenORM.used_at.is_(None),
+        )
+        .order_by(EmailVerificationTokenORM.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if not record or record.expires_at <= now or record.email != user.email:
+        msg = "This code has expired. Send a new code and try again."
+        raise api_error(request, 400, "verification_code_expired", msg, {"code": msg})
+
+    if not hmac.compare_digest(record.token_hash, _hash_verify_code(user.id, code)):
+        record.attempts = int(record.attempts or 0) + 1
+        left = VERIFY_CODE_MAX_ATTEMPTS - record.attempts
+        if left <= 0:
+            record.used_at = now
+            await db.commit()
+            msg = "Too many incorrect attempts. Send a new code and try again."
+            raise api_error(request, 400, "verification_code_locked", msg, {"code": msg})
+        await db.commit()
+        msg = f"That code is not correct. {left} attempt{'s' if left != 1 else ''} left."
+        raise api_error(request, 400, "invalid_verification_code", msg, {"code": msg})
+
+    record.used_at = now
+    user.email_verified_at = now
+    await db.commit()
+    return VerifyEmailResponse(message=VERIFIED_MESSAGE)
+
+
+@router.post("/auth/verify-email/resend", response_model=ResendVerificationResponse)
+async def resend_verification(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """Signed-in user: email a fresh code (earlier codes stop working)."""
+    if current_user["email_verified"]:
+        return ResendVerificationResponse(message="Your email address is already verified.",
+                                          email_verified=True, sent=False)
+    limiter = get_verify_resend_rate_limiter()
+    retry_after = await limiter.locked_for(current_user["user_id"], None)
+    if retry_after:
+        raise api_error(request, 429, "too_many_verification_emails",
+                        "Too many codes requested. Please try again later.",
+                        headers={"Retry-After": str(retry_after)})
+    await limiter.register_failure(current_user["user_id"], None)
+
+    user = (await db.execute(select(UserORM).where(UserORM.id == current_user["user_id"]))).scalar_one()
+    now = utc_now()
+    prior = (await db.execute(
+        select(EmailVerificationTokenORM).where(
+            EmailVerificationTokenORM.user_id == user.id,
+            EmailVerificationTokenORM.used_at.is_(None),
+        )
+    )).scalars().all()
+    for token in prior:
+        token.used_at = now
+    code = _add_verification_code(db, user)
+    await db.commit()
+
+    sent = await _deliver_verification(user.email, user.name, code)
+    if not sent:
+        raise api_error(request, 503, "email_unavailable",
+                        "We could not send the verification email right now. Please try again later.")
+    return ResendVerificationResponse(message=f"We sent a new code to {user.email}.",
+                                      email_verified=False, sent=True)
 
 
 # ── Password recovery ─────────────────────────────────────────────────────────
@@ -580,6 +999,8 @@ async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncS
 
     user.password_hash = _hash_password(req.new_password)
     record.used_at = utc_now()
+    if user.email_verified_at is None:
+        user.email_verified_at = record.used_at  # the emailed link proves the address
     # Every existing session and access token for this account stops working.
     await sessions.revoke_all_sessions(db, user.id)
     await db.commit()

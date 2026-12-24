@@ -8,13 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import (
+    ensure_email_verified,
     require_permission,
     require_portal_user,
     _hash_password,
     validation_error,
 )
 from app.core.errors import api_error
-from app.core.identity import IdentityValidationError, validate_password
+from app.core.identity import IdentityValidationError, validate_password, validate_person_name
 from app.services import auth_session_service as sessions
 from app.core.rbac import Permission
 from app.db.database import get_db
@@ -120,7 +121,7 @@ def _invite_response(inv: InvitationORM) -> InviteResponse:
 
 
 def _accept_url(plain_token: str) -> str:
-    base = getattr(settings, "APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    base = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
     return f"{base}/accept-invite?token={plain_token}"
 
 
@@ -205,6 +206,7 @@ async def create_invitation(
     current_user: dict = Depends(require_permission(Permission.INVITATIONS_MANAGE)),
 ):
     """Invite someone to the caller's organization (admin only)."""
+    ensure_email_verified(request, current_user)
     org_id = current_user["organization_id"]
     user_id = current_user.get("user_id")
 
@@ -340,9 +342,10 @@ async def accept_invitation(
     Only the token, name and password are read from the request: the
     organization and role always come from the stored invitation.
     """
-    name = " ".join((data.name or "").split())
-    if not name:
-        raise api_error(request, 422, "invalid_name", "Your name is required.", {"name": "Your name is required."})
+    try:
+        name = validate_person_name(data.name)
+    except IdentityValidationError as exc:
+        raise validation_error(request, exc, "name")
     try:
         validate_password(data.password)
     except IdentityValidationError as exc:

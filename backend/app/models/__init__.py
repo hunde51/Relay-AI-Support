@@ -48,6 +48,8 @@ from app.models.webhook import WebhookEndpointORM, WebhookDeliveryORM, WebhookDe
 from app.models.email import EmailIntegrationORM, EmailMessageORM  # noqa: F401
 from app.models.usage import ModelPriceORM, UsageRecordORM, UsageEventORM  # noqa: F401
 from app.models.password_reset import PasswordResetTokenORM  # noqa: F401
+from app.models.email_verification import EmailVerificationTokenORM  # noqa: F401
+from app.models.pending_signup import PendingSignupORM  # noqa: F401
 from app.models.api_request_log import ApiRequestLogORM  # noqa: F401
 from app.models.platform_admin import (  # noqa: F401
     PlatformAdminORM,

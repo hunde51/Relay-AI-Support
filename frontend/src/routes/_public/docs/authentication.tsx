@@ -16,20 +16,20 @@ export const Route = createFileRoute("/_public/docs/authentication")({
 });
 
 const code = "font-mono text-xs";
-const p = "text-sm leading-relaxed text-[#696969]";
-const h2 = "text-xl font-semibold text-[#191919]";
+const p = "text-sm leading-relaxed text-ink-muted";
+const h2 = "text-xl font-semibold text-ink";
 const th = "px-4 py-2.5 font-medium";
-const td = "px-4 py-3 text-sm text-[#696969]";
+const td = "px-4 py-3 text-sm text-ink-muted";
 
 function AuthenticationDocsPage() {
   return (
     <div className="space-y-8">
-      <header className="space-y-3 border-b border-[#E6E3DD] pb-6">
-        <div className="font-mono text-xs font-medium uppercase tracking-wider text-[#9C3D32]">
+      <header className="space-y-3 border-b border-line pb-6">
+        <div className="font-mono text-xs font-medium uppercase tracking-wider text-brand">
           Guides
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">Authentication</h1>
-        <p className="text-base leading-relaxed text-[#696969]">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">Authentication</h1>
+        <p className="text-base leading-relaxed text-ink-muted">
           Your backend calls <code className={code}>/v1/*</code> with an API key that belongs to
           your company, not to the employee who created it. Admins and developers create, rotate and
           revoke keys under <strong>API keys</strong> in the portal.
@@ -61,9 +61,9 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
           and creates test tickets and only searches test knowledge; a production key never sees
           test data. Use test keys while you build and in CI.
         </p>
-        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className={th}>Environment</th>
                 <th className={th}>Key starts with</th>
@@ -72,7 +72,7 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
                 <th className={th}>Active keys per company</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+            <tbody className="divide-y divide-line text-ink">
               <tr>
                 <td className={td}>Test</td>
                 <td className={td}>
@@ -106,15 +106,15 @@ X-API-Key: relayai_live_a1b2c3d4_your_secret_value`}
           Pick the smallest set of scopes your integration needs. There is no default: a key without
           a scope cannot call anything.
         </p>
-        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className={th}>Scope</th>
                 <th className={th}>Allows</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+            <tbody className="divide-y divide-line text-ink">
               <tr>
                 <td className="px-4 py-3 font-mono text-xs">tickets:write</td>
                 <td className={td}>
@@ -183,7 +183,7 @@ RELAYAI_BASE_URL=https://api.relayai.io/v1
 .env.*
 !.env.example`}
         />
-        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
+        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
             Keep <code className={code}>.env</code> out of version control; commit a{" "}
             <code className={code}>.env.example</code> with placeholder values instead.
@@ -254,7 +254,7 @@ export async function openTicket(title, message) {
           Rotation issues a new secret with the same name, scopes and environment, and a fresh
           expiry.
         </p>
-        <ol className="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
+        <ol className="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
             Click <strong>Rotate</strong> on the key (or call{" "}
             <code className={code}>POST /api-keys/{"{key_id}"}/rotate</code>) and copy the new

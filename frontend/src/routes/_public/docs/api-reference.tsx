@@ -14,12 +14,12 @@ export const Route = createFileRoute("/_public/docs/api-reference")({
 function ApiReferencePage() {
   return (
     <div className="space-y-8">
-      <header className="space-y-3 border-b border-[#E6E3DD] pb-6">
-        <div className="font-mono text-xs font-medium uppercase tracking-wider text-[#9C3D32]">
+      <header className="space-y-3 border-b border-line pb-6">
+        <div className="font-mono text-xs font-medium uppercase tracking-wider text-brand">
           Reference
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">API Reference</h1>
-        <p className="text-base leading-relaxed text-[#696969]">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">API Reference</h1>
+        <p className="text-base leading-relaxed text-ink-muted">
           Verified HTTP contracts for RelayAI&apos;s external{" "}
           <code className="font-mono text-xs">/v1</code> API. Interactive OpenAPI docs are also
           served by the backend at <code className="font-mono text-xs">/docs</code>.
@@ -27,8 +27,8 @@ function ApiReferencePage() {
       </header>
 
       <section id="base-url" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Base URL and headers</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Base URL and headers</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Local development runs on <code className="font-mono text-xs">http://localhost:8000</code>
           . All <code className="font-mono text-xs">/v1/*</code> endpoints require{" "}
           <code className="font-mono text-xs">X-API-Key</code> and return JSON.
@@ -37,46 +37,46 @@ function ApiReferencePage() {
 
       <section id="create-ticket" className="space-y-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-[#23865B]/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#23865B]">
+          <span className="rounded bg-ok/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-ok">
             POST
           </span>
-          <h2 className="font-mono text-lg font-semibold text-[#191919]">/v1/tickets</h2>
+          <h2 className="font-mono text-lg font-semibold text-ink">/v1/tickets</h2>
         </div>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           Creates a support ticket scoped to the API key&apos;s organization. Requires{" "}
           <code className="font-mono text-xs">tickets:write</code> scope. Subject to the
           organization&apos;s monthly ticket limit (returns{" "}
           <code className="font-mono text-xs">402</code> when exceeded).
         </p>
 
-        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
           <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Field</th>
                 <th className="px-4 py-2.5 font-medium">Type</th>
                 <th className="px-4 py-2.5 font-medium">Details</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+            <tbody className="divide-y divide-line text-ink">
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">title</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (required)</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (required)</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   Short summary of the support request.
                 </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">message</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (required)</td>
-                <td className="px-4 py-2.5 text-[#696969]">Detailed body of the issue.</td>
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (required)</td>
+                <td className="px-4 py-2.5 text-ink-muted">Detailed body of the issue.</td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">priority</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
                   string (default &quot;medium&quot;)
                 </td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 text-ink-muted">
                   One of <code className="font-mono text-xs">low</code>,{" "}
                   <code className="font-mono text-xs">medium</code>,{" "}
                   <code className="font-mono text-xs">high</code>,{" "}
@@ -85,10 +85,10 @@ function ApiReferencePage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">category</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
                   string (default &quot;general&quot;)
                 </td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 text-ink-muted">
                   One of <code className="font-mono text-xs">billing</code>,{" "}
                   <code className="font-mono text-xs">technical</code>,{" "}
                   <code className="font-mono text-xs">general</code>,{" "}
@@ -97,16 +97,16 @@ function ApiReferencePage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">customer_id</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">string (optional)</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (optional)</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   An existing customer in the key&apos;s environment; otherwise{" "}
                   <code className="font-mono text-xs">422 invalid_customer</code>.
                 </td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">customer</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">object (optional)</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">object (optional)</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   <code className="font-mono text-xs">
                     {"{"}email, name?, external_id?{"}"}
                   </code>{" "}
@@ -157,14 +157,12 @@ function ApiReferencePage() {
 
       <section id="get-ticket" className="space-y-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-[#EFECE5] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#191919]">
+          <span className="rounded bg-page-alt px-2.5 py-0.5 font-mono text-xs font-semibold text-ink">
             GET
           </span>
-          <h2 className="font-mono text-lg font-semibold text-[#191919]">
-            /v1/tickets/{"{ticket_id}"}
-          </h2>
+          <h2 className="font-mono text-lg font-semibold text-ink">/v1/tickets/{"{ticket_id}"}</h2>
         </div>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           Retrieves a single ticket by ID. Requires{" "}
           <code className="font-mono text-xs">tickets:read</code> scope. Returns{" "}
           <code className="font-mono text-xs">403 Forbidden</code> if the ticket belongs to a
@@ -174,14 +172,14 @@ function ApiReferencePage() {
 
       <section id="ticket-messages" className="space-y-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-[#EFECE5] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#191919]">
+          <span className="rounded bg-page-alt px-2.5 py-0.5 font-mono text-xs font-semibold text-ink">
             GET
           </span>
-          <h2 className="font-mono text-lg font-semibold text-[#191919]">
+          <h2 className="font-mono text-lg font-semibold text-ink">
             /v1/tickets/{"{ticket_id}"}/messages
           </h2>
         </div>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           The conversation as the customer sees it, oldest first. Requires{" "}
           <code className="font-mono text-xs">tickets:read</code>. Returns{" "}
           <code className="font-mono text-xs">
@@ -199,26 +197,26 @@ function ApiReferencePage() {
       </section>
 
       <section id="customers" className="space-y-4">
-        <h2 className="text-xl font-semibold text-[#191919]">Customers</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Customers</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Customers are scoped to the API key&apos;s organization and environment: a test key never
           sees production customers. Emails are trimmed and lowercased; one customer per email, and
           per <code className="font-mono text-xs">external_id</code> when you set one.
         </p>
-        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
           <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Endpoint</th>
                 <th className="px-4 py-2.5 font-medium">Scope</th>
                 <th className="px-4 py-2.5 font-medium">Details</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+            <tbody className="divide-y divide-line text-ink">
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">GET /v1/customers</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:read</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:read</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   Paginated{" "}
                   <code className="font-mono text-xs">
                     {"{"}items, total, page, page_size, pages{"}"}
@@ -234,8 +232,8 @@ function ApiReferencePage() {
                 <td className="px-4 py-2.5 font-mono text-xs">
                   GET /v1/customers/{"{customer_id}"}
                 </td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:read</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:read</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   404 for customers of other organizations or environments. A merged customer
                   answers with <code className="font-mono text-xs">status: "merged"</code> and{" "}
                   <code className="font-mono text-xs">merged_into_id</code>.
@@ -243,8 +241,8 @@ function ApiReferencePage() {
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-mono text-xs">POST /v1/customers</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:write</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:write</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   Find or create by <code className="font-mono text-xs">external_id</code>, then{" "}
                   <code className="font-mono text-xs">email</code>. 201 when created, 200 with the
                   existing customer otherwise (existing values are kept; empty ones are filled). An
@@ -256,8 +254,8 @@ function ApiReferencePage() {
                 <td className="px-4 py-2.5 font-mono text-xs">
                   PATCH /v1/customers/{"{customer_id}"}
                 </td>
-                <td className="px-4 py-2.5 font-mono text-xs text-[#696969]">customers:write</td>
-                <td className="px-4 py-2.5 text-[#696969]">
+                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:write</td>
+                <td className="px-4 py-2.5 text-ink-muted">
                   Change <code className="font-mono text-xs">name</code>,{" "}
                   <code className="font-mono text-xs">email</code>,{" "}
                   <code className="font-mono text-xs">company</code>,{" "}
@@ -269,14 +267,14 @@ function ApiReferencePage() {
             </tbody>
           </table>
         </div>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           Merging and erasing customers are available in the portal only.
         </p>
       </section>
 
       <section id="ticket-schema" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">TicketResponse schema</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">TicketResponse schema</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Both <code className="font-mono text-xs">POST /v1/tickets</code> and{" "}
           <code className="font-mono text-xs">GET /v1/tickets/{"{ticket_id}"}</code> serialize{" "}
           <code className="font-mono text-xs">TicketResponse</code> with status values{" "}
@@ -289,12 +287,12 @@ function ApiReferencePage() {
       </section>
 
       <section id="planned-endpoints" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Planned /v1 endpoints</h2>
-        <div className="rounded-lg border border-[#E6E3DD] bg-white p-5 text-sm text-[#696969] space-y-2">
+        <h2 className="text-xl font-semibold text-ink">Planned /v1 endpoints</h2>
+        <div className="rounded-lg border border-line bg-raised p-5 text-sm text-ink-muted space-y-2">
           <p>
             The following capabilities are planned for future{" "}
             <code className="font-mono text-xs">/v1</code> releases and are{" "}
-            <strong className="text-[#191919]">not yet available</strong> as{" "}
+            <strong className="text-ink">not yet available</strong> as{" "}
             <code className="font-mono text-xs">X-API-Key</code> endpoints:
           </p>
           <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">

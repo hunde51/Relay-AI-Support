@@ -113,9 +113,9 @@ const SECURITY = [
 /* ── Shared bits ─────────────────────────────────────────────────────────── */
 
 const primaryDark =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-sage px-5 text-[15px] font-medium text-forest transition-colors duration-150 hover:bg-[#C9E3C2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 focus-visible:ring-offset-forest";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-brand px-5 text-[15px] font-medium text-on-brand transition-colors duration-150 hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-page";
 const secondaryDark =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#323B35] px-5 text-[15px] font-medium text-ivory transition-colors duration-150 hover:border-[#46514A] hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage";
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-line-strong px-5 text-[15px] font-medium text-ink transition-colors duration-150 hover:border-line-strong hover:bg-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand";
 
 function SectionHeading({ title, text, id }: { title: string; text?: string; id?: string }) {
   return (
@@ -126,7 +126,9 @@ function SectionHeading({ title, text, id }: { title: string; text?: string; id?
       >
         {title}
       </h2>
-      {text && <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">{text}</p>}
+      {text && (
+        <p className="mt-4 text-[17px] leading-relaxed text-ink-muted sm:text-[18px]">{text}</p>
+      )}
     </div>
   );
 }
@@ -147,14 +149,14 @@ function HeroCurves() {
       fill="none"
     >
       {paths.map((d) => (
-        <path key={d} d={d} stroke="#B8D8B0" strokeOpacity="0.07" strokeWidth="1" />
+        <path key={d} d={d} stroke="var(--pt-brand)" strokeOpacity="0.07" strokeWidth="1" />
       ))}
       {paths.map((d) => (
         <path
           key={d + "f"}
           d={d}
           className="landing-flow-line"
-          stroke="#B8D8B0"
+          stroke="var(--pt-brand)"
           strokeOpacity="0.2"
           strokeWidth="1.5"
           strokeLinecap="round"
@@ -171,7 +173,7 @@ function PublicHomePage() {
     <div className="font-geist text-ink">
       {/* 1. Hero */}
       <section
-        className="relative -mt-16 overflow-hidden bg-forest pt-16 text-ivory"
+        className="relative -mt-16 overflow-hidden bg-page pt-16 text-ink"
         aria-labelledby="hero-title"
       >
         <HeroCurves />
@@ -179,11 +181,11 @@ function PublicHomePage() {
           <div className="lg:col-span-6">
             <h1
               id="hero-title"
-              className="text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-ivory sm:text-[52px] lg:text-[54px] xl:text-[60px]"
+              className="text-[40px] font-semibold leading-[1.04] tracking-[-0.035em] text-ink sm:text-[52px] lg:text-[54px] xl:text-[60px]"
             >
               Customer support that moves at the speed of your business.
             </h1>
-            <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-night-mute sm:text-[19px]">
+            <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-ink-muted sm:text-[19px]">
               AI agents that understand your business, answer customer questions from your own
               knowledge, and bring your team in when it matters.
             </p>
@@ -196,14 +198,14 @@ function PublicHomePage() {
                 Explore the platform
               </a>
             </div>
-            <ul className="mt-8 flex flex-col gap-2 text-[14px] text-night-mute sm:flex-row sm:flex-wrap sm:gap-x-6">
+            <ul className="mt-8 flex flex-col gap-2 text-[14px] text-ink-muted sm:flex-row sm:flex-wrap sm:gap-x-6">
               {[
                 "Works through your own API",
                 "A person approves every reply",
                 "Data kept separate per company",
               ].map((t) => (
                 <li key={t} className="flex items-center gap-2">
-                  <Check className="h-3.5 w-3.5 text-sage" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
                   {t}
                 </li>
               ))}
@@ -216,31 +218,34 @@ function PublicHomePage() {
       </section>
 
       {/* 2. Problem and solution */}
-      <section className="bg-ivory py-20 sm:py-28" aria-labelledby="problem-title">
+      <section
+        className="border-t border-line bg-page py-20 sm:py-28"
+        aria-labelledby="problem-title"
+      >
         <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
           <SectionHeading
             id="problem-title"
             title="AI support shouldn't make you choose between speed and trust."
             text="Most tools either answer everything automatically and hope for the best, or leave your team doing all the work. RelayAI drafts, checks and asks."
           />
-          <div className="grid grid-cols-1 border-t border-rule md:grid-cols-2">
-            <div className="py-8 md:border-r md:border-rule md:pr-12">
-              <h3 className="mb-5 text-[15px] font-medium text-mute">Without RelayAI</h3>
+          <div className="grid grid-cols-1 border-t border-line md:grid-cols-2">
+            <div className="py-8 md:border-r md:border-line md:pr-12">
+              <h3 className="mb-5 text-[15px] font-medium text-ink-muted">Without RelayAI</h3>
               <ul className="space-y-4">
                 {WITHOUT.map((t) => (
-                  <li key={t} className="flex gap-3 text-[17px] leading-snug text-mute">
-                    <Minus className="mt-1 h-4 w-4 flex-none text-[#A9AFA8]" aria-hidden="true" />
+                  <li key={t} className="flex gap-3 text-[17px] leading-snug text-ink-muted">
+                    <Minus className="mt-1 h-4 w-4 flex-none text-ink-faint" aria-hidden="true" />
                     {t}
                   </li>
                 ))}
               </ul>
             </div>
-            <div className="border-t border-rule py-8 md:border-t-0 md:pl-12">
-              <h3 className="mb-5 text-[15px] font-medium text-moss">With RelayAI</h3>
+            <div className="border-t border-line py-8 md:border-t-0 md:pl-12">
+              <h3 className="mb-5 text-[15px] font-medium text-brand">With RelayAI</h3>
               <ul className="space-y-4">
                 {WITH.map((t) => (
                   <li key={t} className="flex gap-3 text-[17px] leading-snug text-ink">
-                    <Check className="mt-1 h-4 w-4 flex-none text-moss" aria-hidden="true" />
+                    <Check className="mt-1 h-4 w-4 flex-none text-brand" aria-hidden="true" />
                     {t}
                   </li>
                 ))}
@@ -253,7 +258,7 @@ function PublicHomePage() {
       {/* 3. How RelayAI works */}
       <section
         id="how-it-works"
-        className="scroll-mt-16 border-t border-rule bg-paper py-20 sm:py-28"
+        className="scroll-mt-16 border-t border-line bg-page py-20 sm:py-28"
         aria-labelledby="how-title"
       >
         <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
@@ -266,25 +271,25 @@ function PublicHomePage() {
           {/* Where RelayAI sits */}
           <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_56px_minmax(0,1.15fr)_56px_minmax(0,1fr)] lg:gap-0">
             <div className="space-y-2">
-              <div className="mb-1 text-[13px] text-mute">Customers write in</div>
+              <div className="mb-1 text-[13px] text-ink-muted">Customers write in</div>
               {CHANNELS.map(({ icon: Icon, label, detail }) => (
                 <div
                   key={label}
-                  className="flex items-center gap-3 rounded-lg border border-rule bg-ivory px-4 py-3"
+                  className="flex items-center gap-3 rounded-lg border border-line bg-raised px-4 py-3"
                 >
-                  <Icon className="h-4 w-4 flex-none text-mute" aria-hidden="true" />
+                  <Icon className="h-4 w-4 flex-none text-ink-muted" aria-hidden="true" />
                   <span className="text-[15px] text-ink">{label}</span>
-                  <span className="ml-auto text-[13px] text-mute">{detail}</span>
+                  <span className="ml-auto text-[13px] text-ink-muted">{detail}</span>
                 </div>
               ))}
             </div>
             <FlowConnector />
-            <div className="flex flex-col justify-center rounded-xl bg-forest p-6 text-ivory">
+            <div className="flex flex-col justify-center rounded-xl border border-brand/40 bg-brand-soft p-6 text-ink">
               <div className="mb-4 flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-sage" aria-hidden="true" />
+                <span className="h-2 w-2 rounded-full bg-brand" aria-hidden="true" />
                 <span className="text-[17px] font-semibold">RelayAI</span>
               </div>
-              <ul className="space-y-2.5 text-[14px] text-[#C9CEC6]">
+              <ul className="space-y-2.5 text-[14px] text-ink/80">
                 <li>Your organization&apos;s rules and settings</li>
                 <li>Your documents, searched for each ticket</li>
                 <li>A workflow that drafts, checks and decides who should act</li>
@@ -292,38 +297,40 @@ function PublicHomePage() {
             </div>
             <FlowConnector />
             <div className="space-y-2">
-              <div className="mb-1 text-[13px] text-mute">Then</div>
-              <div className="rounded-lg border border-clay/35 bg-[#FBF3EE] px-4 py-3">
+              <div className="mb-1 text-[13px] text-ink-muted">Then</div>
+              <div className="rounded-lg border border-human/35 bg-human-soft px-4 py-3">
                 <div className="flex items-center gap-2 text-[15px] text-ink">
-                  <UserRound className="h-4 w-4 text-clay" aria-hidden="true" />
+                  <UserRound className="h-4 w-4 text-human" aria-hidden="true" />
                   Your team approves
                 </div>
-                <p className="mt-1 text-[13px] text-mute">
+                <p className="mt-1 text-[13px] text-ink-muted">
                   In the RelayAI portal: approve, edit or reject.
                 </p>
               </div>
-              <div className="rounded-lg border border-rule bg-ivory px-4 py-3">
+              <div className="rounded-lg border border-line bg-raised px-4 py-3">
                 <div className="flex items-center gap-2 text-[15px] text-ink">
-                  <MessageSquare className="h-4 w-4 text-moss" aria-hidden="true" />
+                  <MessageSquare className="h-4 w-4 text-brand" aria-hidden="true" />
                   The customer gets the reply
                 </div>
-                <p className="mt-1 text-[13px] text-mute">Your app hears about it by webhook.</p>
+                <p className="mt-1 text-[13px] text-ink-muted">
+                  Your app hears about it by webhook.
+                </p>
               </div>
             </div>
           </div>
 
-          <ol className="mt-16 grid grid-cols-1 gap-x-12 gap-y-8 border-t border-rule pt-10 md:grid-cols-3">
+          <ol className="mt-16 grid grid-cols-1 gap-x-12 gap-y-8 border-t border-line pt-10 md:grid-cols-3">
             {HOW_STEPS.map((s, i) => (
               <li key={s.title}>
                 <div className="mb-3 flex items-center gap-3">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-pale text-[13px] font-semibold text-moss">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-soft text-[13px] font-semibold text-brand">
                     {i + 1}
                   </span>
                   <h3 className="text-[19px] font-semibold tracking-[-0.01em] text-ink">
                     {s.title}
                   </h3>
                 </div>
-                <p className="text-[16px] leading-relaxed text-mute">{s.text}</p>
+                <p className="text-[16px] leading-relaxed text-ink-muted">{s.text}</p>
               </li>
             ))}
           </ol>
@@ -333,7 +340,7 @@ function PublicHomePage() {
       {/* 4. AI agent capabilities */}
       <section
         id="capabilities"
-        className="scroll-mt-16 border-t border-rule bg-ivory py-20 sm:py-28"
+        className="scroll-mt-16 border-t border-line bg-page py-20 sm:py-28"
         aria-labelledby="capabilities-title"
       >
         <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
@@ -348,7 +355,7 @@ function PublicHomePage() {
 
       {/* 5. Knowledge and RAG */}
       <section
-        className="border-t border-rule bg-paper py-20 sm:py-28"
+        className="border-t border-line bg-page py-20 sm:py-28"
         aria-labelledby="knowledge-title"
       >
         <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-16 lg:px-8">
@@ -359,15 +366,15 @@ function PublicHomePage() {
             >
               Answers from your own knowledge.
             </h2>
-            <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">
+            <p className="mt-4 text-[17px] leading-relaxed text-ink-muted sm:text-[18px]">
               Upload the documents your team already uses. Each ticket is matched to the passages
               that answer it, and when nothing relevant is found, RelayAI says so instead of
               guessing.
             </p>
-            <ul className="mt-8 space-y-3 border-t border-rule pt-6">
+            <ul className="mt-8 space-y-3 border-t border-line pt-6">
               {KNOWLEDGE_POINTS.map((t) => (
                 <li key={t} className="flex gap-3 text-[16px] text-ink">
-                  <Check className="mt-1 h-4 w-4 flex-none text-moss" aria-hidden="true" />
+                  <Check className="mt-1 h-4 w-4 flex-none text-brand" aria-hidden="true" />
                   {t}
                 </li>
               ))}
@@ -375,20 +382,17 @@ function PublicHomePage() {
           </div>
           <div className="min-w-0 lg:col-span-7">
             <KnowledgeDemo />
-            <p className="mt-2 text-[12px] text-mute">Sample documents.</p>
+            <p className="mt-2 text-[12px] text-ink-muted">Sample documents.</p>
           </div>
         </div>
       </section>
 
       {/* 6. Human and AI collaboration */}
-      <section
-        className="border-t border-rule bg-ivory py-20 sm:py-28"
-        aria-labelledby="team-title"
-      >
+      <section className="border-t border-line bg-page py-20 sm:py-28" aria-labelledby="team-title">
         <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-16 lg:px-8">
           <div className="order-2 min-w-0 lg:order-1 lg:col-span-7">
             <ApprovalDemo />
-            <p className="mt-2 text-[12px] text-mute">Sample tickets.</p>
+            <p className="mt-2 text-[12px] text-ink-muted">Sample tickets.</p>
           </div>
           <div className="order-1 lg:order-2 lg:col-span-5">
             <h2
@@ -397,15 +401,15 @@ function PublicHomePage() {
             >
               The AI knows when to ask a person.
             </h2>
-            <p className="mt-4 text-[17px] leading-relaxed text-mute sm:text-[18px]">
+            <p className="mt-4 text-[17px] leading-relaxed text-ink-muted sm:text-[18px]">
               RelayAI does the reading, searching and writing. Your team keeps the final word, and
               sees the sources behind every draft.
             </p>
-            <dl className="mt-8 divide-y divide-rule border-y border-rule">
+            <dl className="mt-8 divide-y divide-line border-y border-line">
               {CONTROLS.map((c) => (
                 <div key={c.title} className="py-4">
                   <dt className="text-[16px] font-medium text-ink">{c.title}</dt>
-                  <dd className="mt-1 text-[15px] leading-relaxed text-mute">{c.text}</dd>
+                  <dd className="mt-1 text-[15px] leading-relaxed text-ink-muted">{c.text}</dd>
                 </div>
               ))}
             </dl>
@@ -416,18 +420,18 @@ function PublicHomePage() {
       {/* 7. Developer experience and APIs */}
       <section
         id="developers"
-        className="scroll-mt-16 bg-forest py-20 text-ivory sm:py-28"
+        className="scroll-mt-16 border-t border-line bg-page py-20 text-ink sm:py-28"
         aria-labelledby="dev-title"
       >
         <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
           <div className="mb-12 max-w-2xl sm:mb-14">
             <h2
               id="dev-title"
-              className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ivory sm:text-[40px] lg:text-[44px]"
+              className="text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[40px] lg:text-[44px]"
             >
               Three calls to a working integration.
             </h2>
-            <p className="mt-4 text-[17px] leading-relaxed text-night-mute sm:text-[18px]">
+            <p className="mt-4 text-[17px] leading-relaxed text-ink-muted sm:text-[18px]">
               A versioned REST API, scoped keys and signed webhooks. Your backend stays in charge of
               your customers.
             </p>
@@ -437,7 +441,10 @@ function PublicHomePage() {
       </section>
 
       {/* 8. Security and organizational control */}
-      <section className="bg-ivory py-20 sm:py-28" aria-labelledby="security-title">
+      <section
+        className="border-t border-line bg-page py-20 sm:py-28"
+        aria-labelledby="security-title"
+      >
         <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
             <SectionHeading
@@ -447,20 +454,20 @@ function PublicHomePage() {
             />
             <Link
               to="/docs/security"
-              className="mb-10 inline-flex min-h-11 flex-none items-center gap-1.5 text-[15px] font-medium text-moss hover:underline sm:mb-14"
+              className="mb-10 inline-flex min-h-11 flex-none items-center gap-1.5 text-[15px] font-medium text-brand hover:underline sm:mb-14"
             >
               Security details
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
-          <dl className="grid grid-cols-1 gap-x-12 border-t border-rule sm:grid-cols-2 lg:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-x-12 border-t border-line sm:grid-cols-2 lg:grid-cols-3">
             {SECURITY.map((s) => (
-              <div key={s.title} className="border-b border-rule py-6">
+              <div key={s.title} className="border-b border-line py-6">
                 <dt className="flex items-center gap-2.5 text-[17px] font-medium text-ink">
-                  <span className="h-1.5 w-1.5 rounded-full bg-moss" aria-hidden="true" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />
                   {s.title}
                 </dt>
-                <dd className="mt-2 text-[15px] leading-relaxed text-mute">{s.text}</dd>
+                <dd className="mt-2 text-[15px] leading-relaxed text-ink-muted">{s.text}</dd>
               </div>
             ))}
           </dl>
@@ -468,7 +475,7 @@ function PublicHomePage() {
       </section>
 
       {/* 9. Final CTA (the footer, 10, continues the same dark band) */}
-      <section className="bg-forest text-ivory" aria-labelledby="cta-title">
+      <section className="border-t border-line bg-page-alt text-ink" aria-labelledby="cta-title">
         <div className="mx-auto max-w-[1240px] px-4 py-20 text-center sm:px-6 sm:py-28 lg:px-8">
           <h2
             id="cta-title"
@@ -476,7 +483,7 @@ function PublicHomePage() {
           >
             Put your first ticket through RelayAI.
           </h2>
-          <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-night-mute sm:text-[18px]">
+          <p className="mx-auto mt-5 max-w-xl text-[17px] leading-relaxed text-ink-muted sm:text-[18px]">
             Create an organization, upload a few documents and send a test ticket. It takes a few
             minutes.
           </p>
@@ -500,9 +507,14 @@ function FlowConnector() {
   return (
     <div className="flex items-center justify-center py-1 lg:py-0" aria-hidden="true">
       <svg className="h-8 w-8 rotate-90 lg:h-6 lg:w-14 lg:rotate-0" viewBox="0 0 56 24" fill="none">
-        <path d="M2 12 H50" stroke="#C9CBBF" strokeWidth="1.5" />
-        <path d="M44 6 L52 12 L44 18" stroke="#C9CBBF" strokeWidth="1.5" fill="none" />
-        <circle cx="10" cy="12" r="3" fill="#2F6A3F" className="landing-enter" />
+        <path d="M2 12 H50" stroke="var(--pt-line-strong)" strokeWidth="1.5" />
+        <path
+          d="M44 6 L52 12 L44 18"
+          stroke="var(--pt-line-strong)"
+          strokeWidth="1.5"
+          fill="none"
+        />
+        <circle cx="10" cy="12" r="3" fill="var(--pt-brand)" className="landing-enter" />
       </svg>
     </div>
   );

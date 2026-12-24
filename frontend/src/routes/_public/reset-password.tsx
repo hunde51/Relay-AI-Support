@@ -2,7 +2,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
-import { api, getApiErrorMessage } from "@/lib/api/client";
+import { useHydrated } from "@/hooks/use-hydrated";
+import { api, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import {
+  PASSWORD_HINT,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_PLACEHOLDER,
+  PASSWORD_TOO_SHORT,
+} from "@/features/auth/constants";
 
 export const Route = createFileRoute("/_public/reset-password")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -30,6 +38,7 @@ function ResetPasswordPage() {
   const [confirmError, setConfirmError] = useState<string | undefined>();
   const [serverError, setServerError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const hydrated = useHydrated();
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -67,7 +76,7 @@ function ResetPasswordPage() {
     e.preventDefault();
     setServerError(null);
 
-    const pErr = password.length < 12 ? "Password must be at least 12 characters." : undefined;
+    const pErr = password.length < PASSWORD_MIN_LENGTH ? PASSWORD_TOO_SHORT : undefined;
     const cErr = confirmPassword !== password ? "Passwords do not match." : undefined;
     setPasswordError(pErr);
     setConfirmError(cErr);
@@ -78,7 +87,9 @@ function ResetPasswordPage() {
       const res = await api.auth.resetPassword({ token, new_password: password });
       setSuccessMsg(res.message);
     } catch (err) {
-      setServerError(getApiErrorMessage(err, "Failed to update password."));
+      const fieldError = getApiFieldErrors(err).new_password;
+      if (fieldError) setPasswordError(fieldError);
+      else setServerError(getApiErrorMessage(err, "Failed to update password."));
     } finally {
       setSubmitting(false);
     }
@@ -89,36 +100,36 @@ function ResetPasswordPage() {
       title="Choose a new password"
       subtitle="Set a strong password for your RelayAI account."
       footer={
-        <Link to="/login" className="font-medium text-[#9C3D32] hover:underline">
+        <Link to="/login" className="font-medium text-brand hover:underline">
           Back to sign in
         </Link>
       }
     >
       {checking ? (
         <div className="flex flex-col items-center gap-3 py-6 text-center">
-          <Loader2 className="h-6 w-6 animate-spin text-[#9C3D32]" />
-          <p className="text-sm text-[#696969]">Verifying your reset link…</p>
+          <Loader2 className="h-6 w-6 animate-spin text-brand" />
+          <p className="text-sm text-ink-muted">Verifying your reset link…</p>
         </div>
       ) : successMsg ? (
         <div role="status" aria-live="polite" className="space-y-4 text-center">
-          <CheckCircle2 className="mx-auto h-9 w-9 text-[#23865B]" aria-hidden="true" />
-          <p className="text-sm text-[#191919]">{successMsg}</p>
+          <CheckCircle2 className="mx-auto h-9 w-9 text-ok" aria-hidden="true" />
+          <p className="text-sm text-ink">{successMsg}</p>
           <Link
             to="/login"
-            className="inline-flex w-full items-center justify-center rounded-md bg-[#9C3D32] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#843228]"
+            className="inline-flex w-full items-center justify-center rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand hover:bg-brand-hover"
           >
             Sign in with new password
           </Link>
         </div>
       ) : !tokenValid ? (
         <div role="alert" className="space-y-4 text-center">
-          <XCircle className="mx-auto h-9 w-9 text-[#B42318]" aria-hidden="true" />
-          <p className="text-sm text-[#191919]">
+          <XCircle className="mx-auto h-9 w-9 text-danger" aria-hidden="true" />
+          <p className="text-sm text-ink">
             {tokenMessage ?? "This reset link is invalid or has expired."}
           </p>
           <Link
             to="/forgot-password"
-            className="inline-flex w-full items-center justify-center rounded-md border border-[#E6E3DD] bg-[#F7F6F2] px-4 py-2.5 text-sm font-medium text-[#191919] hover:bg-[#EFECE5]"
+            className="inline-flex w-full items-center justify-center rounded-md border border-line bg-page px-4 py-2.5 text-sm font-medium text-ink hover:bg-page-alt"
           >
             Request a new reset link
           </Link>
@@ -130,9 +141,10 @@ function ResetPasswordPage() {
             label="New password"
             value={password}
             onChange={setPassword}
-            placeholder="At least 12 characters"
+            placeholder={PASSWORD_PLACEHOLDER}
             autoComplete="new-password"
-            hint="Use at least 12 characters."
+            hint={PASSWORD_HINT}
+            maxLength={PASSWORD_MAX_LENGTH}
             error={passwordError}
           />
 
@@ -143,13 +155,14 @@ function ResetPasswordPage() {
             onChange={setConfirmPassword}
             placeholder="Re-enter your password"
             autoComplete="new-password"
+            maxLength={PASSWORD_MAX_LENGTH}
             error={confirmError}
           />
 
           {serverError && (
             <div
               role="alert"
-              className="rounded-md border border-[#B42318]/25 bg-[#B42318]/5 px-3 py-2.5 text-xs text-[#B42318]"
+              className="rounded-md border border-danger/25 bg-danger/5 px-3 py-2.5 text-xs text-danger"
             >
               {serverError}
             </div>
@@ -157,8 +170,8 @@ function ResetPasswordPage() {
 
           <button
             type="submit"
-            disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#9C3D32] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2"
+            disabled={submitting || !hydrated}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>{submitting ? "Updating password…" : "Update password"}</span>

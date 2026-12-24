@@ -593,6 +593,7 @@ async def accept_invitation(
         role=role,
         is_active=True,
         password_hash=password_hash,
+        email_verified_at=utc_now(),  # the invitation link reached this address
     )
     db.add(user)
     try:

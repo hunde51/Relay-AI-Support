@@ -94,7 +94,7 @@ export function WorkflowSection() {
       <div className="hidden lg:col-span-5 lg:block">
         <div className="sticky top-28">
           <ol className="relative space-y-1.5" aria-hidden="true">
-            <span className="absolute bottom-5 left-[15px] top-5 w-px bg-rule" />
+            <span className="absolute bottom-5 left-[15px] top-5 w-px bg-line" />
             {STEPS.map((step, i) => {
               const on = i === active;
               const past = i < active;
@@ -105,19 +105,19 @@ export function WorkflowSection() {
                   className={cn(
                     "relative flex items-center gap-4 rounded-lg py-2.5 pl-1 pr-3 transition-colors",
                     reduced ? "" : "duration-200",
-                    on && (person ? "bg-[#F6E9E1]" : "bg-pale/70"),
+                    on && (person ? "bg-human-soft" : "bg-brand-soft"),
                   )}
                 >
                   <span
                     className={cn(
-                      "landing-step-dot relative z-10 flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border-2 bg-ivory",
+                      "landing-step-dot relative z-10 flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full border-2 bg-page",
                       on
                         ? person
-                          ? "border-clay"
-                          : "border-moss"
+                          ? "border-human"
+                          : "border-brand"
                         : past
-                          ? "border-[#9DB8A0]"
-                          : "border-rule",
+                          ? "border-brand-muted"
+                          : "border-line",
                     )}
                   >
                     <span
@@ -125,21 +125,24 @@ export function WorkflowSection() {
                         "h-2 w-2 rounded-full",
                         on
                           ? person
-                            ? "bg-clay"
-                            : "bg-moss"
+                            ? "bg-human"
+                            : "bg-brand"
                           : past
-                            ? "bg-[#9DB8A0]"
+                            ? "bg-brand-muted"
                             : "bg-transparent",
                       )}
                     />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span
-                      className={cn("block text-[15px] font-medium", on ? "text-ink" : "text-mute")}
+                      className={cn(
+                        "block text-[15px] font-medium",
+                        on ? "text-ink" : "text-ink-muted",
+                      )}
                     >
                       {step.title}
                     </span>
-                    <span className="block truncate font-geist-mono text-[11.5px] text-mute/80">
+                    <span className="block truncate font-geist-mono text-[11.5px] text-ink-faint">
                       {step.nodes}
                     </span>
                   </span>
@@ -147,13 +150,13 @@ export function WorkflowSection() {
               );
             })}
           </ol>
-          <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-mute">
+          <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-muted">
             <span className="inline-flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-moss" />
+              <span className="h-2 w-2 rounded-full bg-brand" />
               AI and rules
             </span>
             <span className="inline-flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-clay" />A person is involved
+              <span className="h-2 w-2 rounded-full bg-human" />A person is involved
             </span>
           </div>
         </div>
@@ -169,7 +172,7 @@ export function WorkflowSection() {
             }}
             data-index={i}
             className={cn(
-              "border-t border-rule pt-5 transition-opacity lg:border-t-0 lg:pt-0",
+              "border-t border-line pt-5 transition-opacity lg:border-t-0 lg:pt-0",
               reduced ? "" : "duration-300",
               "lg:opacity-50",
               i === active && "lg:opacity-100",
@@ -177,20 +180,25 @@ export function WorkflowSection() {
           >
             <div className="mb-2 flex items-center gap-2 text-[13px]">
               <span
-                className={cn("font-semibold", step.kind === "person" ? "text-clay" : "text-moss")}
+                className={cn(
+                  "font-semibold",
+                  step.kind === "person" ? "text-human" : "text-brand",
+                )}
               >
                 Step {i + 1}
               </span>
-              <span className="text-mute">· {KIND_LABEL[step.kind]}</span>
+              <span className="text-ink-muted">· {KIND_LABEL[step.kind]}</span>
             </div>
             <h3 className="mb-2 text-[22px] font-semibold leading-tight tracking-[-0.015em] text-ink sm:text-[26px]">
               {step.title}
             </h3>
-            <p className="max-w-xl text-[16px] leading-relaxed text-mute sm:text-[17px]">
+            <p className="max-w-xl text-[16px] leading-relaxed text-ink-muted sm:text-[17px]">
               {step.text}
             </p>
             <p className="mt-3 text-[14px] text-ink/80">{step.detail}</p>
-            <p className="mt-1 font-geist-mono text-[12px] text-mute lg:hidden">{step.nodes}</p>
+            <p className="mt-1 font-geist-mono text-[12px] text-ink-muted lg:hidden">
+              {step.nodes}
+            </p>
           </li>
         ))}
       </ol>

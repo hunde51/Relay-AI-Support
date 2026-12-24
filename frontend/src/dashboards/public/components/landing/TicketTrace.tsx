@@ -166,7 +166,7 @@ export function TicketTrace() {
       <div
         role="tablist"
         aria-label="Example tickets"
-        className="mb-3 flex gap-1 overflow-x-auto rounded-lg border border-night-rule bg-forest-2/80 p-1 [scrollbar-width:none]"
+        className="mb-3 flex gap-1 overflow-x-auto rounded-lg border border-line bg-page-2/80 p-1 [scrollbar-width:none]"
       >
         {SCENARIOS.map((s, i) => (
           <button
@@ -176,8 +176,8 @@ export function TicketTrace() {
             aria-selected={i === scenarioIndex}
             onClick={() => pick(i)}
             className={cn(
-              "min-h-9 flex-none rounded-md px-3 text-[13px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage",
-              i === scenarioIndex ? "bg-charcoal text-ivory" : "text-night-mute hover:text-ivory",
+              "min-h-9 flex-none rounded-md px-3 text-[13px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+              i === scenarioIndex ? "bg-raised-2 text-ink" : "text-ink-muted hover:text-ink",
             )}
           >
             {s.tab}
@@ -185,22 +185,19 @@ export function TicketTrace() {
         ))}
       </div>
 
-      <div className="rounded-xl border border-night-rule bg-forest-2 p-4 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.8)] sm:p-5">
+      <div className="rounded-xl border border-line bg-page-2 p-4 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.8)] sm:p-5">
         {/* Customer message */}
         <div
           key={scenario.id + "-msg"}
-          className="landing-enter mb-4 max-w-[92%] rounded-xl rounded-bl-sm bg-ivory px-3.5 py-2.5 text-ink"
+          className="landing-enter mb-4 max-w-[92%] rounded-xl rounded-bl-sm border border-line bg-raised-2 px-3.5 py-2.5 text-ink"
         >
-          <div className="mb-0.5 text-[12px] text-mute">{scenario.channel}</div>
+          <div className="mb-0.5 text-[12px] text-ink-muted">{scenario.channel}</div>
           <p className="text-[14px] leading-snug">{scenario.customer}</p>
         </div>
 
         {/* Workflow steps */}
         <ol className="relative mb-3 space-y-0.5" aria-label="What RelayAI does with this ticket">
-          <span
-            aria-hidden="true"
-            className="absolute bottom-3 left-[7px] top-3 w-px bg-night-rule"
-          />
+          <span aria-hidden="true" className="absolute bottom-3 left-[7px] top-3 w-px bg-line" />
           {scenario.steps.map((step, i) => {
             const state = phase > i + 1 ? "done" : phase === i + 1 ? "active" : "waiting";
             const human = step.human;
@@ -213,23 +210,23 @@ export function TicketTrace() {
                   aria-hidden="true"
                   className={cn(
                     "landing-step-dot absolute left-0.5 top-[9px] h-[11px] w-[11px] rounded-full border",
-                    state === "waiting" && "border-[#3A443D] bg-forest-2",
+                    state === "waiting" && "border-line-strong bg-page-2",
                     state === "done" &&
-                      (human ? "border-clay bg-clay" : "border-[#3E5A43] bg-[#3E5A43]"),
+                      (human ? "border-human bg-human" : "border-brand-muted bg-brand-muted"),
                     state === "active" &&
                       (human
-                        ? "border-clay-soft bg-clay-soft shadow-[0_0_0_4px_rgba(229,154,114,0.18)]"
-                        : "border-sage bg-sage shadow-[0_0_0_4px_rgba(184,216,176,0.18)]"),
+                        ? "border-human bg-human shadow-[0_0_0_4px_var(--pt-human-soft)]"
+                        : "border-brand bg-brand shadow-[0_0_0_4px_var(--pt-brand-soft)]"),
                   )}
                 />
                 <span
                   className={cn(
                     "transition-colors duration-300",
                     state === "waiting"
-                      ? "text-[#6F7871]"
+                      ? "text-ink-faint"
                       : state === "active"
-                        ? "text-ivory"
-                        : "text-[#C9CEC6]",
+                        ? "text-ink"
+                        : "text-ink/80",
                   )}
                 >
                   {step.label}
@@ -238,7 +235,7 @@ export function TicketTrace() {
                   <span
                     className={cn(
                       "font-geist-mono text-[12px] transition-colors duration-300",
-                      state === "waiting" ? "text-[#4F5852]" : "text-night-mute",
+                      state === "waiting" ? "text-ink-faint/60" : "text-ink-muted",
                     )}
                   >
                     {technical ? step.node : step.detail}
@@ -259,7 +256,7 @@ export function TicketTrace() {
           {scenario.sources.map((s) => (
             <span
               key={s}
-              className="inline-flex items-center gap-1 rounded-md border border-night-rule px-2 py-0.5 text-[12px] text-night-mute"
+              className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-[12px] text-ink-muted"
             >
               <FileText className="h-3 w-3" aria-hidden="true" />
               {s}
@@ -271,37 +268,37 @@ export function TicketTrace() {
         <div
           className={cn(
             "rounded-lg border p-3.5 transition-all duration-300",
-            isHandoff ? "border-[#4A3326] bg-[#1F1814]" : "border-[#3A2E26] bg-[#1C1714]",
+            isHandoff ? "border-human/30 bg-human-soft" : "border-human/30 bg-human-soft",
             done ? "translate-y-0 opacity-100" : "translate-y-1 opacity-30",
           )}
           aria-live="polite"
         >
-          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-clay-soft">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-human">
             <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
             {done ? scenario.result.heading : "Preparing…"}
           </div>
-          <p className="mb-3 text-[14px] leading-relaxed text-[#E6E2DA]">
+          <p className="mb-3 text-[14px] leading-relaxed text-ink">
             {isHandoff ? scenario.result.text : `“${scenario.result.text}”`}
           </p>
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             {isHandoff ? (
               <>
-                <span className="rounded-md bg-clay-soft px-2.5 py-1 font-medium text-forest">
+                <span className="rounded-md bg-human px-2.5 py-1 font-medium text-on-brand">
                   Approve hand-off
                 </span>
-                <span className="rounded-md border border-[#3A443D] px-2.5 py-1 text-[#C9CEC6]">
+                <span className="rounded-md border border-line-strong px-2.5 py-1 text-ink/80">
                   Edit note
                 </span>
               </>
             ) : (
               <>
-                <span className="rounded-md bg-sage px-2.5 py-1 font-medium text-forest">
+                <span className="rounded-md bg-brand px-2.5 py-1 font-medium text-on-brand">
                   Approve and send
                 </span>
-                <span className="rounded-md border border-[#3A443D] px-2.5 py-1 text-[#C9CEC6]">
+                <span className="rounded-md border border-line-strong px-2.5 py-1 text-ink/80">
                   Edit
                 </span>
-                <span className="rounded-md border border-[#3A443D] px-2.5 py-1 text-[#C9CEC6]">
+                <span className="rounded-md border border-line-strong px-2.5 py-1 text-ink/80">
                   Reject
                 </span>
               </>
@@ -311,7 +308,7 @@ export function TicketTrace() {
 
         {/* Footer: event + controls */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-geist-mono text-[12px] text-[#6F7871]">
+          <span className="font-geist-mono text-[12px] text-ink-faint">
             webhook → ai.proposal.created
           </span>
           <div className="flex items-center gap-1.5">
@@ -319,7 +316,7 @@ export function TicketTrace() {
               type="button"
               onClick={() => setTechnical((v) => !v)}
               aria-pressed={technical}
-              className="min-h-9 rounded-md border border-night-rule px-2.5 text-[12px] text-night-mute transition-colors hover:text-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage"
+              className="min-h-9 rounded-md border border-line px-2.5 text-[12px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
             >
               {technical ? "Plain steps" : "Show workflow nodes"}
             </button>
@@ -330,7 +327,7 @@ export function TicketTrace() {
                   done && paused ? (setPhase(0), setPaused(false)) : setPaused((v) => !v)
                 }
                 aria-label={paused ? "Play demonstration" : "Pause demonstration"}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-night-rule text-night-mute transition-colors hover:text-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               >
                 {paused ? (
                   done ? (
@@ -346,7 +343,7 @@ export function TicketTrace() {
           </div>
         </div>
       </div>
-      <p className="mt-2 text-[12px] text-[#6F7871]">
+      <p className="mt-2 text-[12px] text-ink-faint">
         Example tickets. Every AI reply waits for your team&apos;s approval.
       </p>
     </div>

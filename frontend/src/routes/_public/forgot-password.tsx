@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { AuthCardLayout } from "@/features/auth/components/AuthCardLayout";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_public/forgot-password")({
@@ -20,6 +21,7 @@ function ForgotPasswordPage() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const hydrated = useHydrated();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -50,23 +52,23 @@ function ForgotPasswordPage() {
       title="Reset your password"
       subtitle="Enter your work email and we will send a password reset link if an account exists."
       footer={
-        <Link to="/login" className="font-medium text-[#9C3D32] hover:underline">
+        <Link to="/login" className="font-medium text-brand hover:underline">
           Back to sign in
         </Link>
       }
     >
       {confirmation ? (
         <div role="status" aria-live="polite" className="space-y-4 text-center">
-          <CheckCircle2 className="mx-auto h-9 w-9 text-[#23865B]" aria-hidden="true" />
-          <p className="text-sm leading-relaxed text-[#191919]">{confirmation}</p>
-          <p className="text-xs text-[#696969]">
+          <CheckCircle2 className="mx-auto h-9 w-9 text-ok" aria-hidden="true" />
+          <p className="text-sm leading-relaxed text-ink">{confirmation}</p>
+          <p className="text-xs text-ink-muted">
             Reset links expire after 30 minutes and can only be used once.
           </p>
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div className="space-y-1.5">
-            <label htmlFor="forgot-email" className="block text-sm font-medium text-[#191919]">
+            <label htmlFor="forgot-email" className="block text-sm font-medium text-ink">
               Work email
             </label>
             <input
@@ -76,12 +78,13 @@ function ForgotPasswordPage() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="jane@company.com"
               autoComplete="email"
+              maxLength={254}
               aria-invalid={Boolean(emailError)}
               aria-describedby={emailError ? "forgot-email-error" : undefined}
-              className="w-full rounded-md border border-[#D8D4CC] bg-white px-3 py-2 text-sm text-[#191919] placeholder:text-[#8E8A82] focus:border-[#9C3D32] focus:outline-none focus:ring-2 focus:ring-[#9C3D32]/20"
+              className="w-full rounded-md border border-line-strong bg-raised px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
             />
             {emailError && (
-              <p id="forgot-email-error" role="alert" className="text-xs text-[#B42318]">
+              <p id="forgot-email-error" role="alert" className="text-xs text-danger">
                 {emailError}
               </p>
             )}
@@ -90,7 +93,7 @@ function ForgotPasswordPage() {
           {serverError && (
             <div
               role="alert"
-              className="rounded-md border border-[#B42318]/25 bg-[#B42318]/5 px-3 py-2.5 text-xs text-[#B42318]"
+              className="rounded-md border border-danger/25 bg-danger/5 px-3 py-2.5 text-xs text-danger"
             >
               {serverError}
             </div>
@@ -98,8 +101,8 @@ function ForgotPasswordPage() {
 
           <button
             type="submit"
-            disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#9C3D32] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2"
+            disabled={submitting || !hydrated}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>{submitting ? "Sending link…" : "Send reset link"}</span>

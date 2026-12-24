@@ -24,6 +24,7 @@ import { Route as PlatformAdminAuditRouteImport } from './routes/platform-admin/
 import { Route as PlatformAdminApprovalsRouteImport } from './routes/platform-admin/approvals'
 import { Route as PlatformAdminAdminsRouteImport } from './routes/platform-admin/admins'
 import { Route as PlatformAdminAcceptRouteImport } from './routes/platform-admin/accept'
+import { Route as PublicVerifyEmailRouteImport } from './routes/_public/verify-email'
 import { Route as PublicTermsRouteImport } from './routes/_public/terms'
 import { Route as PublicSignupRouteImport } from './routes/_public/signup'
 import { Route as PublicResetPasswordRouteImport } from './routes/_public/reset-password'
@@ -126,6 +127,11 @@ const PlatformAdminAcceptRoute = PlatformAdminAcceptRouteImport.update({
   id: '/accept',
   path: '/accept',
   getParentRoute: () => PlatformAdminRoute,
+} as any)
+const PublicVerifyEmailRoute = PublicVerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => PublicRoute,
 } as any)
 const PublicTermsRoute = PublicTermsRouteImport.update({
   id: '/terms',
@@ -297,6 +303,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/verify-email': typeof PublicVerifyEmailRoute
   '/platform-admin/accept': typeof PlatformAdminAcceptRoute
   '/platform-admin/admins': typeof PlatformAdminAdminsRoute
   '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
@@ -339,6 +346,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof PublicResetPasswordRoute
   '/signup': typeof PublicSignupRoute
   '/terms': typeof PublicTermsRoute
+  '/verify-email': typeof PublicVerifyEmailRoute
   '/platform-admin/accept': typeof PlatformAdminAcceptRoute
   '/platform-admin/admins': typeof PlatformAdminAdminsRoute
   '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
@@ -385,6 +393,7 @@ export interface FileRoutesById {
   '/_public/reset-password': typeof PublicResetPasswordRoute
   '/_public/signup': typeof PublicSignupRoute
   '/_public/terms': typeof PublicTermsRoute
+  '/_public/verify-email': typeof PublicVerifyEmailRoute
   '/platform-admin/accept': typeof PlatformAdminAcceptRoute
   '/platform-admin/admins': typeof PlatformAdminAdminsRoute
   '/platform-admin/approvals': typeof PlatformAdminApprovalsRoute
@@ -432,6 +441,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/verify-email'
     | '/platform-admin/accept'
     | '/platform-admin/admins'
     | '/platform-admin/approvals'
@@ -474,6 +484,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/signup'
     | '/terms'
+    | '/verify-email'
     | '/platform-admin/accept'
     | '/platform-admin/admins'
     | '/platform-admin/approvals'
@@ -519,6 +530,7 @@ export interface FileRouteTypes {
     | '/_public/reset-password'
     | '/_public/signup'
     | '/_public/terms'
+    | '/_public/verify-email'
     | '/platform-admin/accept'
     | '/platform-admin/admins'
     | '/platform-admin/approvals'
@@ -656,6 +668,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/platform-admin/accept'
       preLoaderRoute: typeof PlatformAdminAcceptRouteImport
       parentRoute: typeof PlatformAdminRoute
+    }
+    '/_public/verify-email': {
+      id: '/_public/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof PublicVerifyEmailRouteImport
+      parentRoute: typeof PublicRoute
     }
     '/_public/terms': {
       id: '/_public/terms'
@@ -928,6 +947,7 @@ interface PublicRouteChildren {
   PublicResetPasswordRoute: typeof PublicResetPasswordRoute
   PublicSignupRoute: typeof PublicSignupRoute
   PublicTermsRoute: typeof PublicTermsRoute
+  PublicVerifyEmailRoute: typeof PublicVerifyEmailRoute
   PublicIndexRoute: typeof PublicIndexRoute
 }
 
@@ -942,6 +962,7 @@ const PublicRouteChildren: PublicRouteChildren = {
   PublicResetPasswordRoute: PublicResetPasswordRoute,
   PublicSignupRoute: PublicSignupRoute,
   PublicTermsRoute: PublicTermsRoute,
+  PublicVerifyEmailRoute: PublicVerifyEmailRoute,
   PublicIndexRoute: PublicIndexRoute,
 }
 

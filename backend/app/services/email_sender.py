@@ -4,112 +4,147 @@ from __future__ import annotations
 import logging
 import smtplib
 from email.mime.text import MIMEText
+from html import escape
+
+import httpx
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+RESEND_API_URL = "https://api.resend.com/emails"
+RESEND_TIMEOUT_SECONDS = 10.0
+
+
+def _email_from() -> str:
+    return getattr(settings, "EMAIL_FROM", "") or "noreply@relayai.io"
+
+
+def _send_via_resend(api_key: str, to: str, subject: str, html_body: str) -> bool:
+    """Deliver through Resend's HTTP API. Never logs the body or the key."""
+    try:
+        resp = httpx.post(
+            RESEND_API_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={"from": _email_from(), "to": [to], "subject": subject, "html": html_body},
+            timeout=RESEND_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError as exc:
+        logger.error("Resend request failed: %s", type(exc).__name__)
+        return False
+    if resp.status_code >= 400:
+        # Resend's error body names the problem (unverified domain, test-mode
+        # recipient …) and never echoes the key, so it is safe to log.
+        logger.error("Resend rejected email (HTTP %s): %s", resp.status_code, resp.text[:300])
+        return False
+    logger.info("Email sent via Resend: %s", subject)
+    return True
+
+
+def _send_via_smtp(to: str, subject: str, html_body: str) -> bool:
+    msg = MIMEText(html_body, "html")
+    msg["Subject"] = subject
+    msg["From"] = _email_from()
+    msg["To"] = to
+    smtp_user = getattr(settings, "SMTP_USER", "")
+    try:
+        with smtplib.SMTP(settings.SMTP_HOST, getattr(settings, "SMTP_PORT", 587)) as server:
+            server.starttls()
+            if smtp_user:
+                server.login(smtp_user, getattr(settings, "SMTP_PASSWORD", ""))
+            server.send_message(msg)
+        logger.info("Email sent via SMTP: %s", subject)
+        return True
+    except Exception as e:
+        logger.error("SMTP delivery failed: %s", type(e).__name__)
+        return False
 
 
 def send_email(to: str, subject: str, html_body: str) -> bool:
-    """Send an email via SMTP. Returns True if sent successfully, False otherwise.
+    """Send a transactional email. Returns True on success, False otherwise.
 
-    In development, logs the email instead of sending.
+    Resend when RESEND_API_KEY is set, else SMTP when SMTP_HOST is set, else
+    the email is only logged (development) and True is returned.
     """
-    smtp_host = getattr(settings, "SMTP_HOST", "")
-    smtp_port = getattr(settings, "SMTP_PORT", 587)
-    smtp_user = getattr(settings, "SMTP_USER", "")
-    smtp_password = getattr(settings, "SMTP_PASSWORD", "")
-    email_from = getattr(settings, "EMAIL_FROM", "noreply@relayai.io")
-
-    if not smtp_host:
-        # The body is never logged: invitation and reset emails carry raw
-        # single-use tokens, which must not reach application logs.
-        logger.info(
-            "[DEV EMAIL] To: %s | Subject: %s | Body: <%d chars, not logged>",
-            to,
-            subject,
-            len(html_body),
-        )
-        return True
-
-    msg = MIMEText(html_body, "html")
-    msg["Subject"] = subject
-    msg["From"] = email_from
-    msg["To"] = to
-
-    try:
-        with smtplib.SMTP(smtp_host, smtp_port) as server:
-            server.starttls()
-            if smtp_user:
-                server.login(smtp_user, smtp_password)
-            server.send_message(msg)
-        logger.info("Email sent to %s: %s", to, subject)
-        return True
-    except Exception as e:
-        logger.error("Failed to send email to %s: %s", to, e)
-        return False
+    resend_key = getattr(settings, "RESEND_API_KEY", "")
+    if resend_key:
+        return _send_via_resend(resend_key, to, subject, html_body)
+    if getattr(settings, "SMTP_HOST", ""):
+        return _send_via_smtp(to, subject, html_body)
+    # The body is never logged: invitation, reset and verification emails
+    # carry raw single-use tokens, which must not reach application logs.
+    logger.info(
+        "[DEV EMAIL] To: %s | Subject: %s | Body: <%d chars, not logged>",
+        to,
+        subject,
+        len(html_body),
+    )
+    return True
 
 
 def is_email_configured() -> bool:
-    """Return True when SMTP delivery is configured."""
-    return bool(getattr(settings, "SMTP_HOST", ""))
+    """True when a real delivery provider (Resend or SMTP) is configured."""
+    return bool(getattr(settings, "RESEND_API_KEY", "") or getattr(settings, "SMTP_HOST", ""))
 
 
-def send_password_reset_email(to: str, reset_link: str) -> bool:
-    """Send a password reset email via configured SMTP.
-
-    Never logs the reset token or reset link. Returns False if SMTP is not
-    configured or delivery fails.
-    """
-    smtp_host = getattr(settings, "SMTP_HOST", "")
-    if not smtp_host:
-        return False
-
-    smtp_port = getattr(settings, "SMTP_PORT", 587)
-    smtp_user = getattr(settings, "SMTP_USER", "")
-    smtp_password = getattr(settings, "SMTP_PASSWORD", "")
-    email_from = getattr(settings, "EMAIL_FROM", "noreply@relayai.io")
-
-    subject = "Reset your RelayAI password"
-    html_body = f"""
-<!DOCTYPE html>
+def _action_email(title: str, intro: str, button: str, link: str, footer: str) -> str:
+    return f"""<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #191919;">
-  <div style="border: 1px solid #e6e3dd; border-radius: 10px; padding: 32px; background: #ffffff;">
-    <h1 style="font-size: 20px; margin: 0 0 12px;">Reset your password</h1>
-    <p style="color: #696969; font-size: 14px; line-height: 1.6;">
-      We received a request to reset your RelayAI account password. Use the link below within 30 minutes to choose a new password.
-    </p>
-    <a href="{reset_link}"
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #202522;">
+  <div style="border: 1px solid #e5e5dc; border-radius: 10px; padding: 32px; background: #ffffff;">
+    <h1 style="font-size: 20px; margin: 0 0 12px;">{escape(title)}</h1>
+    <p style="color: #5b625d; font-size: 14px; line-height: 1.6;">{escape(intro)}</p>
+    <a href="{escape(link, quote=True)}"
        style="display: inline-block; margin-top: 16px; padding: 11px 20px;
-              background-color: #9C3D32; color: #fff; text-decoration: none;
+              background-color: #2f6a3f; color: #fff; text-decoration: none;
               border-radius: 6px; font-size: 14px; font-weight: 500;">
-      Reset password
+      {escape(button)}
     </a>
-    <p style="color: #696969; font-size: 12px; margin-top: 24px;">
-      If you did not request a password reset, you can safely ignore this message.
-    </p>
+    <p style="color: #5b625d; font-size: 12px; margin-top: 24px;">{escape(footer)}</p>
   </div>
 </body>
 </html>"""
 
-    msg = MIMEText(html_body, "html")
-    msg["Subject"] = subject
-    msg["From"] = email_from
-    msg["To"] = to
 
-    try:
-        with smtplib.SMTP(smtp_host, smtp_port) as server:
-            server.starttls()
-            if smtp_user:
-                server.login(smtp_user, smtp_password)
-            server.send_message(msg)
-        logger.info("Password reset email dispatched")
-        return True
-    except Exception:
-        logger.error("Failed to dispatch password reset email")
+def send_password_reset_email(to: str, reset_link: str) -> bool:
+    """Send a password reset email. Never logs the reset token or link.
+
+    Returns False when no delivery provider is configured or delivery fails.
+    """
+    if not is_email_configured():
         return False
+    return send_email(to, "Reset your RelayAI password", _action_email(
+        "Reset your password",
+        "We received a request to reset your RelayAI account password. "
+        "Use the link below within 30 minutes to choose a new password.",
+        "Reset password",
+        reset_link,
+        "If you did not request a password reset, you can safely ignore this message.",
+    ))
+
+
+def send_verification_email(to: str, name: str, code: str, ttl_minutes: int = 15) -> bool:
+    """Send the 6-digit email-verification code (signup and resend)."""
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #202522;">
+  <div style="border: 1px solid #e5e5dc; border-radius: 10px; padding: 32px; background: #ffffff;">
+    <h1 style="font-size: 20px; margin: 0 0 12px;">Confirm your email address</h1>
+    <p style="color: #5b625d; font-size: 14px; line-height: 1.6;">
+      Hi {escape(name)}, enter this code in RelayAI to finish creating your account.
+    </p>
+    <p style="margin: 24px 0; font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 32px;
+              font-weight: 600; letter-spacing: 8px; color: #202522; background: #f5f5ef;
+              border: 1px solid #e5e5dc; border-radius: 8px; padding: 14px 0; text-align: center;">{escape(code)}</p>
+    <p style="color: #5b625d; font-size: 12px; line-height: 1.6;">
+      The code expires in {int(ttl_minutes)} minutes. Never share it with anyone; RelayAI will never ask you for it.
+      If you did not sign up for RelayAI, you can ignore this message.
+    </p>
+  </div>
+</body>
+</html>"""
+    return send_email(to, f"{code} is your RelayAI verification code", html_body)
 
 
 def send_invitation_email(
@@ -122,7 +157,7 @@ def send_invitation_email(
 ) -> bool:
     """Send an invitation email with an acceptance link."""
     if base_url is None:
-        base_url = getattr(settings, "APP_BASE_URL", "http://localhost:8000")
+        base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173")
     accept_link = f"{base_url.rstrip('/')}/accept-invite?token={plain_token}"
 
     subject = f"You've been invited to join {org_name} on RelayAI"

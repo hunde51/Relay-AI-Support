@@ -58,27 +58,27 @@ export function KnowledgeDemo() {
   return (
     <div
       ref={ref}
-      className="overflow-hidden rounded-xl border border-rule bg-paper shadow-[0_24px_60px_-40px_rgba(16,21,18,0.35)]"
+      className="overflow-hidden rounded-xl border border-line bg-raised shadow-[0_24px_60px_-40px_rgb(0_0_0/0.35)]"
     >
-      <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <span className="text-[14px] font-medium text-ink">Knowledge</span>
-        <span className="text-[12px] text-mute">Acme Inc · production</span>
+        <span className="text-[12px] text-ink-muted">Acme Inc · production</span>
       </div>
 
-      <ul className="divide-y divide-rule">
+      <ul className="divide-y divide-line">
         {DOCS.map((d) => {
           const ready = !d.processing || stage >= 1;
           return (
             <li key={d.name} className="flex items-center gap-3 px-4 py-2.5">
-              <FileText className="h-4 w-4 flex-none text-mute" aria-hidden="true" />
+              <FileText className="h-4 w-4 flex-none text-ink-muted" aria-hidden="true" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] text-ink">{d.name}</span>
-                <span className="block text-[12px] text-mute">{d.meta}</span>
+                <span className="block text-[12px] text-ink-muted">{d.meta}</span>
               </span>
               <span
                 className={cn(
                   "inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[12px] transition-colors duration-200",
-                  ready ? "bg-pale text-moss" : "bg-[#F1EDE4] text-mute",
+                  ready ? "bg-brand-soft text-brand" : "bg-page-alt text-ink-muted",
                 )}
               >
                 {ready ? (
@@ -96,9 +96,9 @@ export function KnowledgeDemo() {
         })}
       </ul>
 
-      <div className="border-t border-rule bg-ivory/60 p-4">
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-rule bg-paper px-3 py-2 text-[14px] text-ink">
-          <Search className="h-4 w-4 flex-none text-mute" aria-hidden="true" />
+      <div className="border-t border-line bg-page-alt p-4">
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-line bg-raised px-3 py-2 text-[14px] text-ink">
+          <Search className="h-4 w-4 flex-none text-ink-muted" aria-hidden="true" />
           <span className="truncate">change billing email after invoice was sent</span>
         </div>
         <ul className="space-y-2">
@@ -106,19 +106,19 @@ export function KnowledgeDemo() {
             <li
               key={r.doc}
               className={cn(
-                "rounded-lg border border-rule bg-paper p-3 transition-all duration-300",
+                "rounded-lg border border-line bg-raised p-3 transition-all duration-300",
                 stage >= 2 ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0",
               )}
               style={{ transitionDelay: reduced ? "0ms" : `${i * 60}ms` }}
             >
               <div className="mb-1 flex items-center justify-between gap-3 text-[12px]">
-                <span className="truncate text-moss">
+                <span className="truncate text-brand">
                   {r.doc} · {r.where}
                 </span>
-                <span className="flex flex-none items-center gap-2 text-mute">
-                  <span className="hidden h-1 w-14 overflow-hidden rounded-full bg-rule xs:block">
+                <span className="flex flex-none items-center gap-2 text-ink-muted">
+                  <span className="hidden h-1 w-14 overflow-hidden rounded-full bg-line xs:block">
                     <span
-                      className="block h-full rounded-full bg-moss"
+                      className="block h-full rounded-full bg-brand"
                       style={{ width: `${Math.round(r.score * 100)}%` }}
                     />
                   </span>

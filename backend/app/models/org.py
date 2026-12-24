@@ -86,6 +86,9 @@ class UserORM(TimestampMixin, Base):
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     # JWT security version — incremented to invalidate outstanding tokens
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False, server_default="0")
+    # When the user proved they own ``email`` (verification link, invitation
+    # link or password-reset link). NULL = not proven yet.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     organization: Mapped["OrganizationORM"] = relationship(back_populates="users", foreign_keys=[organization_id])
 

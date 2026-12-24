@@ -64,27 +64,25 @@ export function HeroApiDemo() {
         code={HERO_REQUEST_CODE}
       />
 
-      <div className="rounded-lg border border-[#E6E3DD] bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E3DD] pb-3">
+      <div className="rounded-lg border border-line bg-raised p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex items-center gap-2 text-xs font-mono">
-            <span className="rounded bg-[#EFECE5] px-2 py-0.5 font-medium text-[#191919]">
-              POST
-            </span>
-            <span className="text-[#191919]">/v1/tickets</span>
+            <span className="rounded bg-page-alt px-2 py-0.5 font-medium text-ink">POST</span>
+            <span className="text-ink">/v1/tickets</span>
           </div>
 
           <div className="flex items-center gap-2">
             <span
               className={`h-2 w-2 rounded-full transition-colors duration-300 ${
-                phase >= 1 ? "bg-[#9C3D32]" : "bg-[#D8D4CC]"
+                phase >= 1 ? "bg-brand" : "bg-line-strong"
               }`}
               aria-hidden="true"
             />
             <span
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium transition-opacity duration-300 ${
                 phase >= 3
-                  ? "opacity-100 border-[#23865B]/30 bg-[#23865B]/10 text-[#23865B]"
-                  : "opacity-50 border-[#E6E3DD] bg-[#F7F6F2] text-[#696969]"
+                  ? "opacity-100 border-ok/30 bg-ok/10 text-ok"
+                  : "opacity-50 border-line bg-page text-ink-muted"
               }`}
             >
               {phase >= 3 ? "201 CREATED" : phase >= 1 ? "ROUTING..." : "READY"}
@@ -93,9 +91,9 @@ export function HeroApiDemo() {
         </div>
 
         <div className="mt-3">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[#696969]">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-ink-muted">
             <span>Response</span>
-            <span className="font-mono normal-case text-[#696969]">TicketResponse</span>
+            <span className="font-mono normal-case text-ink-muted">TicketResponse</span>
           </div>
           <pre
             className={`overflow-x-auto rounded-md bg-[#171717] p-3 font-mono text-xs leading-relaxed text-[#EAE7E0] transition-opacity duration-300 ${

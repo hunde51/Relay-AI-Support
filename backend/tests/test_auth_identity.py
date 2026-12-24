@@ -71,9 +71,9 @@ def test_validate_email_returns_normalized():
 
 def test_password_minimum_length():
     with pytest.raises(IdentityValidationError) as exc:
-        validate_password("a" * 11)
+        validate_password("a" * 7)
     assert exc.value.code == "invalid_password"
-    assert validate_password("a" * 12) == "a" * 12
+    assert validate_password("a" * 8) == "a" * 8
 
 
 def test_password_maximum_bytes_counts_utf8_bytes_not_characters():
@@ -105,7 +105,7 @@ def test_signup_invalid_email_returns_422_envelope(client):
     assert set(detail) == {"code", "message", "field_errors", "request_id"}
 
 
-@pytest.mark.parametrize("pw", ["short-pass1", "a" * 73, "é" * 37])
+@pytest.mark.parametrize("pw", ["short-1", "a" * 73, "é" * 37])
 def test_signup_invalid_password_returns_422(client, pw):
     resp = _signup(client, "Weak Co", "weak@weak.io", password=pw)
     assert resp.status_code == 422
@@ -187,7 +187,7 @@ def test_accept_invite_normalizes_and_creates_user(client, session_factory, monk
 # ── Same password policy everywhere ──────────────────────────────────────────
 
 def test_password_rules_identical_across_signup_invitation_and_reset(client, monkeypatch):
-    weak = "elevenchars"  # 11 characters
+    weak = "sevench"  # 7 characters
     admin = _signup(client, "Policy Org", "boss@policy.io")
     _, token = _invite(client, monkeypatch, _headers(admin), "member@policy.io")
 

@@ -17,9 +17,10 @@ from email_validator import validate_email as _check_email_syntax
 
 # bcrypt hashes at most 72 bytes of input and the installed bcrypt 4.x
 # silently truncates anything longer. Reject instead of truncating.
-PASSWORD_MIN_LENGTH = 12
+PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_BYTES = 72
 EMAIL_MAX_LENGTH = 254
+PERSON_NAME_MAX_LENGTH = 100
 
 
 class IdentityValidationError(ValueError):
@@ -72,6 +73,18 @@ def validate_password(raw: str | None) -> str:
             f"Password must be at most {PASSWORD_MAX_BYTES} bytes.",
         )
     return raw
+
+
+def validate_person_name(raw: str | None) -> str:
+    """Collapse whitespace and require 1..PERSON_NAME_MAX_LENGTH characters."""
+    name = " ".join(unicodedata.normalize("NFKC", raw or "").split())
+    if not name:
+        raise IdentityValidationError("invalid_name", "Your name is required.")
+    if len(name) > PERSON_NAME_MAX_LENGTH:
+        raise IdentityValidationError(
+            "invalid_name", f"Name must be at most {PERSON_NAME_MAX_LENGTH} characters."
+        )
+    return name
 
 
 def password_exceeds_bcrypt_limit(raw: str | None) -> bool:

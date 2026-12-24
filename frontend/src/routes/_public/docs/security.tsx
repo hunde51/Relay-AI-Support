@@ -18,40 +18,39 @@ export const Route = createFileRoute("/_public/docs/security")({
 function SecurityDocsPage() {
   return (
     <div className="space-y-8">
-      <header className="space-y-3 border-b border-[#E6E3DD] pb-6">
-        <div className="font-mono text-xs font-medium uppercase tracking-wider text-[#9C3D32]">
+      <header className="space-y-3 border-b border-line pb-6">
+        <div className="font-mono text-xs font-medium uppercase tracking-wider text-brand">
           Reference
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">Security</h1>
-        <p className="text-base leading-relaxed text-[#696969]">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">Security</h1>
+        <p className="text-base leading-relaxed text-ink-muted">
           Overview of the authentication, isolation, and verification controls implemented in
           RelayAI today.
         </p>
       </header>
 
       <section id="credential-handling" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">API key &amp; password storage</h2>
-        <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">API key &amp; password storage</h2>
+        <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
-            <strong className="text-[#191919]">API keys:</strong> Full secrets are returned once
-            upon creation or rotation and stored in the database as SHA-256 digests alongside an
+            <strong className="text-ink">API keys:</strong> Full secrets are returned once upon
+            creation or rotation and stored in the database as SHA-256 digests alongside an
             8-character prefix.
           </li>
           <li>
-            <strong className="text-[#191919]">User passwords:</strong> Hashed with bcrypt via
-            passlib before persistence.
+            <strong className="text-ink">User passwords:</strong> Hashed with bcrypt via passlib
+            before persistence.
           </li>
           <li>
-            <strong className="text-[#191919]">Password reset tokens:</strong> High-entropy tokens
-            are stored as SHA-256 hashes, expire in 30 minutes, and are invalidated after a single
-            use.
+            <strong className="text-ink">Password reset tokens:</strong> High-entropy tokens are
+            stored as SHA-256 hashes, expire in 30 minutes, and are invalidated after a single use.
           </li>
         </ul>
       </section>
 
       <section id="tenant-isolation" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Company-level data isolation</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Company-level data isolation</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           External <code className="font-mono text-xs">/v1/*</code> routes resolve the active{" "}
           <code className="font-mono text-xs">organization_id</code> exclusively from the verified{" "}
           <code className="font-mono text-xs">X-API-Key</code> record—never from request body
@@ -63,8 +62,8 @@ function SecurityDocsPage() {
       </section>
 
       <section id="webhook-signatures" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Webhooks</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Webhooks</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Register endpoints in Settings → Webhooks (portal only; the{" "}
           <code className="font-mono text-xs">webhooks:*</code> API scopes are reserved). URLs must
           use <code className="font-mono text-xs">https</code>, carry no user name or password, and
@@ -73,8 +72,8 @@ function SecurityDocsPage() {
           not followed. Each endpoint receives production events, test-key events, or both.
         </p>
 
-        <h3 className="text-base font-semibold text-[#191919]">Events</h3>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h3 className="text-base font-semibold text-ink">Events</h3>
+        <p className="text-sm leading-relaxed text-ink-muted">
           <code className="font-mono text-xs">ticket.created</code>,{" "}
           <code className="font-mono text-xs">ticket.updated</code> (every change),{" "}
           <code className="font-mono text-xs">ticket.resolved</code>,{" "}
@@ -85,7 +84,7 @@ function SecurityDocsPage() {
           next to <code className="font-mono text-xs">ticket.updated</code>. The Test button sends{" "}
           <code className="font-mono text-xs">webhook.test</code>.
         </p>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           <code className="font-mono text-xs">ai.proposal.created</code> is sent when the AI
           suggests an action, or a person edits one, and{" "}
           <code className="font-mono text-xs">ai.proposal.executed</code> when it was carried out.
@@ -113,13 +112,13 @@ function SecurityDocsPage() {
   "event": "ticket.updated", "ticket_id": "…", "status": "open"  // legacy keys
 }`}
         />
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <p className="text-sm leading-relaxed text-ink-muted">
           Payloads never contain message bodies or customer names and emails; fetch details through
           the API when you need them.
         </p>
 
-        <h3 className="text-base font-semibold text-[#191919]">Headers and signature</h3>
-        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
+        <h3 className="text-base font-semibold text-ink">Headers and signature</h3>
+        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
             <code className="font-mono text-xs">X-RelayAI-Event</code>,{" "}
             <code className="font-mono text-xs">X-RelayAI-Event-Id</code>,{" "}
@@ -164,8 +163,8 @@ def verify(secret: str, raw_body: bytes, header: str) -> bool:
 # Then drop events whose X-RelayAI-Event-Id you have already processed.`}
         />
 
-        <h3 className="text-base font-semibold text-[#191919]">Delivery and retries</h3>
-        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[#696969]">
+        <h3 className="text-base font-semibold text-ink">Delivery and retries</h3>
+        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
             At-least-once: the same event can arrive more than once. Deduplicate on{" "}
             <code className="font-mono text-xs">X-RelayAI-Event-Id</code>.
@@ -189,8 +188,8 @@ def verify(secret: str, raw_body: bytes, header: str) -> bool:
       </section>
 
       <section id="client-guidance" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Keeping secrets off public clients</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Keeping secrets off public clients</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Never ship <code className="font-mono text-xs">relayai_live_…</code> or{" "}
           <code className="font-mono text-xs">relayai_test_…</code> API keys inside browser bundles,
           mobile binaries, or public repositories. Route requests from your frontend to your own

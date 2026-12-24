@@ -122,21 +122,21 @@ export function DeveloperSection() {
             ],
           ].map(([title, text], i) => (
             <li key={title} className="grid grid-cols-[28px_minmax(0,1fr)] gap-3">
-              <span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full border border-night-rule text-[13px] text-sage">
+              <span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full border border-line text-[13px] text-brand">
                 {i + 1}
               </span>
               <div>
-                <h3 className="text-[18px] font-medium text-ivory">{title}</h3>
-                <p className="mt-1 text-[15px] leading-relaxed text-night-mute">{text}</p>
+                <h3 className="text-[18px] font-medium text-ink">{title}</h3>
+                <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{text}</p>
               </div>
             </li>
           ))}
         </ol>
-        <ul className="mt-8 space-y-2.5 border-t border-night-rule pt-6 text-[14px] text-[#C9CEC6]">
+        <ul className="mt-8 space-y-2.5 border-t border-line pt-6 text-[14px] text-ink/80">
           {FACTS.map((f) => (
             <li key={f} className="flex gap-2.5">
               <span
-                className="mt-[9px] h-1.5 w-1.5 flex-none rounded-full bg-sage"
+                className="mt-[9px] h-1.5 w-1.5 flex-none rounded-full bg-brand"
                 aria-hidden="true"
               />
               {f}
@@ -146,14 +146,14 @@ export function DeveloperSection() {
         <div className="mt-8 flex flex-wrap gap-3">
           <Link
             to="/docs/quickstart"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sage px-4 text-[15px] font-medium text-forest transition-colors duration-150 hover:bg-[#C9E3C2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage focus-visible:ring-offset-2 focus-visible:ring-offset-forest"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-brand px-4 text-[15px] font-medium text-on-brand transition-colors duration-150 hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-page"
           >
             Read the quickstart
             <ArrowRight className="h-4 w-4" />
           </Link>
           <Link
             to="/docs/api-reference"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-night-rule px-4 text-[15px] text-ivory transition-colors duration-150 hover:border-[#3E4842] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage"
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line px-4 text-[15px] text-ink transition-colors duration-150 hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
           >
             API reference
           </Link>
@@ -165,7 +165,7 @@ export function DeveloperSection() {
           <div
             role="tablist"
             aria-label="Language"
-            className="mb-2 inline-flex rounded-lg border border-night-rule p-1"
+            className="mb-2 inline-flex rounded-lg border border-line p-1"
           >
             {LANGS.map((l) => (
               <button
@@ -175,8 +175,8 @@ export function DeveloperSection() {
                 aria-selected={lang === l.id}
                 onClick={() => setLang(l.id)}
                 className={cn(
-                  "min-h-9 rounded-md px-3 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage",
-                  lang === l.id ? "bg-charcoal text-ivory" : "text-night-mute hover:text-ivory",
+                  "min-h-9 rounded-md px-3 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                  lang === l.id ? "bg-raised-2 text-ink" : "text-ink-muted hover:text-ink",
                 )}
               >
                 {l.label}

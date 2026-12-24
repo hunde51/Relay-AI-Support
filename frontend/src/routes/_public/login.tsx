@@ -2,8 +2,10 @@ import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
+import { PASSWORD_MAX_LENGTH } from "@/features/auth/constants";
 
 export const Route = createFileRoute("/_public/login")({
   head: () => ({
@@ -25,6 +27,7 @@ function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [serverError, setServerError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const hydrated = useHydrated();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -61,7 +64,7 @@ function LoginPage() {
       footer={
         <>
           Don&apos;t have an account?{" "}
-          <Link to="/signup" className="font-medium text-[#9C3D32] hover:underline">
+          <Link to="/signup" className="font-medium text-brand hover:underline">
             Create an account
           </Link>
         </>
@@ -69,7 +72,7 @@ function LoginPage() {
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div className="space-y-1.5">
-          <label htmlFor="login-email" className="block text-sm font-medium text-[#191919]">
+          <label htmlFor="login-email" className="block text-sm font-medium text-ink">
             Work email
           </label>
           <input
@@ -79,12 +82,13 @@ function LoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="jane@company.com"
             autoComplete="email"
+            maxLength={254}
             aria-invalid={Boolean(emailError)}
             aria-describedby={emailError ? "login-email-error" : undefined}
-            className="w-full rounded-md border border-[#D8D4CC] bg-white px-3 py-2 text-sm text-[#191919] placeholder:text-[#8E8A82] focus:border-[#9C3D32] focus:outline-none focus:ring-2 focus:ring-[#9C3D32]/20"
+            className="w-full rounded-md border border-line-strong bg-raised px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
           />
           {emailError && (
-            <p id="login-email-error" role="alert" className="text-xs text-[#B42318]">
+            <p id="login-email-error" role="alert" className="text-xs text-danger">
               {emailError}
             </p>
           )}
@@ -98,12 +102,13 @@ function LoginPage() {
             onChange={setPassword}
             placeholder="Enter your password"
             autoComplete="current-password"
+            maxLength={PASSWORD_MAX_LENGTH}
             error={passwordError}
           />
           <div className="flex justify-end">
             <Link
               to="/forgot-password"
-              className="text-xs font-medium text-[#696969] hover:text-[#9C3D32] hover:underline"
+              className="text-xs font-medium text-ink-muted hover:text-brand hover:underline"
             >
               Forgot password?
             </Link>
@@ -113,7 +118,7 @@ function LoginPage() {
         {serverError && (
           <div
             role="alert"
-            className="rounded-md border border-[#B42318]/25 bg-[#B42318]/5 px-3 py-2.5 text-xs text-[#B42318]"
+            className="rounded-md border border-danger/25 bg-danger/5 px-3 py-2.5 text-xs text-danger"
           >
             {serverError}
           </div>
@@ -121,8 +126,8 @@ function LoginPage() {
 
         <button
           type="submit"
-          disabled={submitting}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#9C3D32] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2"
+          disabled={submitting || !hydrated}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
         >
           {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
           <span>{submitting ? "Signing in…" : "Sign in"}</span>

@@ -1,8 +1,23 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Loader2 } from "lucide-react";
-import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
-import { api, getApiErrorMessage } from "@/lib/api/client";
+import {
+  AuthCardLayout,
+  PasswordField,
+  TextField,
+} from "@/features/auth/components/AuthCardLayout";
+import {
+  EMAIL_MAX_LENGTH,
+  NAME_MAX_LENGTH,
+  ORG_NAME_MAX_LENGTH,
+  PASSWORD_HINT,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_PLACEHOLDER,
+  PASSWORD_TOO_SHORT,
+} from "@/features/auth/constants";
+import { useHydrated } from "@/hooks/use-hydrated";
+import { api, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/_public/signup")({
@@ -25,9 +40,18 @@ type FieldErrors = {
   password?: string;
 };
 
+/** API request field → form field. */
+const SERVER_FIELDS: Record<string, keyof FieldErrors> = {
+  admin_name: "fullName",
+  admin_email: "email",
+  org_name: "companyName",
+  password: "password",
+};
+
 function SignupPage() {
   const navigate = useNavigate();
   const auth = useAuth();
+  const hydrated = useHydrated();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -39,19 +63,33 @@ function SignupPage() {
 
   const validate = (): FieldErrors => {
     const next: FieldErrors = {};
-    if (!fullName.trim()) next.fullName = "Enter your full name.";
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    const name = fullName.trim();
+    if (!name) next.fullName = "Enter your full name.";
+    else if (name.length > NAME_MAX_LENGTH) {
+      next.fullName = `Name must be at most ${NAME_MAX_LENGTH} characters.`;
+    }
+    const mail = email.trim();
+    if (!mail || mail.length > EMAIL_MAX_LENGTH || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
       next.email = "Enter a valid work email address.";
     }
-    if (!companyName.trim()) next.companyName = "Enter your company name.";
-    if (password.length < 12) {
-      next.password = "Password must be at least 12 characters.";
+    const company = companyName.trim();
+    if (!company) next.companyName = "Enter your company name.";
+    else if (company.length > ORG_NAME_MAX_LENGTH) {
+      next.companyName = `Company name must be at most ${ORG_NAME_MAX_LENGTH} characters.`;
     }
+    if (password.length < PASSWORD_MIN_LENGTH) next.password = PASSWORD_TOO_SHORT;
     return next;
+  };
+
+  /** Editing a field clears its error, so stale messages never linger. */
+  const edit = (field: keyof FieldErrors, set: (v: string) => void) => (value: string) => {
+    set(value);
+    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setServerError(null);
     const nextErrors = validate();
     setErrors(nextErrors);
@@ -72,9 +110,18 @@ function SignupPage() {
         organizationId: res.organization_id,
         role: res.role ?? "admin",
       });
-      navigate({ to: "/dashboard" });
+      navigate({ to: res.email_verification_required ? "/verify-email" : "/dashboard" });
     } catch (err) {
-      setServerError(getApiErrorMessage(err, "Unable to create your account."));
+      const fieldErrors: FieldErrors = {};
+      for (const [key, message] of Object.entries(getApiFieldErrors(err))) {
+        const field = SERVER_FIELDS[key];
+        if (field) fieldErrors[field] = message;
+      }
+      if (Object.keys(fieldErrors).length > 0) {
+        setErrors(fieldErrors);
+      } else {
+        setServerError(getApiErrorMessage(err, "Unable to create your account."));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -87,94 +134,63 @@ function SignupPage() {
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/login" className="font-medium text-[#9C3D32] hover:underline">
+          <Link to="/login" className="font-medium text-brand hover:underline">
             Sign in
           </Link>
         </>
       }
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div className="space-y-1.5">
-          <label htmlFor="signup-name" className="block text-sm font-medium text-[#191919]">
-            Full name
-          </label>
-          <input
-            id="signup-name"
-            type="text"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            placeholder="Jane Smith"
-            autoComplete="name"
-            aria-invalid={Boolean(errors.fullName)}
-            aria-describedby={errors.fullName ? "signup-name-error" : undefined}
-            className="w-full rounded-md border border-[#D8D4CC] bg-white px-3 py-2 text-sm text-[#191919] placeholder:text-[#8E8A82] focus:border-[#9C3D32] focus:outline-none focus:ring-2 focus:ring-[#9C3D32]/20"
-          />
-          {errors.fullName && (
-            <p id="signup-name-error" role="alert" className="text-xs text-[#B42318]">
-              {errors.fullName}
-            </p>
-          )}
-        </div>
+        <TextField
+          id="signup-name"
+          label="Full name"
+          value={fullName}
+          onChange={edit("fullName", setFullName)}
+          placeholder="Jane Smith"
+          autoComplete="name"
+          maxLength={NAME_MAX_LENGTH}
+          error={errors.fullName}
+        />
 
-        <div className="space-y-1.5">
-          <label htmlFor="signup-email" className="block text-sm font-medium text-[#191919]">
-            Work email
-          </label>
-          <input
-            id="signup-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="jane@company.com"
-            autoComplete="email"
-            aria-invalid={Boolean(errors.email)}
-            aria-describedby={errors.email ? "signup-email-error" : undefined}
-            className="w-full rounded-md border border-[#D8D4CC] bg-white px-3 py-2 text-sm text-[#191919] placeholder:text-[#8E8A82] focus:border-[#9C3D32] focus:outline-none focus:ring-2 focus:ring-[#9C3D32]/20"
-          />
-          {errors.email && (
-            <p id="signup-email-error" role="alert" className="text-xs text-[#B42318]">
-              {errors.email}
-            </p>
-          )}
-        </div>
+        <TextField
+          id="signup-email"
+          label="Work email"
+          type="email"
+          value={email}
+          onChange={edit("email", setEmail)}
+          placeholder="jane@company.com"
+          autoComplete="email"
+          maxLength={EMAIL_MAX_LENGTH}
+          error={errors.email}
+        />
 
-        <div className="space-y-1.5">
-          <label htmlFor="signup-company" className="block text-sm font-medium text-[#191919]">
-            Company name
-          </label>
-          <input
-            id="signup-company"
-            type="text"
-            value={companyName}
-            onChange={(e) => setCompanyName(e.target.value)}
-            placeholder="Acme Inc."
-            autoComplete="organization"
-            aria-invalid={Boolean(errors.companyName)}
-            aria-describedby={errors.companyName ? "signup-company-error" : undefined}
-            className="w-full rounded-md border border-[#D8D4CC] bg-white px-3 py-2 text-sm text-[#191919] placeholder:text-[#8E8A82] focus:border-[#9C3D32] focus:outline-none focus:ring-2 focus:ring-[#9C3D32]/20"
-          />
-          {errors.companyName && (
-            <p id="signup-company-error" role="alert" className="text-xs text-[#B42318]">
-              {errors.companyName}
-            </p>
-          )}
-        </div>
+        <TextField
+          id="signup-company"
+          label="Company name"
+          value={companyName}
+          onChange={edit("companyName", setCompanyName)}
+          placeholder="Acme Inc."
+          autoComplete="organization"
+          maxLength={ORG_NAME_MAX_LENGTH}
+          error={errors.companyName}
+        />
 
         <PasswordField
           id="signup-password"
           label="Password"
           value={password}
-          onChange={setPassword}
-          placeholder="At least 12 characters"
+          onChange={edit("password", setPassword)}
+          placeholder={PASSWORD_PLACEHOLDER}
           autoComplete="new-password"
-          hint="Use at least 12 characters."
+          hint={PASSWORD_HINT}
+          maxLength={PASSWORD_MAX_LENGTH}
           error={errors.password}
         />
 
         {serverError && (
           <div
             role="alert"
-            className="rounded-md border border-[#B42318]/25 bg-[#B42318]/5 px-3 py-2.5 text-xs text-[#B42318]"
+            className="rounded-md border border-danger/25 bg-danger/5 px-3 py-2.5 text-xs text-danger"
           >
             {serverError}
           </div>
@@ -182,21 +198,21 @@ function SignupPage() {
 
         <button
           type="submit"
-          disabled={submitting}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#9C3D32] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#843228] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] focus-visible:ring-offset-2"
+          disabled={submitting || !hydrated}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
         >
           {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
           <span>{submitting ? "Creating account…" : "Create account"}</span>
           {!submitting && <ArrowRight className="h-4 w-4" />}
         </button>
 
-        <p className="text-center text-xs leading-relaxed text-[#696969]">
+        <p className="text-center text-xs leading-relaxed text-ink-muted">
           By creating an account, you agree to our{" "}
-          <Link to="/terms" className="text-[#191919] underline hover:text-[#9C3D32]">
+          <Link to="/terms" className="text-ink underline hover:text-brand">
             Terms of Service
           </Link>{" "}
           and{" "}
-          <Link to="/privacy" className="text-[#191919] underline hover:text-[#9C3D32]">
+          <Link to="/privacy" className="text-ink underline hover:text-brand">
             Privacy Policy
           </Link>
           .

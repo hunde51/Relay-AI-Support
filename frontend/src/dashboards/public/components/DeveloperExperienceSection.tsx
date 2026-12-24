@@ -98,7 +98,7 @@ export function DeveloperExperienceSection() {
           <div
             role="tablist"
             aria-label="API code examples by language"
-            className="inline-flex rounded-lg border border-[#E6E3DD] bg-white p-1"
+            className="inline-flex rounded-lg border border-line bg-raised p-1"
           >
             {(Object.keys(EXAMPLES) as LangTab[]).map((key) => {
               const selected = tab === key;
@@ -109,8 +109,8 @@ export function DeveloperExperienceSection() {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setTab(key)}
-                  className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] ${
-                    selected ? "bg-[#191919] text-white" : "text-[#696969] hover:text-[#191919]"
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                    selected ? "bg-ink text-page" : "text-ink-muted hover:text-ink"
                   }`}
                 >
                   {EXAMPLES[key].label}
@@ -140,7 +140,7 @@ export function DeveloperExperienceSection() {
       <div>
         <Link
           to="/docs/api-reference"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[#9C3D32] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9C3D32] rounded"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded"
         >
           Explore API documentation
           <ArrowRight className="h-4 w-4" />

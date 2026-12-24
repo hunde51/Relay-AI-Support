@@ -6,24 +6,29 @@
 
 @custom-variant xs (@media (width >= 420px));
 
-/* RelayAI public brand (landing page). Green = the AI's work, clay = a person is involved. */
-@theme {
-  --color-forest: #101512;
-  --color-forest-2: #161C18;
-  --color-charcoal: #292F2B;
-  --color-night-rule: #2A312C;
-  --color-night-mute: #9AA39C;
-  --color-ivory: #F5F5EF;
-  --color-paper: #FFFFFB;
-  --color-ink: #202522;
-  --color-mute: #5E655F;
-  --color-rule: #E5E5DC;
-  --color-sage: #B8D8B0;
-  --color-pale: #D9E8D5;
-  --color-moss: #2F6A3F;
-  --color-moss-dark: #24532F;
-  --color-clay: #B4532A;
-  --color-clay-soft: #E59A72;
+/* RelayAI public site: semantic colour tokens. Each utility (bg-page, text-ink, border-line,
+   bg-brand …) reads a --pt-* variable that the active theme sets on .public-theme below.
+   Green (brand) = the AI's work, clay (human) = a person is involved. */
+@theme inline {
+  --color-page: var(--pt-page);
+  --color-page-alt: var(--pt-page-alt);
+  --color-raised: var(--pt-raised);
+  --color-raised-2: var(--pt-raised-2);
+  --color-ink: var(--pt-ink);
+  --color-ink-muted: var(--pt-ink-muted);
+  --color-ink-faint: var(--pt-ink-faint);
+  --color-line: var(--pt-line);
+  --color-line-strong: var(--pt-line-strong);
+  --color-brand: var(--pt-brand);
+  --color-brand-hover: var(--pt-brand-hover);
+  --color-on-brand: var(--pt-on-brand);
+  --color-brand-soft: var(--pt-brand-soft);
+  --color-brand-muted: var(--pt-brand-muted);
+  --color-human: var(--pt-human);
+  --color-human-soft: var(--pt-human-soft);
+  --color-danger: var(--pt-danger);
+  --color-ok: var(--pt-ok);
+  --color-code: var(--pt-code);
   --font-geist: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-geist-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -186,32 +191,88 @@
 
 /* Public website warm neutral theme — scoped to .public-theme so the
    authenticated dashboard remains unaffected. */
+/* Public website theme, scoped to .public-theme so the authenticated dashboard is unaffected.
+   Dark is the default; <html data-public-theme="light"> switches every public page to light. */
 .public-theme {
-  --background: #F7F6F2;
-  --foreground: #191919;
-  --elevated: #FFFFFF;
-  --card: #FFFFFF;
-  --card-foreground: #191919;
-  --popover: #FFFFFF;
-  --popover-foreground: #191919;
-  --primary: #9C3D32;
-  --primary-foreground: #FFFFFF;
-  --secondary: #EFECE5;
-  --secondary-foreground: #191919;
-  --muted: #EFECE5;
-  --muted-foreground: #696969;
-  --accent: #EFECE5;
-  --accent-foreground: #191919;
-  --destructive: #B42318;
-  --destructive-foreground: #FFFFFF;
-  --success: #23865B;
-  --success-foreground: #FFFFFF;
-  --border: #E6E3DD;
-  --input: #D8D4CC;
-  --ring: #9C3D32;
-  background-color: #F7F6F2;
-  color: #191919;
+  --pt-page: #101512;
+  --pt-page-alt: #141a16;
+  --pt-raised: #171d19;
+  --pt-raised-2: #1e2520;
+  --pt-ink: #ecede6;
+  --pt-ink-muted: #a3aba4;
+  --pt-ink-faint: #6f7871;
+  --pt-line: #262e29;
+  --pt-line-strong: #3a443d;
+  --pt-brand: #b8d8b0;
+  --pt-brand-hover: #c9e3c2;
+  --pt-on-brand: #101512;
+  --pt-brand-soft: rgb(184 216 176 / 0.12);
+  --pt-brand-muted: #3e5a43;
+  --pt-human: #e59a72;
+  --pt-human-soft: rgb(229 154 114 / 0.12);
+  --pt-danger: #f2836f;
+  --pt-ok: #8fd0a6;
+  --pt-code: #0b0f0c;
+  color-scheme: dark;
+
+  /* shadcn tokens used by shared UI components (inputs, buttons, dialogs) */
+  --background: var(--pt-page);
+  --foreground: var(--pt-ink);
+  --elevated: var(--pt-raised);
+  --card: var(--pt-raised);
+  --card-foreground: var(--pt-ink);
+  --popover: var(--pt-raised);
+  --popover-foreground: var(--pt-ink);
+  --primary: var(--pt-brand);
+  --primary-foreground: var(--pt-on-brand);
+  --secondary: var(--pt-page-alt);
+  --secondary-foreground: var(--pt-ink);
+  --muted: var(--pt-page-alt);
+  --muted-foreground: var(--pt-ink-muted);
+  --accent: var(--pt-raised-2);
+  --accent-foreground: var(--pt-ink);
+  --destructive: var(--pt-danger);
+  --destructive-foreground: var(--pt-on-brand);
+  --success: var(--pt-ok);
+  --success-foreground: var(--pt-on-brand);
+  --border: var(--pt-line);
+  --input: var(--pt-line-strong);
+  --ring: var(--pt-brand);
+  background-color: var(--pt-page);
+  color: var(--pt-ink);
   font-family: var(--font-geist);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+html[data-public-theme="light"] .public-theme {
+  --pt-page: #f5f5ef;
+  --pt-page-alt: #eeeee6;
+  --pt-raised: #fffffb;
+  --pt-raised-2: #f5f5ef;
+  --pt-ink: #202522;
+  --pt-ink-muted: #5e655f;
+  --pt-ink-faint: #8a918b;
+  --pt-line: #e5e5dc;
+  --pt-line-strong: #c9cbbf;
+  --pt-brand: #2f6a3f;
+  --pt-brand-hover: #24532f;
+  --pt-on-brand: #f5f5ef;
+  --pt-brand-soft: #e2ede0;
+  --pt-brand-muted: #9db8a0;
+  --pt-human: #b4532a;
+  --pt-human-soft: #f6e9e1;
+  --pt-danger: #b42318;
+  --pt-ok: #23865b;
+  --pt-code: #161b18;
+  color-scheme: light;
+}
+
+/* Overscroll / behind the page: match the active public theme. */
+body:has(.public-theme) {
+  background-color: #101512;
+}
+html[data-public-theme="light"] body:has(.public-theme) {
+  background-color: #f5f5ef;
 }
 
 .public-card-lift {
@@ -219,8 +280,8 @@
 }
 .public-card-lift:hover {
   transform: translateY(-3px);
-  border-color: #CFCAC0;
-  box-shadow: 0 10px 24px -16px rgba(25, 25, 25, 0.16);
+  border-color: var(--pt-line-strong);
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.25);
 }
 
 @keyframes flow-travel {

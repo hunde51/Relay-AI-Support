@@ -3,6 +3,13 @@ import { useState } from "react";
 import { useValidateInvite, useAcceptInvitation } from "@/lib/queries";
 import { useAuth } from "@/lib/auth";
 import { CheckCircle, XCircle, Clock, Loader2 } from "lucide-react";
+import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import {
+  NAME_MAX_LENGTH,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_PLACEHOLDER,
+} from "@/features/auth/constants";
 
 export const Route = createFileRoute("/accept-invite")({
   head: () => ({
@@ -20,7 +27,11 @@ function AcceptInvitePage() {
   const navigate = useNavigate();
   const { login } = useAuth();
 
-  const { data: validation, isLoading: validating, error: validateError } = useValidateInvite(token);
+  const {
+    data: validation,
+    isLoading: validating,
+    error: validateError,
+  } = useValidateInvite(token);
   const acceptInvite = useAcceptInvitation();
 
   const [name, setName] = useState("");
@@ -28,23 +39,31 @@ function AcceptInvitePage() {
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
   const handleAccept = () => {
-    if (!name.trim() || password.length < 12) return;
+    if (!name.trim() || password.length < PASSWORD_MIN_LENGTH) return;
     setAcceptError(null);
-    acceptInvite.mutate({ token, name: name.trim(), password }, {
-      onSuccess: (data) => {
-        login({
-          token: data.access_token,
-          refreshToken: data.refresh_token,
-          userId: data.user_id,
-          organizationId: data.organization_id,
-          role: data.role,
-        });
-        navigate({ to: "/dashboard" });
+    acceptInvite.mutate(
+      { token, name: name.trim(), password },
+      {
+        onSuccess: (data) => {
+          login({
+            token: data.access_token,
+            refreshToken: data.refresh_token,
+            userId: data.user_id,
+            organizationId: data.organization_id,
+            role: data.role,
+          });
+          navigate({ to: "/dashboard" });
+        },
+        onError: (err: unknown) => {
+          const fields = getApiFieldErrors(err);
+          setAcceptError(
+            fields.name ??
+              fields.password ??
+              getApiErrorMessage(err, "Failed to accept invitation"),
+          );
+        },
       },
-      onError: (err: unknown) => {
-        setAcceptError(err instanceof Error ? err.message : "Failed to accept invitation");
-      },
-    });
+    );
   };
 
   if (!token) {
@@ -53,7 +72,9 @@ function AcceptInvitePage() {
         <div className="max-w-md w-full text-center space-y-4">
           <XCircle className="h-12 w-12 text-destructive mx-auto" />
           <h1 className="text-xl font-semibold">Missing invitation token</h1>
-          <p className="text-sm text-muted-foreground">No invitation token was provided. Check your invitation link.</p>
+          <p className="text-sm text-muted-foreground">
+            No invitation token was provided. Check your invitation link.
+          </p>
         </div>
       </div>
     );
@@ -76,9 +97,14 @@ function AcceptInvitePage() {
         <div className="max-w-md w-full text-center space-y-4">
           <XCircle className="h-12 w-12 text-destructive mx-auto" />
           <h1 className="text-xl font-semibold">Invitation invalid</h1>
-          <p className="text-sm text-muted-foreground">{validation?.message || "This invitation link is invalid, expired, or has already been used."}</p>
+          <p className="text-sm text-muted-foreground">
+            {validation?.message ||
+              "This invitation link is invalid, expired, or has already been used."}
+          </p>
           <div className="pt-2">
-            <Link to="/" className="text-sm text-primary hover:underline">Go to home</Link>
+            <Link to="/" className="text-sm text-primary hover:underline">
+              Go to home
+            </Link>
           </div>
         </div>
       </div>
@@ -92,8 +118,8 @@ function AcceptInvitePage() {
           <CheckCircle className="h-10 w-10 text-primary mx-auto" />
           <h1 className="text-xl font-semibold">Join {validation.organization_name}</h1>
           <p className="text-sm text-muted-foreground">
-            You've been invited as <strong className="capitalize">{validation.role}</strong>.
-            Set your name and password to get started.
+            You've been invited as <strong className="capitalize">{validation.role}</strong>. Set
+            your name and password to get started.
           </p>
         </div>
 
@@ -118,29 +144,49 @@ function AcceptInvitePage() {
 
         <div className="bg-card border border-border rounded-xl p-6 space-y-4">
           <div>
-            <label className="text-sm font-medium block mb-1">Full name</label>
-            <input value={name} onChange={(e) => setName(e.target.value)}
+            <label htmlFor="invite-name" className="text-sm font-medium block mb-1">
+              Full name
+            </label>
+            <input
+              id="invite-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder="Jane Smith"
+              autoComplete="name"
+              maxLength={NAME_MAX_LENGTH}
               className="w-full rounded border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
-              onKeyDown={(e) => { if (e.key === "Enter") handleAccept(); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAccept();
+              }}
             />
           </div>
 
           <div>
-            <label className="text-sm font-medium block mb-1">Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 12 characters"
+            <label htmlFor="invite-password" className="text-sm font-medium block mb-1">
+              Password
+            </label>
+            <input
+              id="invite-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={PASSWORD_PLACEHOLDER}
+              autoComplete="new-password"
+              maxLength={PASSWORD_MAX_LENGTH}
               className="w-full rounded border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
-              onKeyDown={(e) => { if (e.key === "Enter") handleAccept(); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAccept();
+              }}
             />
           </div>
 
-          {acceptError && (
-            <p className="text-xs text-destructive">{acceptError}</p>
-          )}
+          {acceptError && <p className="text-xs text-destructive">{acceptError}</p>}
 
-          <button onClick={handleAccept}
-            disabled={acceptInvite.isPending || !name.trim() || password.length < 12}
+          <button
+            onClick={handleAccept}
+            disabled={
+              acceptInvite.isPending || !name.trim() || password.length < PASSWORD_MIN_LENGTH
+            }
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50 transition-transform active:scale-[0.98]"
           >
             {acceptInvite.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

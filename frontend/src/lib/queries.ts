@@ -11,17 +11,17 @@ import {
 // ── Query keys ────────────────────────────────────────────────────────────────
 export const keys = {
   dashboardSummary: ["dashboard", "summary"] as const,
-  recentActivity:   ["dashboard", "recent-activity"] as const,
-  ticketVolume:     ["dashboard", "ticket-volume"] as const,
-  tickets:          (p?: object) => ["tickets", p ?? {}] as const,
-  ticket:           (id: string) => ["ticket", id] as const,
-  ticketMessages:   (id: string) => ["ticket", id, "messages"] as const,
-  ticketTimeline:   (id: string) => ["ticket", id, "timeline"] as const,
-  ticketActions:    (id: string) => ["ticket", id, "actions"] as const,
-  kbDocuments:      ["kb", "documents"] as const,
-  kbSources:        ["kb", "sources"] as const,
-  kbChunks:         (id: string) => ["kb", "chunks", id] as const,
-  kbSearch:         (q: string) => ["kb", "search", q] as const,
+  recentActivity: ["dashboard", "recent-activity"] as const,
+  ticketVolume: ["dashboard", "ticket-volume"] as const,
+  tickets: (p?: object) => ["tickets", p ?? {}] as const,
+  ticket: (id: string) => ["ticket", id] as const,
+  ticketMessages: (id: string) => ["ticket", id, "messages"] as const,
+  ticketTimeline: (id: string) => ["ticket", id, "timeline"] as const,
+  ticketActions: (id: string) => ["ticket", id, "actions"] as const,
+  kbDocuments: ["kb", "documents"] as const,
+  kbSources: ["kb", "sources"] as const,
+  kbChunks: (id: string) => ["kb", "chunks", id] as const,
+  kbSearch: (q: string) => ["kb", "search", q] as const,
   kbJobs: (id: string) => ["kb", "jobs", id] as const,
   kbVersions: (id: string) => ["kb", "versions", id] as const,
   analyticsCategories: ["analytics", "categories"] as const,
@@ -37,14 +37,14 @@ export const keys = {
   customerTickets: (id: string, page = 1) => ["customer", id, "tickets", page] as const,
   apiKeys: ["api-keys"] as const,
   webhookEndpoints: ["webhooks", "endpoints"] as const,
-  webhookDeliveries:["webhooks", "deliveries"] as const,
-  widgetKeys:       ["settings", "widget"] as const,
-  invitations:      ["invitations"] as const,
-  members:          ["invitations", "members"] as const,
-  usageSummary:     ["usage", "summary"] as const,
-  usageHistory:     ["usage", "history"] as const,
-  usageAICosts:     ["usage", "ai-costs"] as const,
-  usageLimits:      ["usage", "limits"] as const,
+  webhookDeliveries: ["webhooks", "deliveries"] as const,
+  widgetKeys: ["settings", "widget"] as const,
+  invitations: ["invitations"] as const,
+  members: ["invitations", "members"] as const,
+  usageSummary: ["usage", "summary"] as const,
+  usageHistory: ["usage", "history"] as const,
+  usageAICosts: ["usage", "ai-costs"] as const,
+  usageLimits: ["usage", "limits"] as const,
   billing: ["billing"] as const,
 };
 
@@ -53,7 +53,11 @@ export const useDashboardSummary = () =>
   useQuery({ queryKey: keys.dashboardSummary, queryFn: api.dashboard.summary });
 
 export const useRecentActivity = () =>
-  useQuery({ queryKey: keys.recentActivity, queryFn: api.dashboard.recentActivity, staleTime: 30_000 });
+  useQuery({
+    queryKey: keys.recentActivity,
+    queryFn: api.dashboard.recentActivity,
+    staleTime: 30_000,
+  });
 
 export const useTicketVolume = () =>
   useQuery({ queryKey: keys.ticketVolume, queryFn: api.dashboard.ticketVolume, staleTime: 60_000 });
@@ -278,26 +282,50 @@ export const useKBDocumentAction = <TArgs, TResult>(fn: (args: TArgs) => Promise
 
 // ── Analytics ─────────────────────────────────────────────────────────────────
 export const useAnalyticsCategories = () =>
-  useQuery({ queryKey: keys.analyticsCategories, queryFn: api.analytics.categories, staleTime: 60_000 });
+  useQuery({
+    queryKey: keys.analyticsCategories,
+    queryFn: api.analytics.categories,
+    staleTime: 60_000,
+  });
 
 export const useAnalyticsResolution = () =>
-  useQuery({ queryKey: keys.analyticsResolution, queryFn: api.analytics.resolutionTrend, staleTime: 60_000 });
+  useQuery({
+    queryKey: keys.analyticsResolution,
+    queryFn: api.analytics.resolutionTrend,
+    staleTime: 60_000,
+  });
 
 export const useAnalyticsAutoRate = () =>
-  useQuery({ queryKey: keys.analyticsAutoRate, queryFn: api.analytics.autoResolutionRate, staleTime: 60_000 });
+  useQuery({
+    queryKey: keys.analyticsAutoRate,
+    queryFn: api.analytics.autoResolutionRate,
+    staleTime: 60_000,
+  });
 
 export const useAnalyticsPeakHours = () =>
-  useQuery({ queryKey: keys.analyticsPeakHours, queryFn: api.analytics.peakHours, staleTime: 60_000 });
+  useQuery({
+    queryKey: keys.analyticsPeakHours,
+    queryFn: api.analytics.peakHours,
+    staleTime: 60_000,
+  });
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 export const useWorkspaceSettings = () =>
-  useQuery({ queryKey: keys.settingsWorkspace, queryFn: api.settings.workspace, staleTime: 120_000 });
+  useQuery({
+    queryKey: keys.settingsWorkspace,
+    queryFn: api.settings.workspace,
+    staleTime: 120_000,
+  });
 
 export const useAISettings = () =>
   useQuery({ queryKey: keys.settingsAI, queryFn: api.settings.ai, staleTime: 120_000 });
 
 export const useNotificationSettings = () =>
-  useQuery({ queryKey: keys.settingsNotifications, queryFn: api.settings.notifications, staleTime: 120_000 });
+  useQuery({
+    queryKey: keys.settingsNotifications,
+    queryFn: api.settings.notifications,
+    staleTime: 120_000,
+  });
 
 export const usePatchWorkspace = () => {
   const qc = useQueryClient();
@@ -351,7 +379,11 @@ export const useRotateApiKey = () => {
 
 // ── Webhooks ──────────────────────────────────────────────────────────────────
 export const useWebhookEndpoints = () =>
-  useQuery({ queryKey: keys.webhookEndpoints, queryFn: api.webhooks.listEndpoints, staleTime: 30_000 });
+  useQuery({
+    queryKey: keys.webhookEndpoints,
+    queryFn: api.webhooks.listEndpoints,
+    staleTime: 30_000,
+  });
 
 export const useCreateWebhookEndpoint = () => {
   const qc = useQueryClient();
@@ -362,7 +394,11 @@ export const useCreateWebhookEndpoint = () => {
 };
 
 export const useWebhookEventCatalog = () =>
-  useQuery({ queryKey: ["webhooks", "events"], queryFn: api.webhooks.events, staleTime: 3_600_000 });
+  useQuery({
+    queryKey: ["webhooks", "events"],
+    queryFn: api.webhooks.events,
+    staleTime: 3_600_000,
+  });
 
 /** Pause, resume, rotate secret and edit; every one refreshes endpoints and deliveries. */
 export const useWebhookEndpointAction = () => {
@@ -438,8 +474,13 @@ export const useCreateWidgetKey = () => {
 export const useUpdateWidgetKey = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { name?: string; allowed_origins?: string[] } }) =>
-      api.widgetKeys.update(id, data),
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: { name?: string; allowed_origins?: string[] };
+    }) => api.widgetKeys.update(id, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.widgetKeys }),
   });
 };
@@ -479,6 +520,15 @@ export const useCurrentOrganization = () =>
   useQuery({
     queryKey: ["organization", "current"] as const,
     queryFn: api.organization.current,
+    staleTime: 60_000,
+  });
+
+/** The signed-in user (``/auth/me``); keyed by user id so a new sign-in never reads a stale cache. */
+export const useCurrentUser = (userId: string | null) =>
+  useQuery({
+    queryKey: ["auth", "me", userId] as const,
+    queryFn: api.auth.me,
+    enabled: Boolean(userId),
     staleTime: 60_000,
   });
 
@@ -582,7 +632,8 @@ export const useValidateInvite = (token: string) =>
 
 export const useAcceptInvitation = () =>
   useMutation({
-    mutationFn: (data: { token: string; name: string; password: string }) => api.invitations.accept(data),
+    mutationFn: (data: { token: string; name: string; password: string }) =>
+      api.invitations.accept(data),
   });
 
 // ── Usage ──────────────────────────────────────────────────────────────────

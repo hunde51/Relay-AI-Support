@@ -36,7 +36,7 @@ export function FaqAccordion() {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
 
   return (
-    <div className="divide-y divide-[#E6E3DD] rounded-xl border border-[#E6E3DD] bg-white">
+    <div className="divide-y divide-line rounded-xl border border-line bg-raised">
       {FAQ_ITEMS.map((item, idx) => {
         const isOpen = openIdx === idx;
         const panelId = `faq-panel-${idx}`;
@@ -50,11 +50,11 @@ export function FaqAccordion() {
                 aria-expanded={isOpen}
                 aria-controls={panelId}
                 onClick={() => setOpenIdx(isOpen ? null : idx)}
-                className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-medium text-[#191919] transition-colors hover:bg-[#F7F6F2]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#9C3D32]"
+                className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-medium text-ink transition-colors hover:bg-page/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
               >
                 <span>{item.q}</span>
                 <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-[#696969] transition-transform duration-200 ${
+                  className={`h-4 w-4 shrink-0 text-ink-muted transition-transform duration-200 ${
                     isOpen ? "rotate-180" : ""
                   }`}
                   aria-hidden="true"
@@ -66,7 +66,7 @@ export function FaqAccordion() {
                 id={panelId}
                 role="region"
                 aria-labelledby={btnId}
-                className="px-5 pb-4 text-sm leading-relaxed text-[#696969]"
+                className="px-5 pb-4 text-sm leading-relaxed text-ink-muted"
               >
                 {item.a}
               </div>

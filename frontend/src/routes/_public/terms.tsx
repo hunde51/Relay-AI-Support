@@ -10,9 +10,9 @@ export const Route = createFileRoute("/_public/terms")({
 function TermsPage() {
   return (
     <div className="mx-auto max-w-3xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8 space-y-6">
-      <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">Terms of Service</h1>
-      <p className="text-xs text-[#696969]">RelayAI developer platform terms</p>
-      <div className="space-y-4 text-sm leading-relaxed text-[#696969]">
+      <h1 className="text-3xl font-semibold tracking-tight text-ink">Terms of Service</h1>
+      <p className="text-xs text-ink-muted">RelayAI developer platform terms</p>
+      <div className="space-y-4 text-sm leading-relaxed text-ink-muted">
         <p>
           By creating a RelayAI organization account, you agree to keep API credentials confidential
           in server-side environments and use the API within your organization&apos;s configured

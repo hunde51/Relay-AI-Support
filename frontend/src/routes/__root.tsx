@@ -10,6 +10,7 @@ import {
 
 import appCss from "../styles.css?url";
 import { AuthProvider } from "@/lib/auth";
+import { PUBLIC_THEME_INIT_SCRIPT } from "@/lib/public-theme";
 
 function NotFoundComponent() {
   return (
@@ -74,10 +75,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "RelayAI — AI Support Infrastructure" },
-      { name: "description", content: "API-first AI support infrastructure powered by your company's knowledge." },
+      {
+        name: "description",
+        content: "API-first AI support infrastructure powered by your company's knowledge.",
+      },
       { name: "author", content: "RelayAI" },
       { property: "og:title", content: "RelayAI — AI Support Infrastructure" },
-      { property: "og:description", content: "API-first AI support infrastructure powered by your company's knowledge." },
+      {
+        property: "og:description",
+        content: "API-first AI support infrastructure powered by your company's knowledge.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@hundeTesfa" },
@@ -110,8 +117,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    // The inline script sets data-public-theme before React hydrates, hence suppressHydrationWarning.
+    <html lang="en" data-public-theme="dark" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: PUBLIC_THEME_INIT_SCRIPT }} />
         <HeadContent />
       </head>
       <body>

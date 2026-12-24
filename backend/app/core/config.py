@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     LOGIN_FAILURE_WINDOW_SECONDS: int = 900
     LOGIN_LOCKOUT_SECONDS: int = 900
 
+    # Signup throttling (per client IP): attempts that pass input validation
+    SIGNUP_MAX_ATTEMPTS_PER_IP: int = 5
+    SIGNUP_WINDOW_SECONDS: int = 3600
+    SIGNUP_LOCKOUT_SECONDS: int = 3600
+    # Resending the email-verification code (per user)
+    VERIFY_EMAIL_RESEND_MAX: int = 5
+    VERIFY_EMAIL_RESEND_WINDOW_SECONDS: int = 3600
+
     # API keys (customer backends, /v1). Lifetimes are fixed by policy in
     # app/services/api_key_service.py; caps and per-key rate limits are
     # configurable so plans can raise them later.
@@ -30,7 +38,13 @@ class Settings(BaseSettings):
     API_KEY_RATE_LIMIT_PRODUCTION_PER_MINUTE: int = 300
     API_KEY_ROTATION_GRACE_HOURS: int = 24
 
-    # SMTP settings (for transactional emails)
+    # Transactional email. Resend (HTTP API) wins when RESEND_API_KEY is set,
+    # then SMTP when SMTP_HOST is set; otherwise emails are only logged.
+    RESEND_API_KEY: str = ""
+    # Gate production API keys and invitations on a verified email. None = on
+    # in production or whenever an email provider is configured (so local dev
+    # without email is never stuck); True/False forces it.
+    EMAIL_VERIFICATION_REQUIRED: bool | None = None
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
@@ -173,6 +187,11 @@ class Settings(BaseSettings):
         "LOGIN_MAX_FAILED_ATTEMPTS",
         "LOGIN_FAILURE_WINDOW_SECONDS",
         "LOGIN_LOCKOUT_SECONDS",
+        "SIGNUP_MAX_ATTEMPTS_PER_IP",
+        "SIGNUP_WINDOW_SECONDS",
+        "SIGNUP_LOCKOUT_SECONDS",
+        "VERIFY_EMAIL_RESEND_MAX",
+        "VERIFY_EMAIL_RESEND_WINDOW_SECONDS",
         "API_KEY_MAX_ACTIVE_TEST",
         "API_KEY_MAX_ACTIVE_PRODUCTION",
         "API_KEY_RATE_LIMIT_TEST_PER_MINUTE",
@@ -335,11 +354,18 @@ except Exception as e:
         LOGIN_MAX_FAILED_ATTEMPTS = 5
         LOGIN_FAILURE_WINDOW_SECONDS = 900
         LOGIN_LOCKOUT_SECONDS = 900
+        SIGNUP_MAX_ATTEMPTS_PER_IP = 5
+        SIGNUP_WINDOW_SECONDS = 3600
+        SIGNUP_LOCKOUT_SECONDS = 3600
+        VERIFY_EMAIL_RESEND_MAX = 5
+        VERIFY_EMAIL_RESEND_WINDOW_SECONDS = 3600
         API_KEY_MAX_ACTIVE_TEST = 10
         API_KEY_MAX_ACTIVE_PRODUCTION = 10
         API_KEY_RATE_LIMIT_TEST_PER_MINUTE = 30
         API_KEY_RATE_LIMIT_PRODUCTION_PER_MINUTE = 300
         API_KEY_ROTATION_GRACE_HOURS = 24
+        RESEND_API_KEY = ""
+        EMAIL_VERIFICATION_REQUIRED = None
         SMTP_HOST = ""
         SMTP_PORT = 587
         SMTP_USER = ""

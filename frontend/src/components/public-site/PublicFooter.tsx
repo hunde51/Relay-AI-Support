@@ -38,29 +38,29 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
 ];
 
 const linkClass =
-  "rounded text-[14px] text-night-mute transition-colors duration-150 hover:text-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage";
+  "rounded text-[14px] text-ink-muted transition-colors duration-150 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand";
 
 export function PublicFooter() {
   return (
-    <footer className="border-t border-night-rule bg-forest font-geist text-ivory">
+    <footer className="border-t border-line bg-page font-geist text-ink">
       <div className="mx-auto max-w-[1240px] px-4 py-14 sm:px-6 lg:px-8">
         <div className="grid grid-cols-2 gap-10 md:grid-cols-6">
           <div className="col-span-2 space-y-3">
             <Link
               to="/"
-              className="inline-flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage"
+              className="inline-flex items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
             >
-              <RelayAIMark dark />
+              <RelayAIMark />
               <span className="text-[17px] font-semibold tracking-[-0.02em]">RelayAI</span>
             </Link>
-            <p className="max-w-xs text-[14px] leading-relaxed text-night-mute">
+            <p className="max-w-xs text-[14px] leading-relaxed text-ink-muted">
               AI customer support infrastructure for your product.
             </p>
           </div>
 
           {COLUMNS.map((col) => (
             <div key={col.title} className="space-y-3">
-              <h3 className="text-[14px] font-medium text-ivory">{col.title}</h3>
+              <h3 className="text-[14px] font-medium text-ink">{col.title}</h3>
               <ul className="space-y-2">
                 {col.links.map((l) => (
                   <li key={l.label}>
@@ -80,7 +80,7 @@ export function PublicFooter() {
           ))}
         </div>
 
-        <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-night-rule pt-6 text-[13px] text-night-mute sm:flex-row sm:items-center">
+        <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-line pt-6 text-[13px] text-ink-muted sm:flex-row sm:items-center">
           <p>© {new Date().getFullYear()} RelayAI. All rights reserved.</p>
           <p>Every organization&apos;s data kept separate.</p>
         </div>

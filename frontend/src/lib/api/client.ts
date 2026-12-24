@@ -14,7 +14,10 @@ export class ApiError extends Error {
   }
 }
 
-export function getApiErrorMessage(err: unknown, fallback = "Something went wrong. Please try again."): string {
+export function getApiErrorMessage(
+  err: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
   if (err instanceof ApiError) {
     const body = err.body as Record<string, unknown> | null;
     if (body && typeof body === "object") {
@@ -39,6 +42,34 @@ export function getApiErrorMessage(err: unknown, fallback = "Something went wron
     return err.message;
   }
   return fallback;
+}
+
+/**
+ * Per-field messages from the API error envelope (``detail.field_errors``),
+ * keyed by the request's field names. Empty when the error has none.
+ */
+export function getApiFieldErrors(err: unknown): Record<string, string> {
+  if (!(err instanceof ApiError)) return {};
+  const detail = (err.body as { detail?: unknown } | null)?.detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return {};
+  const fields = (detail as { field_errors?: unknown }).field_errors;
+  if (!fields || typeof fields !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
+    if (typeof value === "string" && value) out[key] = value;
+  }
+  return out;
+}
+
+/** The ``detail.code`` of an API error envelope, if any. */
+export function getApiErrorCode(err: unknown): string | undefined {
+  if (!(err instanceof ApiError)) return undefined;
+  const detail = (err.body as { detail?: unknown } | null)?.detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const code = (detail as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
 }
 
 // ── Portal session (short-lived access token + rotating refresh token) ──────
@@ -118,9 +149,12 @@ async function performRefresh(failedToken: string | null): Promise<string | null
   return body.access_token;
 }
 
+/** Sign-in style endpoints: a 401 there is an answer, not an expired token. */
 function isAuthEndpoint(input: RequestInfo | URL): boolean {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return url.includes("/auth/");
+  if (url.includes("/platform-admin/")) return url.includes("/auth/");
+  // /auth/me and /auth/verify-email(/resend) are ordinary signed-in calls.
+  return /\/auth\/(?!me(?:[/?#]|$)|verify-email)/.test(url);
 }
 
 /** fetch() with the portal bearer token, refreshing once on 401. */
@@ -357,7 +391,11 @@ export type WorkspaceSettings = {
   region: string;
 };
 
-export type AIProposalType = "internal_note" | "escalation" | "clarifying_question" | "customer_reply";
+export type AIProposalType =
+  | "internal_note"
+  | "escalation"
+  | "clarifying_question"
+  | "customer_reply";
 
 export type AITriggerChannel = "widget" | "api" | "email";
 
@@ -891,6 +929,22 @@ export type SignupResponse = {
   role?: string;
   refresh_token?: string;
   expires_in?: number;
+  email_verified?: boolean;
+  verification_email_sent?: boolean;
+  /** True when the user must enter the emailed code before using the portal. */
+  email_verification_required?: boolean;
+};
+
+export type CurrentUser = {
+  user_id: string;
+  organization_id: string;
+  name: string;
+  email: string;
+  role: string;
+  is_owner: boolean;
+  email_verified: boolean;
+  /** False when the server does not hold unverified users back (no email provider in dev). */
+  email_verification_required: boolean;
 };
 
 export type LoginRequest = {
@@ -939,6 +993,18 @@ export const api = {
         body: JSON.stringify(data),
       }),
     logout: (allSessions = false): Promise<void> => revokeStoredSession(allSessions),
+    me: (): Promise<CurrentUser> => request<CurrentUser>(`${BASE}/auth/me`),
+    verifyEmail: (code: string): Promise<{ message: string; email_verified: boolean }> =>
+      request<{ message: string; email_verified: boolean }>(`${BASE}/auth/verify-email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      }),
+    resendVerification: (): Promise<{ message: string; email_verified: boolean; sent: boolean }> =>
+      request<{ message: string; email_verified: boolean; sent: boolean }>(
+        `${BASE}/auth/verify-email/resend`,
+        { method: "POST" },
+      ),
   },
 
   tickets: {
@@ -1023,22 +1089,33 @@ export const api = {
       request<DashboardSummary>(`${BASE}/dashboard/summary`),
     recentActivity: (): Promise<RecentActivity[]> =>
       request<RecentActivity[]>(`${BASE}/dashboard/recent-activity`),
-    ticketVolume: () => request<{ day: string; count: number }[]>(`${BASE}/dashboard/ticket-volume`),
+    ticketVolume: () =>
+      request<{ day: string; count: number }[]>(`${BASE}/dashboard/ticket-volume`),
   },
 
   analytics: {
-    categories: () => request<{ category: string; count: number }[]>(`${BASE}/analytics/categories`),
-    resolutionTrend: () => request<{ day: string; count: number }[]>(`${BASE}/analytics/resolution-trend`),
-    autoResolutionRate: () => request<{ total_ai_runs: number; auto_resolved: number; rate: number }>(`${BASE}/analytics/auto-resolution-rate`),
+    categories: () =>
+      request<{ category: string; count: number }[]>(`${BASE}/analytics/categories`),
+    resolutionTrend: () =>
+      request<{ day: string; count: number }[]>(`${BASE}/analytics/resolution-trend`),
+    autoResolutionRate: () =>
+      request<{ total_ai_runs: number; auto_resolved: number; rate: number }>(
+        `${BASE}/analytics/auto-resolution-rate`,
+      ),
     peakHours: () => request<{ hour: number; count: number }[]>(`${BASE}/analytics/peak-hours`),
-    slaPerformance: () => request<{ total_with_sla: number; met: number; breached: number }>(`${BASE}/analytics/sla-performance`),
-    agentPerformance: () => request<{ decision: string; count: number }[]>(`${BASE}/analytics/agent-performance`),
+    slaPerformance: () =>
+      request<{ total_with_sla: number; met: number; breached: number }>(
+        `${BASE}/analytics/sla-performance`,
+      ),
+    agentPerformance: () =>
+      request<{ decision: string; count: number }[]>(`${BASE}/analytics/agent-performance`),
   },
 
   knowledge: {
     sources: () => request<ApiKnowledgeSource[]>(`${BASE}/knowledge/sources`),
     documents: () => request<ApiKnowledgeDocument[]>(`${BASE}/knowledge/documents`),
-    chunks: (documentId: string) => request<ApiKnowledgeChunk[]>(`${BASE}/knowledge/documents/${documentId}/chunks`),
+    chunks: (documentId: string) =>
+      request<ApiKnowledgeChunk[]>(`${BASE}/knowledge/documents/${documentId}/chunks`),
     search: (query: string, top_k = 4) =>
       request<{ query: string; results: ApiKnowledgeSearchResult[] }>(`${BASE}/knowledge/search`, {
         method: "POST",
@@ -1120,13 +1197,11 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan }),
       }),
-    portal: (): Promise<{ url: string }> =>
-      request(`${BASE}/billing/portal`, { method: "POST" }),
+    portal: (): Promise<{ url: string }> => request(`${BASE}/billing/portal`, { method: "POST" }),
   },
 
   ai: {
-    run: (ticketId: string) =>
-      request(`${BASE}/ai/tickets/${ticketId}/run`, { method: "POST" }),
+    run: (ticketId: string) => request(`${BASE}/ai/tickets/${ticketId}/run`, { method: "POST" }),
     runs: (ticketId: string) => request<unknown[]>(`${BASE}/ai/tickets/${ticketId}/runs`),
     steps: (runId: string) => request<unknown[]>(`${BASE}/ai/runs/${runId}/steps`),
     suggestedActions: (ticketId: string) =>
@@ -1135,19 +1210,25 @@ export const api = {
       request(`${BASE}/ai/actions/${actionId}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actor_user_id: actorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null }),
+        body: JSON.stringify({
+          actor_user_id: actorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null,
+        }),
       }),
     reject: (actionId: string, actorUserId?: string) =>
       request(`${BASE}/ai/actions/${actionId}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actor_user_id: actorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null }),
+        body: JSON.stringify({
+          actor_user_id: actorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null,
+        }),
       }),
     executeAction: (actionId: string, executorUserId?: string) =>
       request(`${BASE}/ai/actions/${actionId}/execute`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executor_user_id: executorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null }),
+        body: JSON.stringify({
+          executor_user_id: executorUserId ?? import.meta.env.VITE_CURRENT_USER_ID ?? null,
+        }),
       }),
     audits: (ticketId: string) => request(`${BASE}/ai/tickets/${ticketId}/audits`),
   },
@@ -1165,8 +1246,7 @@ export const api = {
       const qs = q.toString();
       return request<Paginated<ApiCustomer>>(`${BASE}/customers${qs ? `?${qs}` : ""}`);
     },
-    get: (id: string): Promise<ApiCustomer> =>
-      request<ApiCustomer>(`${BASE}/customers/${id}`),
+    get: (id: string): Promise<ApiCustomer> => request<ApiCustomer>(`${BASE}/customers/${id}`),
     getTickets: (id: string, page = 1, pageSize = 25): Promise<Paginated<ApiCustomerTicket>> =>
       request<Paginated<ApiCustomerTicket>>(
         `${BASE}/customers/${id}/tickets?page=${page}&page_size=${pageSize}`,
@@ -1242,7 +1322,9 @@ export const api = {
     retryDelivery: (id: string): Promise<WebhookDelivery> =>
       request<WebhookDelivery>(`${BASE}/webhooks/deliveries/${id}/retry`, { method: "POST" }),
     testEndpoint: (id: string): Promise<{ delivery_id: string; status: string }> =>
-      request<{ delivery_id: string; status: string }>(`${BASE}/webhooks/endpoints/${id}/test`, { method: "POST" }),
+      request<{ delivery_id: string; status: string }>(`${BASE}/webhooks/endpoints/${id}/test`, {
+        method: "POST",
+      }),
   },
 
   widgetKeys: {
@@ -1291,7 +1373,11 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
       }),
-    accept: (data: { token: string; name: string; password: string }): Promise<InviteAcceptResponse> =>
+    accept: (data: {
+      token: string;
+      name: string;
+      password: string;
+    }): Promise<InviteAcceptResponse> =>
       request<InviteAcceptResponse>(`${BASE}/invitations/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1396,5 +1482,4 @@ export const api = {
     requestsSummary: (days = 30): Promise<ApiRequestSummary> =>
       request<ApiRequestSummary>(`${BASE}/usage/requests/summary?days=${days}`),
   },
-
 };

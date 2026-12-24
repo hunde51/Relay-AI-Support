@@ -17,25 +17,23 @@ export const Route = createFileRoute("/_public/docs/")({
 function DocsIndexPage() {
   return (
     <div className="space-y-8">
-      <header className="space-y-3 border-b border-[#E6E3DD] pb-6">
-        <div className="font-mono text-xs font-medium uppercase tracking-wider text-[#9C3D32]">
+      <header className="space-y-3 border-b border-line pb-6">
+        <div className="font-mono text-xs font-medium uppercase tracking-wider text-brand">
           Overview
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-[#191919]">
-          RelayAI Documentation
-        </h1>
-        <p className="text-base leading-relaxed text-[#696969]">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">RelayAI Documentation</h1>
+        <p className="text-base leading-relaxed text-ink-muted">
           RelayAI provides an API-first backend for customer support intake, company knowledge
           indexing, and human-reviewed AI workflows.
         </p>
       </header>
 
       <section id="what-relayai-provides" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">What RelayAI provides</h2>
-        <p className="text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">What RelayAI provides</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">
           Instead of sending your end users to an external portal, your application backend calls
           RelayAI&apos;s versioned HTTP API using a company-scoped{" "}
-          <code className="rounded bg-[#EFECE5] px-1.5 py-0.5 font-mono text-xs text-[#191919]">
+          <code className="rounded bg-page-alt px-1.5 py-0.5 font-mono text-xs text-ink">
             X-API-Key
           </code>{" "}
           credential. Each organization owns its own tickets, API keys, knowledge documents, and
@@ -44,17 +42,17 @@ function DocsIndexPage() {
       </section>
 
       <section id="integration-model" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Integration model</h2>
-        <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[#696969]">
+        <h2 className="text-xl font-semibold text-ink">Integration model</h2>
+        <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>Create an organization account from the signup page.</li>
           <li>Generate a scoped API key in workspace settings and store it on your backend.</li>
           <li>
             Send support requests from your server to{" "}
-            <code className="rounded bg-[#EFECE5] px-1.5 py-0.5 font-mono text-xs text-[#191919]">
+            <code className="rounded bg-page-alt px-1.5 py-0.5 font-mono text-xs text-ink">
               POST /v1/tickets
             </code>{" "}
             and check ticket state via{" "}
-            <code className="rounded bg-[#EFECE5] px-1.5 py-0.5 font-mono text-xs text-[#191919]">
+            <code className="rounded bg-page-alt px-1.5 py-0.5 font-mono text-xs text-ink">
               GET /v1/tickets/{"{ticket_id}"}
             </code>
             .
@@ -64,24 +62,24 @@ function DocsIndexPage() {
       </section>
 
       <section id="capability-status" className="space-y-3">
-        <h2 className="text-xl font-semibold text-[#191919]">Supported vs. planned APIs</h2>
-        <div className="overflow-x-auto rounded-lg border border-[#E6E3DD] bg-white">
+        <h2 className="text-xl font-semibold text-ink">Supported vs. planned APIs</h2>
+        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
           <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-[#E6E3DD] bg-[#F7F6F2] text-xs uppercase tracking-wider text-[#696969]">
+            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Capability</th>
                 <th className="px-4 py-2.5 font-medium">Interface</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E6E3DD] text-[#191919]">
+            <tbody className="divide-y divide-line text-ink">
               <tr>
                 <td className="px-4 py-3">External ticket creation &amp; lookup</td>
                 <td className="px-4 py-3 font-mono text-xs">
                   POST /v1/tickets, GET /v1/tickets/{"{id}"}
                 </td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-[#23865B]/10 px-2 py-0.5 text-xs font-medium text-[#23865B]">
+                  <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
                     Available
                   </span>
                 </td>
@@ -92,7 +90,7 @@ function DocsIndexPage() {
                   X-API-Key (tickets:write, tickets:read)
                 </td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-[#23865B]/10 px-2 py-0.5 text-xs font-medium text-[#23865B]">
+                  <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
                     Available
                   </span>
                 </td>
@@ -101,7 +99,7 @@ function DocsIndexPage() {
                 <td className="px-4 py-3">Signed outgoing webhooks</td>
                 <td className="px-4 py-3 font-mono text-xs">X-RelayAI-Signature (HMAC-SHA256)</td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-[#23865B]/10 px-2 py-0.5 text-xs font-medium text-[#23865B]">
+                  <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
                     Available
                   </span>
                 </td>
@@ -110,7 +108,7 @@ function DocsIndexPage() {
                 <td className="px-4 py-3">Knowledge ingestion &amp; retrieval</td>
                 <td className="px-4 py-3 font-mono text-xs">Workspace /knowledge/* (JWT)</td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-[#EFECE5] px-2 py-0.5 text-xs font-medium text-[#696969]">
+                  <span className="rounded-full bg-page-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                     Workspace only · /v1 planned
                   </span>
                 </td>
@@ -119,7 +117,7 @@ function DocsIndexPage() {
                 <td className="px-4 py-3">Direct grounded answer API &amp; official SDKs</td>
                 <td className="px-4 py-3 font-mono text-xs">POST /v1/answers, Python/JS SDKs</td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-[#EFECE5] px-2 py-0.5 text-xs font-medium text-[#696969]">
+                  <span className="rounded-full bg-page-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
                     Planned
                   </span>
                 </td>
@@ -132,25 +130,25 @@ function DocsIndexPage() {
       <section id="next-steps" className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Link
           to="/docs/quickstart"
-          className="rounded-lg border border-[#E6E3DD] bg-white p-5 transition-colors hover:border-[#CFCAC0]"
+          className="rounded-lg border border-line bg-raised p-5 transition-colors hover:border-line-strong"
         >
-          <div className="flex items-center justify-between font-medium text-[#191919]">
+          <div className="flex items-center justify-between font-medium text-ink">
             <span>Quickstart</span>
-            <ArrowRight className="h-4 w-4 text-[#9C3D32]" />
+            <ArrowRight className="h-4 w-4 text-brand" />
           </div>
-          <p className="mt-1 text-xs text-[#696969]">
+          <p className="mt-1 text-xs text-ink-muted">
             Make your first authenticated API request in a few minutes.
           </p>
         </Link>
         <Link
           to="/docs/api-reference"
-          className="rounded-lg border border-[#E6E3DD] bg-white p-5 transition-colors hover:border-[#CFCAC0]"
+          className="rounded-lg border border-line bg-raised p-5 transition-colors hover:border-line-strong"
         >
-          <div className="flex items-center justify-between font-medium text-[#191919]">
+          <div className="flex items-center justify-between font-medium text-ink">
             <span>API Reference</span>
-            <ArrowRight className="h-4 w-4 text-[#9C3D32]" />
+            <ArrowRight className="h-4 w-4 text-brand" />
           </div>
-          <p className="mt-1 text-xs text-[#696969]">
+          <p className="mt-1 text-xs text-ink-muted">
             Inspect request bodies, response schemas, and status codes.
           </p>
         </Link>

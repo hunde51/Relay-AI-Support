@@ -226,3 +226,39 @@ def get_login_rate_limiter() -> LoginRateLimiter:
             lockout_seconds=int(settings.LOGIN_LOCKOUT_SECONDS),
         )
     return _limiter
+
+
+# The same fixed-window limiter also throttles signups (per client IP) and
+# verification-email resends (per user). Every counted attempt is recorded
+# through ``register_failure``; ``locked_for`` is checked before the work.
+SIGNUP_SUBJECT = "signup"
+
+_signup_limiter: LoginRateLimiter | None = None
+_verify_resend_limiter: LoginRateLimiter | None = None
+
+
+def get_signup_rate_limiter() -> LoginRateLimiter:
+    global _signup_limiter
+    if _signup_limiter is None:
+        _signup_limiter = LoginRateLimiter(
+            settings.REDIS_URL,
+            max_attempts=int(settings.SIGNUP_MAX_ATTEMPTS_PER_IP),
+            window_seconds=int(settings.SIGNUP_WINDOW_SECONDS),
+            lockout_seconds=int(settings.SIGNUP_LOCKOUT_SECONDS),
+            prefix="relayai:signup",
+        )
+    return _signup_limiter
+
+
+def get_verify_resend_rate_limiter() -> LoginRateLimiter:
+    global _verify_resend_limiter
+    if _verify_resend_limiter is None:
+        window = int(settings.VERIFY_EMAIL_RESEND_WINDOW_SECONDS)
+        _verify_resend_limiter = LoginRateLimiter(
+            settings.REDIS_URL,
+            max_attempts=int(settings.VERIFY_EMAIL_RESEND_MAX),
+            window_seconds=window,
+            lockout_seconds=window,
+            prefix="relayai:verify-resend",
+        )
+    return _verify_resend_limiter
