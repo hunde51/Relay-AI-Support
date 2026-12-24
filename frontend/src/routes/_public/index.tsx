@@ -155,7 +155,7 @@ function HeroCurves() {
           d={d}
           className="landing-flow-line"
           stroke="#B8D8B0"
-          strokeOpacity="0.28"
+          strokeOpacity="0.2"
           strokeWidth="1.5"
           strokeLinecap="round"
         />

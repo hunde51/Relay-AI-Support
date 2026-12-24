@@ -32,11 +32,11 @@ export function ApprovalDemo() {
   const [approved, setApproved] = useState(false);
 
   useEffect(() => {
-    if (!seen) return;
     if (reduced) {
       setApproved(true);
       return;
     }
+    if (!seen) return;
     const t = window.setTimeout(() => setApproved(true), 1600);
     return () => window.clearTimeout(t);
   }, [seen, reduced]);

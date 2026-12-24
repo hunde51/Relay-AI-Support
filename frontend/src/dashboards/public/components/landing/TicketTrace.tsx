@@ -207,7 +207,7 @@ export function TicketTrace() {
             return (
               <li
                 key={scenario.id + i}
-                className="relative flex items-baseline gap-3 py-1 pl-6 text-[14px]"
+                className="relative flex flex-wrap items-baseline gap-x-3 py-1 pl-6 text-[14px]"
               >
                 <span
                   aria-hidden="true"
@@ -237,7 +237,7 @@ export function TicketTrace() {
                 {(technical || step.detail) && (
                   <span
                     className={cn(
-                      "truncate font-geist-mono text-[12px] transition-colors duration-300",
+                      "font-geist-mono text-[12px] transition-colors duration-300",
                       state === "waiting" ? "text-[#4F5852]" : "text-night-mute",
                     )}
                   >

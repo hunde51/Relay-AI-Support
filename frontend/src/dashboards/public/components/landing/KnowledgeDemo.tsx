@@ -42,11 +42,11 @@ export function KnowledgeDemo() {
   const [stage, setStage] = useState(0); // 0 processing · 1 ready · 2 results
 
   useEffect(() => {
-    if (!seen) return;
     if (reduced) {
       setStage(2);
       return;
     }
+    if (!seen) return;
     const a = window.setTimeout(() => setStage(1), 1100);
     const b = window.setTimeout(() => setStage(2), 1900);
     return () => {
