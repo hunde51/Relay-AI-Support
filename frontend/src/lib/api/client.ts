@@ -935,6 +935,19 @@ export type SignupResponse = {
   email_verification_required?: boolean;
 };
 
+/** Signup accepted; the account is created only once the emailed code is entered. */
+export type SignupPending = {
+  status: "verification_required";
+  signup_token: string;
+  email: string;
+  code_expires_in_minutes: number;
+  verification_email_sent: boolean;
+};
+
+export function isSignupPending(res: SignupResponse | SignupPending): res is SignupPending {
+  return (res as SignupPending).status === "verification_required";
+}
+
 export type CurrentUser = {
   user_id: string;
   organization_id: string;
@@ -964,8 +977,8 @@ export type LoginResponse = {
 
 export const api = {
   auth: {
-    signup: (data: SignupRequest): Promise<SignupResponse> =>
-      request<SignupResponse>(`${BASE}/organizations`, {
+    signup: (data: SignupRequest): Promise<SignupResponse | SignupPending> =>
+      request<SignupResponse | SignupPending>(`${BASE}/organizations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -993,6 +1006,18 @@ export const api = {
         body: JSON.stringify(data),
       }),
     logout: (allSessions = false): Promise<void> => revokeStoredSession(allSessions),
+    completeSignup: (data: { signup_token: string; code: string }): Promise<SignupResponse> =>
+      request<SignupResponse>(`${BASE}/auth/signup/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }),
+    resendSignupCode: (signupToken: string): Promise<{ message: string; sent: boolean }> =>
+      request<{ message: string; sent: boolean }>(`${BASE}/auth/signup/resend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signup_token: signupToken }),
+      }),
     me: (): Promise<CurrentUser> => request<CurrentUser>(`${BASE}/auth/me`),
     verifyEmail: (code: string): Promise<{ message: string; email_verified: boolean }> =>
       request<{ message: string; email_verified: boolean }>(`${BASE}/auth/verify-email`, {

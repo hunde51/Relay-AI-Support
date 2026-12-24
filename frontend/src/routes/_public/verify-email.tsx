@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Loader2, MailCheck } from "lucide-react";
+import { Loader2, MailCheck } from "lucide-react";
 import { AuthCardLayout } from "@/features/auth/components/AuthCardLayout";
+import {
+  clearPendingSignup,
+  readPendingSignup,
+  type PendingSignup,
+} from "@/features/auth/pending-signup";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { api, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import { api, getApiErrorCode, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
 import { useCurrentUser } from "@/lib/queries";
 
@@ -21,20 +26,182 @@ export const Route = createFileRoute("/_public/verify-email")({
 const CODE_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
 
+/**
+ * Two cases share this screen:
+ * - a signup waiting for its code (no account exists yet; finishing creates it),
+ * - a signed-in account that is still unverified (created before verification).
+ */
 function VerifyEmailPage() {
+  const hydrated = useHydrated();
+  const { token: sessionToken } = useAuth();
+  // undefined until this tab's storage has been read (it is not available during SSR).
+  const [pending, setPending] = useState<PendingSignup | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (hydrated) setPending(readPendingSignup());
+  }, [hydrated]);
+
+  if (!hydrated || pending === undefined) return <Loading />;
+  if (pending) return <PendingSignupStep pending={pending} />;
+  if (sessionToken) return <SignedInStep />;
+  return (
+    <AuthCardLayout
+      title="Verify your email"
+      subtitle="There is no sign-up waiting for a code in this browser."
+      footer={
+        <>
+          Already verified?{" "}
+          <Link to="/login" className="font-medium text-brand hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <Link
+        to="/signup"
+        className="inline-flex w-full items-center justify-center rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand hover:bg-brand-hover"
+      >
+        Start sign-up
+      </Link>
+    </AuthCardLayout>
+  );
+}
+
+function PendingSignupStep({ pending }: { pending: PendingSignup }) {
+  const navigate = useNavigate();
+  const auth = useAuth();
+  const [expired, setExpired] = useState(false);
+
+  const startOver = () => {
+    clearPendingSignup();
+    navigate({ to: "/signup" });
+  };
+
+  if (expired) {
+    return (
+      <AuthCardLayout
+        title="Sign-up expired"
+        subtitle="This sign-up was not finished in time. Your account was not created."
+        footer={null}
+      >
+        <button
+          type="button"
+          onClick={startOver}
+          className="inline-flex w-full items-center justify-center rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand hover:bg-brand-hover"
+        >
+          Sign up again
+        </button>
+      </AuthCardLayout>
+    );
+  }
+
+  return (
+    <CodeForm
+      email={pending.email}
+      subtitle="Enter the 6-digit code to create your account."
+      onVerify={async (code) => {
+        try {
+          const res = await api.auth.completeSignup({ signup_token: pending.signupToken, code });
+          clearPendingSignup();
+          auth.login({
+            token: res.access_token,
+            refreshToken: res.refresh_token,
+            userId: res.user_id,
+            organizationId: res.organization_id,
+            role: res.role ?? "admin",
+          });
+          navigate({ to: "/dashboard", replace: true });
+        } catch (err) {
+          if (getApiErrorCode(err) === "signup_expired") {
+            clearPendingSignup();
+            setExpired(true);
+          }
+          throw err;
+        }
+      }}
+      onResend={async () => (await api.auth.resendSignupCode(pending.signupToken)).message}
+      footer={
+        <>
+          Wrong email?{" "}
+          <button
+            type="button"
+            onClick={startOver}
+            className="font-medium text-brand hover:underline"
+          >
+            Start over
+          </button>
+        </>
+      }
+    />
+  );
+}
+
+function SignedInStep() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const hydrated = useHydrated();
-  const { token: sessionToken, userId, logout } = useAuth();
-  const { data: me, isLoading } = useCurrentUser(userId);
+  const { userId, logout } = useAuth();
+  const { data: me } = useCurrentUser(userId);
 
+  useEffect(() => {
+    if (me && (me.email_verified || !me.email_verification_required)) {
+      navigate({ to: "/dashboard", replace: true });
+    }
+  }, [me, navigate]);
+
+  if (!me || me.email_verified || !me.email_verification_required) return <Loading />;
+
+  return (
+    <CodeForm
+      email={me.email}
+      subtitle="Enter the 6-digit code to confirm your email address."
+      startWithCooldown={false}
+      onVerify={async (code) => {
+        await api.auth.verifyEmail(code);
+        await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+        navigate({ to: "/dashboard", replace: true });
+      }}
+      onResend={async () => (await api.auth.resendVerification()).message}
+      footer={
+        <>
+          Wrong account?{" "}
+          <button
+            type="button"
+            onClick={() => {
+              logout();
+              navigate({ to: "/login" });
+            }}
+            className="font-medium text-brand hover:underline"
+          >
+            Sign out
+          </button>
+        </>
+      }
+    />
+  );
+}
+
+function CodeForm({
+  email,
+  subtitle,
+  onVerify,
+  onResend,
+  footer,
+  startWithCooldown = true,
+}: {
+  email: string;
+  subtitle: string;
+  onVerify: (code: string) => Promise<void>;
+  onResend: () => Promise<string>;
+  footer: ReactNode;
+  /** True right after signup: the first email was just sent. */
+  startWithCooldown?: boolean;
+}) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
-  // The signup email was just sent, so the first resend waits a minute too.
-  const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
+  const [cooldown, setCooldown] = useState(startWithCooldown ? RESEND_COOLDOWN_SECONDS : 0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -43,16 +210,7 @@ function VerifyEmailPage() {
     return () => window.clearTimeout(t);
   }, [cooldown]);
 
-  // Nothing to do here once verified (or when this server does not require it).
-  useEffect(() => {
-    if (me && (me.email_verified || !me.email_verification_required)) {
-      navigate({ to: "/dashboard", replace: true });
-    }
-  }, [me, navigate]);
-
-  useEffect(() => {
-    if (hydrated && me) inputRef.current?.focus();
-  }, [hydrated, me]);
+  useEffect(() => inputRef.current?.focus(), []);
 
   const submit = async (value: string) => {
     if (submitting) return;
@@ -64,15 +222,13 @@ function VerifyEmailPage() {
     setError(null);
     setNotice(null);
     try {
-      await api.auth.verifyEmail(value);
-      await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
-      navigate({ to: "/dashboard", replace: true });
+      await onVerify(value);
     } catch (err) {
       setError(
         getApiFieldErrors(err).code ?? getApiErrorMessage(err, "Could not verify the code."),
       );
       setCode("");
-      inputRef.current?.focus();
+      window.setTimeout(() => inputRef.current?.focus(), 0);
     } finally {
       setSubmitting(false);
     }
@@ -96,8 +252,7 @@ function VerifyEmailPage() {
     setError(null);
     setNotice(null);
     try {
-      const res = await api.auth.resendVerification();
-      setNotice(res.message);
+      setNotice(await onResend());
       setCooldown(RESEND_COOLDOWN_SECONDS);
     } catch (err) {
       setError(getApiErrorMessage(err, "Could not send a new code."));
@@ -106,61 +261,14 @@ function VerifyEmailPage() {
     }
   };
 
-  const signOut = () => {
-    logout();
-    navigate({ to: "/login" });
-  };
-
-  if (hydrated && !sessionToken) {
-    return (
-      <AuthCardLayout
-        title="Verify your email"
-        subtitle="Sign in to enter your verification code."
-        footer={null}
-      >
-        <Link
-          to="/login"
-          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand px-4 py-2.5 text-sm font-medium text-on-brand hover:bg-brand-hover"
-        >
-          Sign in <ArrowRight className="h-4 w-4" />
-        </Link>
-      </AuthCardLayout>
-    );
-  }
-
-  if (!hydrated || isLoading || !me || me.email_verified || !me.email_verification_required) {
-    return (
-      <AuthCardLayout title="Verify your email" subtitle="One moment…" footer={null}>
-        <div className="flex justify-center py-6">
-          <Loader2 className="h-7 w-7 animate-spin text-brand" aria-label="Loading" />
-        </div>
-      </AuthCardLayout>
-    );
-  }
-
   return (
-    <AuthCardLayout
-      title="Check your email"
-      subtitle="Enter the 6-digit code to finish creating your account."
-      footer={
-        <>
-          Wrong account?{" "}
-          <button
-            type="button"
-            onClick={signOut}
-            className="font-medium text-brand hover:underline"
-          >
-            Sign out
-          </button>
-        </>
-      }
-    >
+    <AuthCardLayout title="Check your email" subtitle={subtitle} footer={footer}>
       <form onSubmit={onSubmit} noValidate className="space-y-5">
         <div className="flex items-start gap-3 rounded-md border border-line bg-raised-2 px-3 py-3 text-sm">
           <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
           <p className="text-ink-muted">
-            We sent a code to <span className="font-medium text-ink">{me.email}</span>. It expires
-            in 15 minutes.
+            We sent a code to <span className="font-medium text-ink">{email}</span>. It expires in
+            15 minutes.
           </p>
         </div>
 
@@ -221,6 +329,16 @@ function VerifyEmailPage() {
           .
         </p>
       </form>
+    </AuthCardLayout>
+  );
+}
+
+function Loading() {
+  return (
+    <AuthCardLayout title="Verify your email" subtitle="One moment…" footer={null}>
+      <div className="flex justify-center py-6">
+        <Loader2 className="h-7 w-7 animate-spin text-brand" aria-label="Loading" />
+      </div>
     </AuthCardLayout>
   );
 }

@@ -37,12 +37,27 @@ def required(monkeypatch):
     monkeypatch.setattr(settings, "EMAIL_VERIFICATION_REQUIRED", True)
 
 
-def _verify(client, resp, code):
-    return client.post("/auth/verify-email", json={"code": code}, headers=_h(resp))
+def _complete(client, started, code):
+    return client.post("/auth/signup/verify",
+                       json={"signup_token": started.json()["signup_token"], "code": code})
 
 
 def _wrong(code: str) -> str:
     return f"{(int(code) + 1) % 1_000_000:06d}"
+
+
+def _count(session_factory, model, **where) -> int:
+    import asyncio
+    from sqlalchemy import func, select
+
+    async def _run():
+        async with session_factory() as db:
+            stmt = select(func.count()).select_from(model)
+            for k, v in where.items():
+                stmt = stmt.where(getattr(model, k) == v)
+            return (await db.execute(stmt)).scalar_one()
+
+    return asyncio.run(_run())
 
 
 # ── Signup rules ─────────────────────────────────────────────────────────────
@@ -83,140 +98,187 @@ def test_signup_rate_limited_per_ip(client, outbox, monkeypatch):
     assert int(blocked.headers["Retry-After"]) > 0
 
 
-# ── Verification ─────────────────────────────────────────────────────────────
+# ── Pending signup: nothing is written until the code is entered ─────────────
 
-def test_signup_emails_a_six_digit_code_and_the_code_verifies(client, outbox, required):
-    r = _signup(client, "flow@verify.io")
-    assert r.status_code == 201 and r.json()["email_verified"] is False
-    assert len(outbox) == 1 and outbox[0]["to"] == "flow@verify.io"
+def test_signup_writes_no_user_or_org_until_code_entered(client, outbox, required, session_factory):
+    from app.models.org import OrganizationORM, UserORM
+    from app.models.pending_signup import PendingSignupORM
+
+    started = _signup(client, "flow@verify.io", org="Flow Co")
+    assert started.status_code == 202
+    body = started.json()
+    assert body["status"] == "verification_required" and body["email"] == "flow@verify.io"
+    assert body["signup_token"] and "access_token" not in body
+    assert _count(session_factory, UserORM, email="flow@verify.io") == 0
+    assert _count(session_factory, OrganizationORM, name="Flow Co") == 0
+    assert _count(session_factory, PendingSignupORM, email="flow@verify.io") == 1
+
     code = outbox[0]["code"]
     assert len(code) == 6 and code.isdigit()
+    done = _complete(client, started, code)
+    assert done.status_code == 201, done.text
+    assert done.json()["access_token"] and done.json()["email_verified"] is True
+    assert _count(session_factory, UserORM, email="flow@verify.io") == 1
+    assert _count(session_factory, PendingSignupORM, email="flow@verify.io") == 0
+    me = client.get("/auth/me", headers=_h(done)).json()
+    assert me["email_verified"] is True and me["is_owner"] is True
+    assert client.get("/organizations/current", headers=_h(done)).json()["name"] == "Flow Co"
+    # The same signup can never be completed twice.
+    assert _complete(client, started, code).json()["detail"]["code"] == "signup_expired"
 
-    me = client.get("/auth/me", headers=_h(r)).json()
-    assert me["email_verified"] is False and me["email_verification_required"] is True
 
-    ok = _verify(client, r, code)
-    assert ok.status_code == 200 and ok.json()["email_verified"] is True
-    assert client.get("/auth/me", headers=_h(r)).json()["email_verified"] is True
-    # Verified users are no longer gated.
-    assert client.get("/organizations/current", headers=_h(r)).status_code == 200
-
-
-def test_code_is_not_stored_in_clear(client, outbox, required, session_factory):
+def test_pending_signup_stores_only_hashes(client, outbox, required, session_factory):
     import asyncio
     from sqlalchemy import select
-    from app.models.email_verification import EmailVerificationTokenORM
+    from app.models.pending_signup import PendingSignupORM
 
-    _signup(client, "hash@verify.io")
+    started = _signup(client, "hash@verify.io")
 
-    async def _hashes():
+    async def _row():
         async with session_factory() as db:
-            return (await db.execute(select(EmailVerificationTokenORM.token_hash))).scalars().all()
+            return (await db.execute(select(PendingSignupORM))).scalar_one()
 
-    hashes = asyncio.run(_hashes())
-    assert hashes and outbox[0]["code"] not in hashes[0] and len(hashes[0]) == 64
+    row = asyncio.run(_row())
+    assert row.password_hash.startswith("$2") and PASSWORD not in row.password_hash
+    assert outbox[0]["code"] not in row.code_hash and len(row.code_hash) == 64
+    assert started.json()["signup_token"] not in row.signup_token_hash
 
 
-def test_unverified_user_is_blocked_from_the_portal(client, outbox, required):
-    r = _signup(client, "gate@verify.io")
-    for path in ("/organizations/current", "/api-keys", "/tickets", "/members"):
-        resp = client.get(path, headers=_h(r))
-        assert resp.status_code == 403, path
-        assert resp.json()["detail"]["code"] == "email_not_verified"
-    assert client.get("/auth/me", headers=_h(r)).status_code == 200
+def test_login_impossible_before_verification(client, outbox, required):
+    _signup(client, "early@verify.io")
+    assert client.post("/auth/login", json={"email": "early@verify.io", "password": PASSWORD}).status_code == 401
 
 
 def test_wrong_code_counts_attempts_then_burns_the_code(client, outbox, required):
-    r = _signup(client, "wrong@verify.io")
+    started = _signup(client, "wrong@verify.io")
     good = outbox[0]["code"]
     bad = _wrong(good)
     for left in (4, 3, 2, 1):
-        resp = _verify(client, r, bad)
+        resp = _complete(client, started, bad)
         assert resp.status_code == 400
         assert resp.json()["detail"]["code"] == "invalid_verification_code"
         assert f"{left} attempt" in resp.json()["detail"]["field_errors"]["code"]
-    locked = _verify(client, r, bad)
-    assert locked.json()["detail"]["code"] == "verification_code_locked"
-    # Even the right code no longer works: a new one must be requested.
-    assert _verify(client, r, good).json()["detail"]["code"] == "verification_code_expired"
+    assert _complete(client, started, bad).json()["detail"]["code"] == "verification_code_locked"
+    assert _complete(client, started, good).json()["detail"]["code"] == "verification_code_expired"
 
 
 @pytest.mark.parametrize("code", ["", "12345", "1234567", "abcdef"])
 def test_malformed_code_rejected_without_using_an_attempt(client, outbox, required, code):
-    r = _signup(client, f"fmt{len(code)}{code[:1]}@verify.io")
-    resp = _verify(client, r, code)
+    started = _signup(client, f"fmt{len(code)}{code[:1]}@verify.io")
+    resp = _complete(client, started, code)
     assert resp.status_code == 422 and "code" in resp.json()["detail"]["field_errors"]
-    assert _verify(client, r, outbox[0]["code"]).status_code == 200
+    assert _complete(client, started, outbox[0]["code"]).status_code == 201
 
 
 def test_code_with_spaces_accepted(client, outbox, required):
-    r = _signup(client, "spaces@verify.io")
+    started = _signup(client, "spaces@verify.io")
     code = outbox[0]["code"]
-    assert _verify(client, r, f"{code[:3]} {code[3:]}").status_code == 200
+    assert _complete(client, started, f"{code[:3]} {code[3:]}").status_code == 201
 
 
 def test_expired_code_rejected(client, outbox, required, monkeypatch):
     from datetime import timedelta
     import app.api.auth as auth_mod
 
-    r = _signup(client, "late@verify.io")
+    started = _signup(client, "late@verify.io")
     real_now = auth_mod.utc_now
     monkeypatch.setattr(auth_mod, "utc_now", lambda: real_now() + timedelta(minutes=16))
-    resp = _verify(client, r, outbox[0]["code"])
-    assert resp.json()["detail"]["code"] == "verification_code_expired"
+    assert _complete(client, started, outbox[0]["code"]).json()["detail"]["code"] == "verification_code_expired"
 
 
-def test_codes_are_per_user(client, outbox, required):
-    a = _signup(client, "a@peruser.io")
-    b = _signup(client, "b@peruser.io")
-    code_a = outbox[0]["code"]
-    if code_a != outbox[1]["code"]:
-        assert _verify(client, b, code_a).status_code == 400
-    assert _verify(client, a, code_a).status_code == 200
+def test_pending_signup_expires_after_a_day(client, outbox, required, monkeypatch):
+    from datetime import timedelta
+    import app.api.auth as auth_mod
+
+    started = _signup(client, "stale@verify.io")
+    real_now = auth_mod.utc_now
+    monkeypatch.setattr(auth_mod, "utc_now", lambda: real_now() + timedelta(hours=25))
+    assert _complete(client, started, outbox[0]["code"]).json()["detail"]["code"] == "signup_expired"
 
 
-def test_verify_requires_sign_in(client):
-    assert client.post("/auth/verify-email", json={"code": "123456"}).status_code == 401
-    assert client.post("/auth/verify-email/resend").status_code == 401
+def test_bad_signup_token_rejected(client):
+    for token in ("", "nope"):
+        r = client.post("/auth/signup/verify", json={"signup_token": token, "code": "123456"})
+        assert r.status_code == 400 and r.json()["detail"]["code"] == "signup_expired"
 
 
-def test_not_enforced_without_email_provider(client, outbox, monkeypatch):
-    """Local development without Resend/SMTP is never stuck behind a code it cannot receive."""
-    monkeypatch.setattr(settings, "EMAIL_VERIFICATION_REQUIRED", None)  # the real default
-    r = _signup(client, "devmode@verify.io")
-    assert client.get("/auth/me", headers=_h(r)).json()["email_verification_required"] is False
-    assert client.get("/organizations/current", headers=_h(r)).status_code == 200
-    assert client.post("/api-keys", json={"name": "p", "environment": "production",
-                                          "scopes": ["tickets:read"]}, headers=_h(r)).status_code == 201
+def test_signing_up_again_replaces_the_pending_signup(client, outbox, required, session_factory):
+    from app.models.pending_signup import PendingSignupORM
+
+    first = _signup(client, "again@verify.io", org="Old Name")
+    second = _signup(client, "again@verify.io", org="New Name")
+    assert _count(session_factory, PendingSignupORM, email="again@verify.io") == 1
+    assert _complete(client, first, outbox[0]["code"]).json()["detail"]["code"] == "signup_expired"
+    done = _complete(client, second, outbox[1]["code"])
+    assert done.status_code == 201
+    assert client.get("/organizations/current", headers=_h(done)).json()["name"] == "New Name"
 
 
-def test_resend_replaces_old_code_and_is_rate_limited(client, outbox, required, monkeypatch):
+def test_existing_account_email_refused_at_start(client, outbox, required):
+    started = _signup(client, "taken@verify.io")
+    assert _complete(client, started, outbox[0]["code"]).status_code == 201
+    again = _signup(client, "taken@verify.io")
+    assert again.status_code == 409 and "admin_email" in again.json()["detail"]["field_errors"]
+
+
+def test_resend_replaces_code_and_is_rate_limited(client, outbox, required, monkeypatch):
     monkeypatch.setattr("app.api.auth.is_email_configured", lambda: True)
     monkeypatch.setattr(get_verify_resend_rate_limiter(), "max_attempts", 2)
-    r = _signup(client, "resend@verify.io")
+    started = _signup(client, "resend@verify.io")
+    token = {"signup_token": started.json()["signup_token"]}
     first = outbox[0]["code"]
 
-    resp = client.post("/auth/verify-email/resend", headers=_h(r))
-    assert resp.status_code == 200 and resp.json()["sent"] is True
-    assert len(outbox) == 2
+    r = client.post("/auth/signup/resend", json=token)
+    assert r.status_code == 200 and r.json()["sent"] is True and len(outbox) == 2
     if first != outbox[1]["code"]:
-        assert _verify(client, r, first).status_code == 400  # replaced
-
-    assert client.post("/auth/verify-email/resend", headers=_h(r)).status_code == 200
-    limited = client.post("/auth/verify-email/resend", headers=_h(r))
+        assert _complete(client, started, first).status_code == 400
+    assert client.post("/auth/signup/resend", json=token).status_code == 200
+    limited = client.post("/auth/signup/resend", json=token)
     assert limited.status_code == 429
-    assert limited.json()["detail"]["code"] == "too_many_verification_emails"
-
-    assert _verify(client, r, outbox[-1]["code"]).status_code == 200
-    done = client.post("/auth/verify-email/resend", headers=_h(r))
-    assert done.status_code == 200 and done.json()["email_verified"] is True
+    assert _complete(client, started, outbox[-1]["code"]).status_code == 201
 
 
 def test_resend_without_email_provider_reports_503(client, outbox, required):
-    r = _signup(client, "noprovider@verify.io")
-    resp = client.post("/auth/verify-email/resend", headers=_h(r))
-    assert resp.status_code == 503
-    assert resp.json()["detail"]["code"] == "email_unavailable"
+    started = _signup(client, "noprovider@verify.io")
+    r = client.post("/auth/signup/resend", json={"signup_token": started.json()["signup_token"]})
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "email_unavailable"
+
+
+def test_created_immediately_when_verification_not_required(client, outbox, monkeypatch):
+    """Local development without Resend/SMTP: no code to receive, so the account is created at once."""
+    monkeypatch.setattr(settings, "EMAIL_VERIFICATION_REQUIRED", None)  # the real default
+    r = _signup(client, "devmode@verify.io")
+    assert r.status_code == 201 and r.json()["access_token"]
+    assert client.get("/auth/me", headers=_h(r)).json()["email_verification_required"] is False
+    assert client.get("/organizations/current", headers=_h(r)).status_code == 200
+    assert outbox == []
+
+
+# ── Accounts created before verification existed (signed-in code flow) ──────
+
+def _legacy_unverified(client, email):
+    """An account that exists unverified (created while verification was off)."""
+    return _signup(client, email)
+
+
+def test_unverified_account_is_gated_and_can_verify_with_a_code(client, outbox, monkeypatch):
+    r = _legacy_unverified(client, "legacy@verify.io")
+    monkeypatch.setattr(settings, "EMAIL_VERIFICATION_REQUIRED", True)
+    monkeypatch.setattr("app.api.auth.is_email_configured", lambda: True)
+    for path in ("/organizations/current", "/api-keys", "/tickets"):
+        resp = client.get(path, headers=_h(r))
+        assert resp.status_code == 403 and resp.json()["detail"]["code"] == "email_not_verified", path
+    assert client.post("/auth/verify-email/resend", headers=_h(r)).status_code == 200
+    bad = client.post("/auth/verify-email", json={"code": _wrong(outbox[-1]["code"])}, headers=_h(r))
+    assert bad.json()["detail"]["code"] == "invalid_verification_code"
+    ok = client.post("/auth/verify-email", json={"code": outbox[-1]["code"]}, headers=_h(r))
+    assert ok.status_code == 200
+    assert client.get("/organizations/current", headers=_h(r)).status_code == 200
+
+
+def test_signed_in_verify_requires_sign_in(client):
+    assert client.post("/auth/verify-email", json={"code": "123456"}).status_code == 401
+    assert client.post("/auth/verify-email/resend").status_code == 401
 
 
 def test_invited_member_is_verified(client, outbox, monkeypatch):

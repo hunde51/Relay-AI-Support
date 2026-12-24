@@ -17,7 +17,8 @@ import {
   PASSWORD_TOO_SHORT,
 } from "@/features/auth/constants";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { api, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import { api, getApiErrorMessage, getApiFieldErrors, isSignupPending } from "@/lib/api/client";
+import { clearPendingSignup, savePendingSignup } from "@/features/auth/pending-signup";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/_public/signup")({
@@ -103,6 +104,13 @@ function SignupPage() {
         org_name: companyName.trim(),
         password,
       });
+      if (isSignupPending(res)) {
+        // No account yet: it is created once the emailed code is entered.
+        savePendingSignup({ signupToken: res.signup_token, email: res.email });
+        navigate({ to: "/verify-email" });
+        return;
+      }
+      clearPendingSignup();
       auth.login({
         token: res.access_token,
         refreshToken: res.refresh_token,
@@ -110,7 +118,7 @@ function SignupPage() {
         organizationId: res.organization_id,
         role: res.role ?? "admin",
       });
-      navigate({ to: res.email_verification_required ? "/verify-email" : "/dashboard" });
+      navigate({ to: "/dashboard" });
     } catch (err) {
       const fieldErrors: FieldErrors = {};
       for (const [key, message] of Object.entries(getApiFieldErrors(err))) {
