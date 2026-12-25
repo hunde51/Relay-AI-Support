@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
@@ -6,8 +6,12 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { api, getApiErrorMessage } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
 import { PASSWORD_MAX_LENGTH } from "@/features/auth/constants";
+import { safeRedirect } from "@/lib/auth/redirect";
 
 export const Route = createFileRoute("/_public/login")({
+  // Where to go after signing in (set by the portal guard). Checked by safeRedirect.
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
+    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
   head: () => ({
     meta: [
       { title: "Sign in — RelayAI" },
@@ -20,6 +24,13 @@ export const Route = createFileRoute("/_public/login")({
 function LoginPage() {
   const navigate = useNavigate();
   const auth = useAuth();
+  const { redirect } = Route.useSearch();
+  const target = safeRedirect(redirect);
+
+  // Already signed in: the sign-in form has nothing to do.
+  useEffect(() => {
+    if (auth.ready && auth.token) navigate({ href: target, replace: true });
+  }, [auth.ready, auth.token, target, navigate]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -49,7 +60,7 @@ function LoginPage() {
         organizationId: res.organization_id,
         role: res.role,
       });
-      navigate({ to: "/dashboard" });
+      navigate({ href: target, replace: true });
     } catch (err) {
       setServerError(getApiErrorMessage(err, "Invalid email or password."));
     } finally {

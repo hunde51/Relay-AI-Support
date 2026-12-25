@@ -1,5 +1,7 @@
 import { Bell, Search, ChevronDown, Menu } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth";
+import { useCurrentUser } from "@/lib/queries";
 
 interface DeveloperTopbarProps {
   onOpenCommand: () => void;
@@ -8,6 +10,16 @@ interface DeveloperTopbarProps {
 
 export function DeveloperTopbar({ onOpenCommand, onToggleMobileNav }: DeveloperTopbarProps) {
   const auth = useAuth();
+  const navigate = useNavigate();
+  const { data: me } = useCurrentUser(auth.userId);
+  const displayName = me?.name ?? "Signed in";
+  const initials =
+    displayName
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "RL";
 
   return (
     <header className="flex h-14 items-center justify-between gap-3 border-b border-border bg-background/80 px-3 backdrop-blur-md md:px-6 sticky top-0 z-30">
@@ -37,17 +49,21 @@ export function DeveloperTopbar({ onOpenCommand, onToggleMobileNav }: DeveloperT
         </button>
         {auth.token ? (
           <>
-            <div className="flex items-center gap-1.5 rounded-lg pl-1 pr-1.5 md:pr-2 py-1" title={auth.organizationId ?? ""}>
+            <div
+              className="flex items-center gap-1.5 rounded-lg pl-1 pr-1.5 md:pr-2 py-1"
+              title={me?.email ?? ""}
+            >
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-primary/40 to-info/40 text-xs font-medium text-foreground">
-                {(auth.userId ?? "RL").slice(0, 2).toUpperCase()}
+                {initials}
               </div>
-              <span className="hidden sm:block text-sm max-w-[120px] truncate">
-                {auth.userId ?? "Signed in"}
-              </span>
+              <span className="hidden sm:block text-sm max-w-[120px] truncate">{displayName}</span>
               <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-muted-foreground shrink-0" />
             </div>
             <button
-              onClick={() => auth.logout()}
+              onClick={() => {
+                auth.logout();
+                navigate({ to: "/login", replace: true });
+              }}
               className="rounded bg-red-600 px-2 md:px-3 py-1 text-white text-xs md:text-sm"
             >
               Logout
