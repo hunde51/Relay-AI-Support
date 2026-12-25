@@ -606,6 +606,11 @@ async def accept_invitation(
         record_audit(db, organization_id=organization_id, actor_user_id=user.id,
                      action="invitation.accepted", resource_type="invitation", resource_id=invitation_id,
                      metadata={"user_id": user.id, "role": role, "as_owner": as_owner})
+        from app.services import notification_service
+
+        notification_service.add(
+            db, organization_id, "member_joined", f"{name or email} joined your team",
+            f"{email} accepted the invitation as {role}.", link="/team")
         await db.commit()
     except IntegrityError:
         # Lost a race with a concurrent signup/acceptance for the same email;

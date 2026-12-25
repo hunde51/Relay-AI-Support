@@ -37,7 +37,7 @@ from app.models.knowledge import (
 )
 from app.models.org import OrganizationORM
 from app.ai_engine import vector_store
-from app.services import rag_service, storage_service
+from app.services import notification_service, rag_service, storage_service
 from app.services.audit_service import record_audit
 
 logger = logging.getLogger(__name__)
@@ -749,6 +749,10 @@ async def _publish(
     job.error_code = job.error = None
     job.metadata_json = {"chunks": len(chunks), "version_number": version.version_number,
                          "canonical_text_sha256": canonical_sha}
+    if job.kind != kp.JOB_KIND_REINDEX:                       # a rebuild changes nothing for people
+        notification_service.add(
+            db, doc.organization_id, "kb_document_ready", f"Document ready: {doc.title}",
+            f"The AI can now answer from it ({len(chunks)} passages).", link="/knowledge-base")
     await db.commit()
 
     for document_id, index_id in stale:
@@ -792,6 +796,10 @@ async def _fail(
     job.error_code, job.error = code, message
     version_status = kp.VER_EMPTY_CONTENT if code == "empty_content" else kp.VER_FAILED
     await _settle_version_after_stop(db, job_id, version_status, code)
+    if doc is not None and doc.status not in kp.DOC_GONE:
+        notification_service.add(
+            db, job.organization_id, "kb_document_failed", f"Document failed: {doc.title}",
+            f"{message} Retry it on the Knowledge page.", link="/knowledge-base")
     await db.commit()
     if doc is not None and doc.status == kp.DOC_DELETING:
         await cleanup_document(db, doc.id)

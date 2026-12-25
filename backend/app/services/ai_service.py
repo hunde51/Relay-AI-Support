@@ -139,6 +139,13 @@ async def _process_ai_run(db: AsyncSession, ai_run_id: str, *, allow_retry: bool
         else:
             ai_run.status, ai_run.error, ai_run.error_code = "failed", safe_run_error(e), code
             ai_run.completed_at, ai_run.lease_expires_at = _utc_now(), None
+            if ai_run.trigger in ai_run_service.AUTOMATIC_TRIGGERS:   # a manual run shows its error
+                from app.services import notification_service
+
+                notification_service.add(
+                    db, ai_run.organization_id, "ai_failed", "The AI could not answer a ticket",
+                    f"Ticket {ai_run.ticket_id} needs your team: the AI run failed ({code}).",
+                    link=notification_service.ticket_link(ai_run.ticket_id))
             try:
                 await _release_reservation(db, ai_run.id)
             except Exception:

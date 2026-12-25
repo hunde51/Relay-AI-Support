@@ -561,6 +561,7 @@ async def disable_endpoint(db: AsyncSession, endpoint_id: str, now: datetime, re
         title="A webhook endpoint was disabled",
         body=f"{ep.url} failed {ep.consecutive_failures} times in a row since "
              f"{_iso(ep.failing_since)}. Fix it and resume it in Settings → Webhooks.",
+        link="/integrations",
     ))
     await db.commit()
     logger.warning("webhook.endpoint_disabled", extra={"endpoint_id": ep.id, "organization_id": ep.organization_id})

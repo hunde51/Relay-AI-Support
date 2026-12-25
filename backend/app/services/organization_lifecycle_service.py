@@ -244,7 +244,7 @@ async def finalize_closure(db: AsyncSession, company_id: str, *, actor_admin_id:
     """
     from app.models.ai import AIResponseORM, AIRunORM, AIStepORM, AISuggestedActionORM, AIToolCallORM
     from app.models.api_key import ApiKeyORM
-    from app.models.audit import NotificationORM
+    from app.models.audit import NotificationORM, NotificationReadORM
     from app.models.email import EmailIntegrationORM, EmailMessageORM
     from app.models.export import OrganizationExportORM
     from app.models.ticket import (
@@ -313,6 +313,7 @@ async def finalize_closure(db: AsyncSession, company_id: str, *, actor_admin_id:
     await _count_delete(db, delete(TagORM).where(TagORM.organization_id == company_id))
     counts["email_integrations_deleted"] = await _count_delete(db, delete(EmailIntegrationORM).where(
         EmailIntegrationORM.organization_id == company_id))
+    await _count_delete(db, delete(NotificationReadORM).where(NotificationReadORM.organization_id == company_id))
     counts["notifications_deleted"] = await _count_delete(db, delete(NotificationORM).where(
         NotificationORM.organization_id == company_id))
     exports = (await db.execute(select(OrganizationExportORM).where(

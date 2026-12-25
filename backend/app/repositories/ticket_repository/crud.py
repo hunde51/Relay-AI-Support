@@ -32,7 +32,7 @@ async def get_all(db: AsyncSession, filters: TicketFilters, current_user: dict |
         q = q.where(TicketORM.created_at <= filters.created_to)
     if filters.search:
         term = f"%{filters.search}%"
-        q = q.where(TicketORM.title.ilike(term) | TicketORM.message.ilike(term))
+        q = q.where(TicketORM.title.ilike(term) | TicketORM.message.ilike(term) | TicketORM.id.ilike(term))
 
     total_result = await db.execute(select(func.count()).select_from(q.subquery()))
     total = total_result.scalar_one()

@@ -146,8 +146,57 @@ async def _automatic_skip_reason(db: AsyncSession, ticket, trigger: str) -> str 
     return None
 
 
-async def _record_skip(db: AsyncSession, ticket, reason: str, extra: dict | None = None) -> dict:
+# Why the AI did not start on a customer's ticket or message, when the team must answer instead.
+_TEAM_MUST_ANSWER = {
+    CHANNEL_OFF: "AI is off for {channel} tickets",
+    "ai_disabled": "AI is turned off for your company",
+    "ticket_rate_limited": "the AI already answered this ticket several times this hour",
+    "test_runs_limited": "today's automatic AI runs for test tickets are used up",
+    "ai_run_limit_exceeded": "your company's monthly AI runs are used up",
+}
+_CHANNEL_NAMES = {"widget": "chat widget", "api": "API", "email": "email"}
+
+
+def _snapshot(ticket) -> dict:
+    """What the notice needs, read while the ticket is loaded (a rollback expires it)."""
+    return {"id": ticket.id, "title": ticket.title, "organization_id": ticket.organization_id,
+            "environment": ticket.environment or "production"}
+
+
+async def _notify_team_must_answer(db: AsyncSession, ticket: dict, trigger: str, reason: str) -> bool:
+    """Tell the team a customer waits when the AI will not answer (caller commits). False when
+    the reason needs no notice (a closed ticket, a suspended company, a rerun)."""
+    from app.models.ticket import TicketMessageORM
+    from app.services import notification_service
+
+    channel = CHANNEL_OF.get(trigger)
+    why = _TEAM_MUST_ANSWER.get(reason)
+    if channel is None or why is None:
+        return False
+    if trigger.endswith("_message"):
+        reply = True
+    elif trigger.endswith("_ticket"):
+        reply = False
+    else:                                                 # email: a reply has customer messages
+        reply = bool((await db.execute(select(func.count()).select_from(TicketMessageORM).where(
+            TicketMessageORM.ticket_id == ticket["id"], TicketMessageORM.sender_type == "customer",
+        ))).scalar_one())
+    why = why.format(channel=_CHANNEL_NAMES[channel])
+    test = " (test)" if ticket["environment"] != "production" else ""
+    notification_service.add(
+        db, ticket["organization_id"], "ticket_customer_reply" if reply else "ticket_new",
+        f"{'Customer replied' if reply else 'New ticket'}: {ticket['title']}",
+        f"{why[0].upper()}{why[1:]}, so your team needs to answer ticket {ticket['id']}{test}.",
+        link=notification_service.ticket_link(ticket["id"]),
+    )
+    return True
+
+
+async def _record_skip(db: AsyncSession, ticket, reason: str, extra: dict | None = None,
+                       trigger: str | None = None) -> dict:
     ticket_repository.add_event(db, ticket, Actor.system(), "ai_skipped", None, None, {"reason": reason, **(extra or {})})
+    if trigger:
+        await _notify_team_must_answer(db, _snapshot(ticket), trigger, reason)
     await db.commit()
     logger.info("ai.run.skipped", extra={"ticket_id": ticket.id, "org": ticket.organization_id, "reason": reason})
     return {"skipped": True, "reason": reason, "ticket_id": ticket.id}
@@ -187,10 +236,13 @@ async def enqueue(
     if automatic:
         reason = await _automatic_skip_reason(db, ticket, trigger)
         if reason == CHANNEL_OFF:                             # the normal state of a channel: no ticket event
+            snapshot = _snapshot(ticket)
             await db.rollback()
+            if await _notify_team_must_answer(db, snapshot, trigger, reason):
+                await db.commit()
             return {"skipped": True, "reason": reason, "ticket_id": ticket_id}
         if reason:
-            return await _record_skip(db, ticket, reason)
+            return await _record_skip(db, ticket, reason, trigger=trigger)
 
     active = await _active_run(db, ticket_id)
     if active is not None:
@@ -207,7 +259,7 @@ async def enqueue(
         if not automatic:
             raise
         ticket = await ticket_repository.get_by_id(db, ticket_id)   # reserve_ai_run rolled back
-        return await _record_skip(db, ticket, exc.code, {"limit": exc.extra.get("limit")})
+        return await _record_skip(db, ticket, exc.code, {"limit": exc.extra.get("limit")}, trigger=trigger)
 
     now = utc_now()
     run = AIRunORM(

@@ -440,7 +440,8 @@ def require_person(db: AsyncSession, p: AISuggestedActionORM, reason: str | None
     db.add(NotificationORM(
         organization_id=p.organization_id, user_id=None, type="ai_review_needed",
         title="An AI proposal needs review",
-        body=f"{(p.proposal_type or 'proposal').replace('_', ' ')} for ticket {p.ticket_id}"))
+        body=f"{(p.proposal_type or 'proposal').replace('_', ' ')} for ticket {p.ticket_id}",
+        link=f"/tickets/{p.ticket_id}"))
 
 
 async def _hand_over(db: AsyncSession, proposal_id: str, organization_id: str, reason: str) -> None:
@@ -508,7 +509,8 @@ async def _notify_handover(db: AsyncSession, proposal_id: str, organization_id: 
         db.add(NotificationORM(
             organization_id=organization_id, user_id=None, type="ai_handover",
             title="A customer is waiting for your team",
-            body=f"RelayAI did not answer ticket {ticket_id}: please reply to the customer."))
+            body=f"RelayAI did not answer ticket {ticket_id}: please reply to the customer.",
+            link=f"/tickets/{ticket_id}"))
         await db.commit()
     except Exception:                                         # the note is posted; a lost notice is logged
         await db.rollback()

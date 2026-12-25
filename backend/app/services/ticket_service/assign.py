@@ -81,6 +81,13 @@ async def assign_ticket(
     # Doc 17: also for unassignment (data.ticket.assignee_id is then null).
     await fx.webhook(db, ticket, "ticket.assigned", {"assignee_id": assignee_id, "change": change}, changes)
     fx.broadcast({"event": "ticket_assigned", "ticket_id": ticket.id, "assignee_id": assignee_id})
+    if assignee_id and assignee_id != actor.user_id:          # nobody is told about their own choice
+        from app.services import notification_service
+
+        notification_service.add(
+            db, ticket.organization_id, "ticket_assigned", f"Assigned to you: {ticket.title}",
+            f"Ticket {ticket.id} is now yours.", link=notification_service.ticket_link(ticket.id),
+            user_id=assignee_id)
     await commit(db, fx, ticket)
     return ticket
 

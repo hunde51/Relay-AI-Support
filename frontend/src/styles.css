@@ -392,3 +392,12 @@ html[data-public-theme="light"] body:has(.public-theme) {
 .portal-theme .text-primary {
   color: var(--brand-ink);
 }
+
+/* A row the global search jumped to (Settings): highlighted for two seconds. */
+.search-target {
+  background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
+  transition:
+    background-color 0.3s,
+    box-shadow 0.3s;
+}

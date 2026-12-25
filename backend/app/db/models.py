@@ -39,6 +39,7 @@ from app.models import (  # noqa: F401
     InvitationORM,
     AuditLogORM,
     NotificationORM,
+    NotificationReadORM,
     WebhookEndpointORM,
     WebhookDeliveryORM,
     WebhookDeliveryAttemptORM,

@@ -33,7 +33,8 @@ export function RevealApiKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) setVisible(false); onOpenChange(v); }}>
-      <DialogContent className="sm:max-w-md">
+      {/* min-w-0 below: the dialog is a grid, and a long unbroken key would otherwise widen its column. */}
+      <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Save your API key</DialogTitle>
           <DialogDescription>
@@ -41,15 +42,17 @@ export function RevealApiKeyDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
-          <div className="relative">
+        <div className="min-w-0 space-y-3">
+          <div className="relative min-w-0">
             <Input
               readOnly
               type={visible ? "text" : "password"}
               value={apiKey}
-              className="font-mono text-xs pr-20"
+              aria-label="API key"
+              spellCheck={false}
+              className="min-w-0 text-ellipsis pr-[4.75rem] font-mono text-xs md:text-xs"
             />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
+            <div className="absolute right-1 top-1/2 flex -translate-y-1/2 gap-0.5 rounded-md bg-background">
               <Button
                 type="button"
                 size="icon"
@@ -77,7 +80,7 @@ export function RevealApiKeyDialog({
             </div>
           </div>
 
-          <div className="rounded-md bg-muted p-3 text-xs font-mono text-muted-foreground leading-relaxed">
+          <div className="min-w-0 break-all rounded-md bg-muted p-3 font-mono text-xs leading-relaxed text-muted-foreground">
             <span className="text-foreground">X-API-Key: </span>
             {visible ? apiKey : "••••••••••••••••••••••••"}
           </div>
