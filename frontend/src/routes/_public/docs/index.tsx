@@ -74,10 +74,19 @@ function DocsIndexPage() {
             </thead>
             <tbody className="divide-y divide-line text-ink">
               <tr>
-                <td className="px-4 py-3">External ticket creation &amp; lookup</td>
+                <td className="px-4 py-3">Tickets, conversation &amp; follow-up messages</td>
                 <td className="px-4 py-3 font-mono text-xs">
-                  POST /v1/tickets, GET /v1/tickets/{"{id}"}
+                  /v1/tickets, /v1/tickets/{"{id}"}/messages
                 </td>
+                <td className="px-4 py-3">
+                  <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
+                    Available
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <td className="px-4 py-3">Customers</td>
+                <td className="px-4 py-3 font-mono text-xs">/v1/customers</td>
                 <td className="px-4 py-3">
                   <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
                     Available
@@ -105,11 +114,13 @@ function DocsIndexPage() {
                 </td>
               </tr>
               <tr>
-                <td className="px-4 py-3">Knowledge ingestion &amp; retrieval</td>
-                <td className="px-4 py-3 font-mono text-xs">Workspace /knowledge/* (JWT)</td>
+                <td className="px-4 py-3">Knowledge search &amp; document list</td>
+                <td className="px-4 py-3 font-mono text-xs">
+                  POST /v1/knowledge/search, GET /v1/knowledge/documents (upload in the portal)
+                </td>
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-page-alt px-2 py-0.5 text-xs font-medium text-ink-muted">
-                    Workspace only · /v1 planned
+                  <span className="rounded-full bg-ok/10 px-2 py-0.5 text-xs font-medium text-ok">
+                    Available
                   </span>
                 </td>
               </tr>

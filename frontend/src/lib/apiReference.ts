@@ -197,7 +197,7 @@ export const ENDPOINTS: Endpoint[] = [
     },
     success: "201 Created (200 on an idempotent replay)",
     example: TICKET_EXAMPLE,
-    errors: ["422"],
+    errors: ["402", "409", "422"],
   },
   {
     id: "ticket-get",
@@ -512,6 +512,12 @@ export const ERRORS: ApiError[] = [
       "Check RELAYAI_API_KEY on your server; create a new key if it was revoked or expired. Don't retry.",
   },
   {
+    status: "402",
+    meaning: "Your company's monthly ticket limit is reached",
+    codes: "ticket_limit_exceeded",
+    action: "Upgrade the plan in the portal, or wait for next month. Don't retry.",
+  },
+  {
     status: "403",
     meaning:
       "The key lacks this endpoint's scope (error.scope names it), or the company is suspended",
@@ -564,6 +570,9 @@ export const ERROR_EXAMPLE = {
   },
 };
 
+/** Requests per minute per key (API_KEY_RATE_LIMIT_{PRODUCTION,TEST}_PER_MINUTE); a plan may set less. */
+export const KEY_RATE_LIMITS = { live: 300, test: 30 } as const;
+
 // ── URL + code generation ────────────────────────────────────────────────────
 
 export const LANGUAGES = ["cURL", "Node.js", "Python", "PHP", "Go"] as const;
@@ -586,6 +595,14 @@ export function buildUrl(
     Object.entries(query).filter(([, v]) => v.trim() !== ""),
   ).toString();
   return `${base.replace(/\/$/, "")}${path}${qs ? `?${qs}` : ""}`;
+}
+
+const EXAMPLE_IDS = { ticket: TICKET_EXAMPLE.id, customer: CUSTOMER_EXAMPLE.id } as const;
+
+/** The endpoint's URL for an example: ids from the example responses, query fields at their defaults. */
+export function exampleUrl(base: string, e: Endpoint): string {
+  const query = Object.fromEntries((e.query ?? []).map((q) => [q.name, q.def ?? ""]));
+  return buildUrl(base, e, e.pathParam ? EXAMPLE_IDS[e.pathParam.source] : "", query);
 }
 
 function pad(n: number) {

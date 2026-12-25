@@ -1,4 +1,4 @@
-// Unit tests for the API docs code generators (src/dashboards/developer/components/api-keys/apiReference.ts).
+// Unit tests for the API docs code generators (src/lib/apiReference.ts).
 // Run: npm run test:api-docs   (Node 22+, no extra dependencies)
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import {
   pyLiteral,
   shape,
   snippet,
-} from "../src/dashboards/developer/components/api-keys/apiReference.ts";
+} from "../src/lib/apiReference.ts";
 
 const BASE = "https://api.example.com";
 const byId = (id: string) => ENDPOINTS.find((e) => e.id === id)!;

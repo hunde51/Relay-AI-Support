@@ -7,7 +7,6 @@ import { ApiKeyTable } from "@/dashboards/developer/components/api-keys/ApiKeyTa
 import { CreateApiKeyDialog } from "@/dashboards/developer/components/api-keys/CreateApiKeyDialog";
 import { RevealApiKeyDialog } from "@/dashboards/developer/components/api-keys/RevealApiKeyDialog";
 import { ApiGuide } from "@/dashboards/developer/components/api-keys/ApiGuide";
-import { keyStatus } from "@/dashboards/developer/components/api-keys/ApiKeyTable";
 
 export const Route = createFileRoute("/_app/api-keys")({
   head: () => ({
@@ -23,8 +22,6 @@ function ApiKeysPage() {
   const { data: apiKeys = [], isLoading } = useApiKeys();
   const [createOpen, setCreateOpen] = useState(false);
   const [revealData, setRevealData] = useState<{ key: string; name: string } | null>(null);
-  // The API console's key: in memory for this tab only, never stored.
-  const [consoleKey, setConsoleKey] = useState("");
 
   function handleCreated(key: string, name: string) {
     setRevealData({ key, name });
@@ -53,12 +50,7 @@ function ApiKeysPage() {
         />
       </section>
 
-      <ApiGuide
-        apiKey={consoleKey}
-        onApiKeyChange={setConsoleKey}
-        onCreateKey={() => setCreateOpen(true)}
-        activeKeys={apiKeys.filter((k) => keyStatus(k) === "active").length}
-      />
+      <ApiGuide />
 
       <CreateApiKeyDialog
         open={createOpen}
@@ -72,10 +64,6 @@ function ApiKeysPage() {
           onOpenChange={(v) => !v && setRevealData(null)}
           apiKey={revealData.key}
           keyName={revealData.name}
-          onUseInConsole={(key) => {
-            setConsoleKey(key);
-            document.getElementById("api-guide")?.scrollIntoView({ behavior: "smooth" });
-          }}
         />
       )}
     </div>

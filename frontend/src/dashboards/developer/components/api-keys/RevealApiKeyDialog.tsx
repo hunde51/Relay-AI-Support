@@ -12,8 +12,6 @@ interface RevealApiKeyDialogProps {
   onOpenChange: (v: boolean) => void;
   apiKey: string;
   keyName: string;
-  /** Hands the secret to the page's API console (kept in memory only). */
-  onUseInConsole?: (apiKey: string) => void;
 }
 
 export function RevealApiKeyDialog({
@@ -21,7 +19,6 @@ export function RevealApiKeyDialog({
   onOpenChange,
   apiKey,
   keyName,
-  onUseInConsole,
 }: RevealApiKeyDialogProps) {
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -87,18 +84,6 @@ export function RevealApiKeyDialog({
         </div>
 
         <div className="flex justify-end gap-2">
-          {onUseInConsole && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                onUseInConsole(apiKey);
-                setVisible(false);
-                onOpenChange(false);
-              }}
-            >
-              Try it in the API console
-            </Button>
-          )}
           <Button onClick={() => { setVisible(false); onOpenChange(false); }}>
             I've saved it
           </Button>

@@ -1,3 +1,5 @@
+import { ENDPOINTS } from "@/lib/apiReference";
+
 export type DocHeading = {
   id: string;
   label: string;
@@ -79,23 +81,26 @@ export const DOC_PAGES: DocPageMeta[] = [
     group: "Reference",
     title: "API Reference",
     summary:
-      "Exact request and response schemas for POST /v1/tickets, GET /v1/tickets/{ticket_id}, and planned endpoints.",
+      "Every /v1 endpoint for tickets, knowledge and customers: parameters, request bodies, code in five languages, responses, limits and retries.",
     keywords: [
-      "openapi",
-      "post /v1/tickets",
-      "get /v1/tickets",
-      "schema",
-      "priority",
-      "category",
-      "webhooks",
+      ...ENDPOINTS.map((e) => `${e.method.toLowerCase()} ${e.path}`),
+      "idempotency-key",
+      "pagination",
+      "rate limit",
+      "retry",
+      "curl",
+      "node.js",
+      "python",
+      "php",
+      "go",
     ],
     headings: [
-      { id: "base-url", label: "Base URL and headers" },
-      { id: "create-ticket", label: "POST /v1/tickets" },
-      { id: "get-ticket", label: "GET /v1/tickets/{ticket_id}" },
-      { id: "ticket-messages", label: "GET /v1/tickets/{ticket_id}/messages" },
-      { id: "ticket-schema", label: "TicketResponse schema" },
-      { id: "planned-endpoints", label: "Planned /v1 endpoints" },
+      { id: "base-url", label: "Base URL and authentication" },
+      ...ENDPOINTS.map((e) => ({ id: e.id, label: e.label })),
+      { id: "idempotency", label: "Idempotency" },
+      { id: "pagination", label: "Pagination" },
+      { id: "limits", label: "Limits" },
+      { id: "timeouts-retries", label: "Timeouts and retries" },
     ],
   },
   {
@@ -104,13 +109,12 @@ export const DOC_PAGES: DocPageMeta[] = [
     group: "Reference",
     title: "Errors",
     summary:
-      "HTTP status codes, FastAPI validation payloads, plan limit errors, and retry handling.",
-    keywords: ["401", "402", "403", "404", "422", "429", "detail", "validation"],
+      "The error object every /v1 error returns, each error code, and which errors to retry.",
+    keywords: ["401", "402", "403", "404", "409", "422", "429", "503", "error.code", "request_id"],
     headings: [
-      { id: "error-formats", label: "Error payload shapes" },
-      { id: "status-codes", label: "HTTP status codes" },
-      { id: "plan-limits", label: "Plan limit responses (402)" },
-      { id: "retry-guidance", label: "Handling retries safely" },
+      { id: "error-object", label: "The error object" },
+      { id: "status-codes", label: "Status codes and error codes" },
+      { id: "retry-guidance", label: "Which errors to retry" },
     ],
   },
   {

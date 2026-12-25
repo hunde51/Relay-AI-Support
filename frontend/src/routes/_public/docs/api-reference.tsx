@@ -1,17 +1,167 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { CodeBlock } from "@/dashboards/public/components/CodeBlock";
+import { API_BASE_URL } from "@/lib/api/client";
+import { cn } from "@/lib/utils";
+import {
+  ENDPOINTS,
+  GROUPS,
+  KEY_RATE_LIMITS,
+  LANGUAGES,
+  exampleUrl,
+  snippet,
+  type Endpoint,
+  type Language,
+} from "@/lib/apiReference";
+
+// Generated from the same catalogue as the portal's code examples (src/lib/apiReference.ts),
+// whose examples `npm run verify:api-docs` runs against the real API.
 
 export const Route = createFileRoute("/_public/docs/api-reference")({
   head: () => ({
     meta: [
       { title: "API Reference — RelayAI Docs" },
-      { name: "description", content: "Verified OpenAPI schemas and endpoints for RelayAI /v1." },
+      {
+        name: "description",
+        content:
+          "Every RelayAI /v1 endpoint: parameters, request bodies, code in five languages, example responses, errors, limits and retries.",
+      },
     ],
   }),
   component: ApiReferencePage,
 });
 
+const BASE = API_BASE_URL.replace(/\/$/, "");
+
+const CODE_LANGUAGE: Partial<Record<Language, "bash" | "javascript" | "python">> = {
+  cURL: "bash",
+  "Node.js": "javascript",
+  Python: "python",
+};
+
+const METHOD_CLS: Record<Endpoint["method"], string> = {
+  GET: "bg-brand/10 text-brand",
+  POST: "bg-ok/15 text-ok",
+  PATCH: "bg-page-alt text-ink",
+};
+
+const h2 = "text-xl font-semibold text-ink";
+const p = "text-sm leading-relaxed text-ink-muted";
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="font-mono text-xs">{children}</code>;
+}
+
+function ParamTable({ e }: { e: Endpoint }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line bg-raised">
+      <table className="w-full text-left text-xs sm:text-sm">
+        <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
+          <tr>
+            <th className="px-4 py-2.5 font-medium">Parameter</th>
+            <th className="px-4 py-2.5 font-medium">In</th>
+            <th className="px-4 py-2.5 font-medium">Type</th>
+            <th className="px-4 py-2.5 font-medium">Description</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line text-ink-muted">
+          {e.params.map((x) => (
+            <tr key={`${x.in}-${x.name}`} className="align-top">
+              <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-ink">
+                {x.name}
+                {x.required && (
+                  <span className="text-danger" title="Required">
+                    {" "}
+                    *
+                  </span>
+                )}
+              </td>
+              <td className="px-4 py-2.5">{x.in}</td>
+              <td className="px-4 py-2.5 font-mono text-xs">{x.type}</td>
+              <td className="px-4 py-2.5">{x.description}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function EndpointSection({ e, lang }: { e: Endpoint; lang: Language }) {
+  const errors = ["401", "403", ...e.errors, "429"].sort();
+  return (
+    <section id={e.id} className="scroll-mt-28 space-y-4 border-t border-line pt-6">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span
+          className={cn(
+            "rounded px-2.5 py-0.5 font-mono text-xs font-semibold",
+            METHOD_CLS[e.method],
+          )}
+        >
+          {e.method}
+        </span>
+        <h3 className="font-mono text-lg font-semibold text-ink">{e.path}</h3>
+      </div>
+      <p className="text-sm font-medium text-ink">{e.label}</p>
+      <p className={p}>{e.summary}</p>
+      <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+        <li>
+          Scope: <Code>{e.scope}</Code>
+        </li>
+        <li>
+          Success: <Code>{e.success}</Code>
+        </li>
+        {e.idempotent && (
+          <li>
+            <a href="#idempotency" className="text-brand hover:underline">
+              Idempotent
+            </a>
+          </li>
+        )}
+        {e.paginated && (
+          <li>
+            <a href="#pagination" className="text-brand hover:underline">
+              Paginated
+            </a>
+          </li>
+        )}
+      </ul>
+
+      {e.params.length > 0 && <ParamTable e={e} />}
+
+      {e.body && (
+        <CodeBlock title="Request body" language="json" code={JSON.stringify(e.body, null, 2)} />
+      )}
+      <CodeBlock
+        title={`Example · ${lang}`}
+        language={CODE_LANGUAGE[lang]}
+        code={snippet(e, lang, exampleUrl(BASE, e), e.body)}
+      />
+      <CodeBlock
+        title={`Example response · ${e.success}`}
+        language="json"
+        code={JSON.stringify(e.example, null, 2)}
+      />
+      <p className="text-xs text-ink-muted">
+        Errors:{" "}
+        {errors.map((c, i) => (
+          <span key={c}>
+            {i > 0 && " · "}
+            <Link to="/docs/errors" hash={`status-${c}`} className="font-mono hover:text-brand">
+              {c}
+            </Link>
+          </span>
+        ))}
+      </p>
+    </section>
+  );
+}
+
 function ApiReferencePage() {
+  const [lang, setLang] = useState<Language>("cURL");
+  const paginated = ENDPOINTS.filter((e) => e.paginated);
+  const idempotent = ENDPOINTS.filter((e) => e.idempotent);
+
   return (
     <div className="space-y-8">
       <header className="space-y-3 border-b border-line pb-6">
@@ -20,293 +170,143 @@ function ApiReferencePage() {
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-ink">API Reference</h1>
         <p className="text-base leading-relaxed text-ink-muted">
-          Verified HTTP contracts for RelayAI&apos;s external{" "}
-          <code className="font-mono text-xs">/v1</code> API. Interactive OpenAPI docs are also
-          served by the backend at <code className="font-mono text-xs">/docs</code>.
+          Every endpoint of RelayAI&apos;s <Code>/v1</Code> API: what it does, its parameters, a
+          request in five languages, a real example response and the errors it can return. Call it
+          from your backend with a key from the portal&apos;s API Keys page.
         </p>
       </header>
 
-      <section id="base-url" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">Base URL and headers</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Local development runs on <code className="font-mono text-xs">http://localhost:8000</code>
-          . All <code className="font-mono text-xs">/v1/*</code> endpoints require{" "}
-          <code className="font-mono text-xs">X-API-Key</code> and return JSON.
+      <section id="base-url" className="scroll-mt-28 space-y-3">
+        <h2 className={h2}>Base URL and authentication</h2>
+        <CodeBlock title="Base URL" code={`${BASE}/v1`} />
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+          <li>
+            Send your key in every request as <Code>X-API-Key</Code>. Keep it on your server in{" "}
+            <Code>RELAYAI_API_KEY</Code>; never in browser JavaScript, mobile apps or a public
+            repository.
+          </li>
+          <li>
+            Test keys (<Code>relayai_test_…</Code>) see only test data. Live keys (
+            <Code>relayai_live_…</Code>) see only live data and count toward your monthly quota.
+          </li>
+          <li>
+            Each key has scopes; every endpoint below names the one it needs. See{" "}
+            <Link to="/docs/authentication" hash="scopes" className="text-brand hover:underline">
+              Authentication
+            </Link>
+            .
+          </li>
+          <li>
+            Send JSON bodies with <Code>Content-Type: application/json</Code>. Times are UTC.
+          </li>
+        </ul>
+      </section>
+
+      <div className="sticky top-16 z-10 -mx-2 bg-page px-2 py-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-raised px-3 py-2">
+          <span className="text-xs text-ink-muted">Examples in</span>
+          <div role="tablist" aria-label="Language" className="inline-flex flex-wrap gap-1">
+            {LANGUAGES.map((l) => (
+              <button
+                key={l}
+                type="button"
+                role="tab"
+                aria-selected={lang === l}
+                onClick={() => setLang(l)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs",
+                  lang === l ? "bg-page font-medium text-ink" : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {GROUPS.map((g) => (
+        <section key={g} id={`group-${g.toLowerCase()}`} className="space-y-6">
+          <h2 className={h2}>{g}</h2>
+          {ENDPOINTS.filter((e) => e.group === g).map((e) => (
+            <EndpointSection key={e.id} e={e} lang={lang} />
+          ))}
+        </section>
+      ))}
+
+      <section id="idempotency" className="scroll-mt-28 space-y-3 border-t border-line pt-6">
+        <h2 className={h2}>Idempotency</h2>
+        <p className={p}>
+          {idempotent.map((e, i) => (
+            <span key={e.id}>
+              {i > 0 && " and "}
+              <Code>
+                {e.method} {e.path}
+              </Code>
+            </span>
+          ))}{" "}
+          accept an <Code>Idempotency-Key</Code> header (up to 255 characters; a UUID works). Send a
+          new key for each new ticket or message, and the same key when you retry it: within 24
+          hours RelayAI returns the first result (<Code>200</Code> with{" "}
+          <Code>Idempotent-Replay: true</Code>) instead of creating a duplicate. Reusing a key for a
+          different request is refused with <Code>409 idempotency_key_reused</Code>.
         </p>
       </section>
 
-      <section id="create-ticket" className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-ok/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-ok">
-            POST
-          </span>
-          <h2 className="font-mono text-lg font-semibold text-ink">/v1/tickets</h2>
-        </div>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Creates a support ticket scoped to the API key&apos;s organization. Requires{" "}
-          <code className="font-mono text-xs">tickets:write</code> scope. Subject to the
-          organization&apos;s monthly ticket limit (returns{" "}
-          <code className="font-mono text-xs">402</code> when exceeded).
-        </p>
-
-        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
-          <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Field</th>
-                <th className="px-4 py-2.5 font-medium">Type</th>
-                <th className="px-4 py-2.5 font-medium">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line text-ink">
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">title</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (required)</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  Short summary of the support request.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">message</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (required)</td>
-                <td className="px-4 py-2.5 text-ink-muted">Detailed body of the issue.</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">priority</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
-                  string (default &quot;medium&quot;)
-                </td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  One of <code className="font-mono text-xs">low</code>,{" "}
-                  <code className="font-mono text-xs">medium</code>,{" "}
-                  <code className="font-mono text-xs">high</code>,{" "}
-                  <code className="font-mono text-xs">critical</code>.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">category</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">
-                  string (default &quot;general&quot;)
-                </td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  One of <code className="font-mono text-xs">billing</code>,{" "}
-                  <code className="font-mono text-xs">technical</code>,{" "}
-                  <code className="font-mono text-xs">general</code>,{" "}
-                  <code className="font-mono text-xs">account</code>.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">customer_id</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">string (optional)</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  An existing customer in the key&apos;s environment; otherwise{" "}
-                  <code className="font-mono text-xs">422 invalid_customer</code>.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">customer</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">object (optional)</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  <code className="font-mono text-xs">
-                    {"{"}email, name?, external_id?{"}"}
-                  </code>{" "}
-                  — found or created in the key&apos;s environment. Use either{" "}
-                  <code className="font-mono text-xs">customer_id</code> or{" "}
-                  <code className="font-mono text-xs">customer</code>; without both the ticket is
-                  not linked.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <CodeBlock
-          title="Example Request & 201 Response"
-          language="json"
-          code={`// Request body
-{
-  "title": "Charged twice on June invoice",
-  "message": "Invoice #INV-2041 shows two identical charges.",
-  "priority": "high",
-  "category": "billing"
-}
-
-// 201 Created
-{
-  "id": "TKT-9F1A2B",
-  "title": "Charged twice on June invoice",
-  "message": "Invoice #INV-2041 shows two identical charges.",
-  "status": "open",
-  "priority": "high",
-  "category": "billing",
-  "source": "api",
-  "sentiment": null,
-  "summary": null,
-  "organization_id": "ORG-DEFAULT000000",
-  "customer_id": null,
-  "assignee_id": null,
-  "sla_due_at": null,
-  "first_response_at": null,
-  "resolved_at": null,
-  "closed_at": null,
-  "created_at": "2026-12-01T18:00:00",
-  "updated_at": "2026-12-01T18:00:00"
-}`}
-        />
-      </section>
-
-      <section id="get-ticket" className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-page-alt px-2.5 py-0.5 font-mono text-xs font-semibold text-ink">
-            GET
-          </span>
-          <h2 className="font-mono text-lg font-semibold text-ink">/v1/tickets/{"{ticket_id}"}</h2>
-        </div>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Retrieves a single ticket by ID. Requires{" "}
-          <code className="font-mono text-xs">tickets:read</code> scope. Returns{" "}
-          <code className="font-mono text-xs">403 Forbidden</code> if the ticket belongs to a
-          different organization, or <code className="font-mono text-xs">404</code> if not found.
+      <section id="pagination" className="scroll-mt-28 space-y-3 border-t border-line pt-6">
+        <h2 className={h2}>Pagination</h2>
+        <p className={p}>
+          {paginated.map((e) => e.label).join(" and ")} take <Code>page</Code> (from 1) and{" "}
+          <Code>page_size</Code> (1–100, default 25), and return <Code>items</Code>,{" "}
+          <Code>total</Code>, <Code>page</Code>, <Code>page_size</Code> and <Code>pages</Code>.
+          Fetch the next page while <Code>page &lt; pages</Code>.
         </p>
       </section>
 
-      <section id="ticket-messages" className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded bg-page-alt px-2.5 py-0.5 font-mono text-xs font-semibold text-ink">
-            GET
-          </span>
-          <h2 className="font-mono text-lg font-semibold text-ink">
-            /v1/tickets/{"{ticket_id}"}/messages
-          </h2>
-        </div>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          The conversation as the customer sees it, oldest first. Requires{" "}
-          <code className="font-mono text-xs">tickets:read</code>. Returns{" "}
-          <code className="font-mono text-xs">
-            {"{"}items, total, page, page_size, pages{"}"}
-          </code>
-          ; each item has <code className="font-mono text-xs">id</code>,{" "}
-          <code className="font-mono text-xs">ticket_id</code>,{" "}
-          <code className="font-mono text-xs">sender_type</code> (customer, agent, ai or system),{" "}
-          <code className="font-mono text-xs">body</code> and{" "}
-          <code className="font-mono text-xs">created_at</code>. Internal notes are never returned.
-          The text a ticket was opened with is <code className="font-mono text-xs">message</code> on
-          the ticket itself. <code className="font-mono text-xs">404</code> for tickets of other
-          organizations or environments.
-        </p>
+      <section id="limits" className="scroll-mt-28 space-y-3 border-t border-line pt-6">
+        <h2 className={h2}>Limits</h2>
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+          <li>
+            Per key: <Code>{KEY_RATE_LIMITS.live}</Code> requests a minute for live keys and{" "}
+            <Code>{KEY_RATE_LIMITS.test}</Code> for test keys. Your plan can set a lower limit per
+            environment.
+          </li>
+          <li>
+            Live keys also have a monthly request quota set by your plan; the portal&apos;s Usage
+            page shows how much is left. Test keys have no monthly quota.
+          </li>
+          <li>
+            Responses carry <Code>X-RateLimit-Limit</Code>, <Code>X-RateLimit-Remaining</Code> and{" "}
+            <Code>X-Request-Id</Code>. Quote the request id when you contact support.
+          </li>
+        </ul>
       </section>
 
-      <section id="customers" className="space-y-4">
-        <h2 className="text-xl font-semibold text-ink">Customers</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Customers are scoped to the API key&apos;s organization and environment: a test key never
-          sees production customers. Emails are trimmed and lowercased; one customer per email, and
-          per <code className="font-mono text-xs">external_id</code> when you set one.
+      <section id="timeouts-retries" className="scroll-mt-28 space-y-3 border-t border-line pt-6">
+        <h2 className={h2}>Timeouts and retries</h2>
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+          <li>
+            <Code>429</Code>: wait <Code>Retry-After</Code> seconds, then retry. <Code>503</Code>{" "}
+            and network errors: back off 1 s, 2 s, 4 s.
+          </li>
+          <li>Other 4xx: fix the request; retrying it unchanged won&apos;t help.</li>
+          <li>
+            Knowledge search answers in about a second. RelayAI gives the AI provider at most two
+            5-second tries, then answers <Code>503</Code>, so keep your client timeout above that
+            (the examples use 30 s).
+          </li>
+          <li>
+            Retrying a ticket or a message? Reuse its <Code>Idempotency-Key</Code> to get the first
+            one back, never a duplicate.
+          </li>
+        </ul>
+        <p className={p}>
+          Every error code and what to do about it:{" "}
+          <Link to="/docs/errors" className="text-brand hover:underline">
+            Errors
+          </Link>
+          .
         </p>
-        <div className="overflow-x-auto rounded-lg border border-line bg-raised">
-          <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Endpoint</th>
-                <th className="px-4 py-2.5 font-medium">Scope</th>
-                <th className="px-4 py-2.5 font-medium">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line text-ink">
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">GET /v1/customers</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:read</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  Paginated{" "}
-                  <code className="font-mono text-xs">
-                    {"{"}items, total, page, page_size, pages{"}"}
-                  </code>
-                  . Filters: <code className="font-mono text-xs">search</code> (≤ 200 chars),{" "}
-                  <code className="font-mono text-xs">external_id</code>,{" "}
-                  <code className="font-mono text-xs">status</code> (default active),{" "}
-                  <code className="font-mono text-xs">sort</code>,{" "}
-                  <code className="font-mono text-xs">page_size</code> 1–100 (default 25).
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">
-                  GET /v1/customers/{"{customer_id}"}
-                </td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:read</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  404 for customers of other organizations or environments. A merged customer
-                  answers with <code className="font-mono text-xs">status: "merged"</code> and{" "}
-                  <code className="font-mono text-xs">merged_into_id</code>.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">POST /v1/customers</td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:write</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  Find or create by <code className="font-mono text-xs">external_id</code>, then{" "}
-                  <code className="font-mono text-xs">email</code>. 201 when created, 200 with the
-                  existing customer otherwise (existing values are kept; empty ones are filled). An
-                  external id and an email that belong to two different customers →{" "}
-                  <code className="font-mono text-xs">409 customer_identity_conflict</code>.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs">
-                  PATCH /v1/customers/{"{customer_id}"}
-                </td>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink-muted">customers:write</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  Change <code className="font-mono text-xs">name</code>,{" "}
-                  <code className="font-mono text-xs">email</code>,{" "}
-                  <code className="font-mono text-xs">company</code>,{" "}
-                  <code className="font-mono text-xs">external_id</code> or{" "}
-                  <code className="font-mono text-xs">metadata</code> (JSON object, ≤ 16 KB). A
-                  clash → <code className="font-mono text-xs">409 customer_exists</code>.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Merging and erasing customers are available in the portal only.
-        </p>
-      </section>
-
-      <section id="ticket-schema" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">TicketResponse schema</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Both <code className="font-mono text-xs">POST /v1/tickets</code> and{" "}
-          <code className="font-mono text-xs">GET /v1/tickets/{"{ticket_id}"}</code> serialize{" "}
-          <code className="font-mono text-xs">TicketResponse</code> with status values{" "}
-          <code className="font-mono text-xs">open</code>,{" "}
-          <code className="font-mono text-xs">in_progress</code>,{" "}
-          <code className="font-mono text-xs">waiting_on_customer</code>,{" "}
-          <code className="font-mono text-xs">resolved</code>, and{" "}
-          <code className="font-mono text-xs">closed</code>.
-        </p>
-      </section>
-
-      <section id="planned-endpoints" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">Planned /v1 endpoints</h2>
-        <div className="rounded-lg border border-line bg-raised p-5 text-sm text-ink-muted space-y-2">
-          <p>
-            The following capabilities are planned for future{" "}
-            <code className="font-mono text-xs">/v1</code> releases and are{" "}
-            <strong className="text-ink">not yet available</strong> as{" "}
-            <code className="font-mono text-xs">X-API-Key</code> endpoints:
-          </p>
-          <ul className="list-disc space-y-1 pl-5 text-xs sm:text-sm">
-            <li>
-              Programmatic knowledge document upload and search under{" "}
-              <code className="font-mono">/v1/knowledge</code>
-            </li>
-            <li>
-              Direct grounded Q&amp;A generation (
-              <code className="font-mono">POST /v1/answers</code>)
-            </li>
-            <li>Official Python and TypeScript client SDK packages</li>
-          </ul>
-        </div>
       </section>
     </div>
   );

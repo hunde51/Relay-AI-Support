@@ -27,7 +27,7 @@ function EnvBadge({ env }: { env: string }) {
   return <Badge variant="outline" className="text-[10px] border-green-500 text-green-600">production</Badge>;
 }
 
-export function keyStatus(key: ApiKey): ApiKeyStatus {
+function keyStatus(key: ApiKey): ApiKeyStatus {
   if (key.status) return key.status;
   // Older API responses without `status`: never show an expired key as active.
   if (key.revoked_at) return "revoked";

@@ -1,5 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { CodeBlock } from "@/dashboards/public/components/CodeBlock";
+import { ERRORS, ERROR_EXAMPLE } from "@/lib/apiReference";
+
+// Generated from the same catalogue as the API reference (src/lib/apiReference.ts).
 
 export const Route = createFileRoute("/_public/docs/errors")({
   head: () => ({
@@ -7,12 +10,20 @@ export const Route = createFileRoute("/_public/docs/errors")({
       { title: "Errors — RelayAI Docs" },
       {
         name: "description",
-        content: "HTTP status codes and error payload formats returned by RelayAI.",
+        content:
+          "The error object every RelayAI /v1 error returns, each status and error code, and what to do about it.",
       },
     ],
   }),
   component: ErrorsDocsPage,
 });
+
+const h2 = "text-xl font-semibold text-ink";
+const p = "text-sm leading-relaxed text-ink-muted";
+
+function Code({ children }: { children: React.ReactNode }) {
+  return <code className="font-mono text-xs">{children}</code>;
+}
 
 function ErrorsDocsPage() {
   return (
@@ -23,127 +34,95 @@ function ErrorsDocsPage() {
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-ink">Errors</h1>
         <p className="text-base leading-relaxed text-ink-muted">
-          RelayAI uses standard HTTP status codes alongside FastAPI JSON error responses.
+          Every <Code>/v1</Code> error uses a standard HTTP status and the same JSON error object,
+          so one handler in your code covers them all.
         </p>
       </header>
 
-      <section id="error-formats" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">Error payload shapes</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Authentication, permission, and resource errors return a{" "}
-          <code className="font-mono text-xs">detail</code> string. Request validation errors (422)
-          return FastAPI&apos;s structured validation list. Plan limit rejections (402) return a
-          structured <code className="font-mono text-xs">detail</code> object.
-        </p>
+      <section id="error-object" className="scroll-mt-28 space-y-3">
+        <h2 className={h2}>The error object</h2>
         <CodeBlock
-          title="Example Error Payloads"
+          title="403 from POST /v1/tickets with a key that lacks tickets:write"
           language="json"
-          code={`// 401 Unauthorized / 403 Forbidden / 404 Not Found
-{
-  "detail": "tickets:write scope required"
-}
-
-// 422 Unprocessable Entity
-{
-  "detail": [
-    {
-      "loc": ["body", "priority"],
-      "msg": "Input should be 'low', 'medium', 'high' or 'critical'",
-      "type": "enum"
-    }
-  ]
-}`}
+          code={JSON.stringify(ERROR_EXAMPLE, null, 2)}
         />
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+          <li>
+            <Code>error.code</Code>: stable and machine-readable. Branch on it in your code.
+          </li>
+          <li>
+            <Code>error.message</Code>: a readable sentence for logs; it may change wording.
+          </li>
+          <li>
+            <Code>error.status</Code>: the HTTP status again.
+          </li>
+          <li>
+            <Code>error.request_id</Code>: the same as the <Code>X-Request-Id</Code> header. Quote
+            it when you contact support.
+          </li>
+          <li>
+            Extra fields when they apply: <Code>field_errors</Code> (422, one message per invalid
+            field), <Code>scope</Code> (403, the scope the key needs) and <Code>retry_after</Code>{" "}
+            (429, seconds to wait).
+          </li>
+          <li>
+            <Code>detail</Code> is kept for older clients; read <Code>error</Code> instead.
+          </li>
+        </ul>
       </section>
 
-      <section id="status-codes" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">HTTP status codes</h2>
+      <section id="status-codes" className="scroll-mt-28 space-y-3">
+        <h2 className={h2}>Status codes and error codes</h2>
+        <p className={p}>
+          Successful calls answer <Code>200</Code> or <Code>201</Code>. Each endpoint in the{" "}
+          <Link to="/docs/api-reference" className="text-brand hover:underline">
+            API reference
+          </Link>{" "}
+          lists the errors it can return.
+        </p>
         <div className="overflow-x-auto rounded-lg border border-line bg-raised">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[640px] text-left text-xs sm:text-sm">
             <thead className="border-b border-line bg-page text-xs uppercase tracking-wider text-ink-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Status</th>
                 <th className="px-4 py-2.5 font-medium">Meaning</th>
+                <th className="px-4 py-2.5 font-medium">error.code</th>
+                <th className="px-4 py-2.5 font-medium">What to do</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line text-ink-muted">
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">200 / 201</td>
-                <td className="px-4 py-2.5">Request succeeded / ticket created.</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">401</td>
-                <td className="px-4 py-2.5">
-                  Missing, invalid, expired, or revoked{" "}
-                  <code className="font-mono text-xs">X-API-Key</code> or bearer token.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">402</td>
-                <td className="px-4 py-2.5">
-                  Organization reached its monthly ticket or knowledge document plan limit.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">403</td>
-                <td className="px-4 py-2.5">
-                  API key lacks required scope or attempted cross-organization access.
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">404</td>
-                <td className="px-4 py-2.5">Requested ticket or resource does not exist.</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">422</td>
-                <td className="px-4 py-2.5">Request body failed Pydantic schema validation.</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">429</td>
-                <td className="px-4 py-2.5">
-                  Per-organization rate limit exceeded (
-                  <code className="font-mono text-xs">rate_limit_exceeded</code>).
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2.5 font-mono text-xs text-ink">500 / 503</td>
-                <td className="px-4 py-2.5">
-                  Server error or unconfigured external dependency (e.g. SMTP not configured on
-                  reset).
-                </td>
-              </tr>
+              {ERRORS.map((e) => (
+                <tr key={e.status} id={`status-${e.status}`} className="scroll-mt-28 align-top">
+                  <td className="px-4 py-2.5 font-mono text-xs font-semibold text-ink">
+                    {e.status}
+                  </td>
+                  <td className="px-4 py-2.5">{e.meaning}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs">{e.codes}</td>
+                  <td className="px-4 py-2.5">{e.action}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </section>
 
-      <section id="plan-limits" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">Plan limit responses (402)</h2>
-        <CodeBlock
-          title="402 Payment Required — ticket_limit_exceeded"
-          language="json"
-          code={`{
-  "detail": {
-    "code": "ticket_limit_exceeded",
-    "message": "Your organization has reached its monthly ticket limit (500). Upgrade your plan to create more tickets.",
-    "current": 500,
-    "limit": 500,
-    "plan": "starter"
-  }
-}`}
-        />
-      </section>
-
-      <section id="retry-guidance" className="space-y-3">
-        <h2 className="text-xl font-semibold text-ink">Handling retries safely</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">
-          Do not automatically retry <code className="font-mono text-xs">401</code>,{" "}
-          <code className="font-mono text-xs">402</code>,{" "}
-          <code className="font-mono text-xs">403</code>, or{" "}
-          <code className="font-mono text-xs">422</code> responses without fixing credentials,
-          quotas, or payloads. For transient <code className="font-mono text-xs">429</code> or{" "}
-          <code className="font-mono text-xs">5xx</code> errors, apply exponential backoff.
-        </p>
+      <section id="retry-guidance" className="scroll-mt-28 space-y-3">
+        <h2 className={h2}>Which errors to retry</h2>
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-muted">
+          <li>
+            <Code>429</Code>: wait <Code>Retry-After</Code> seconds, then retry.
+          </li>
+          <li>
+            <Code>503</Code>, <Code>500</Code> and network errors: retry with backoff (1 s, 2 s, 4
+            s). When retrying a ticket or a message, send the same <Code>Idempotency-Key</Code> so
+            it is never created twice.
+          </li>
+          <li>
+            <Code>401</Code>, <Code>402</Code>, <Code>403</Code>, <Code>404</Code>, <Code>409</Code>{" "}
+            and <Code>422</Code>: don&apos;t retry unchanged. Fix the key, the plan or the request
+            first.
+          </li>
+        </ul>
       </section>
     </div>
   );

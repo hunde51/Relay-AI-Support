@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENDPOINTS, LANGUAGES, buildUrl, shape, snippet } from "../src/dashboards/developer/components/api-keys/apiReference.ts";
+import { ENDPOINTS, LANGUAGES, buildUrl, shape, snippet } from "../src/lib/apiReference.ts";
 
 const KEY = process.env.RELAYAI_API_KEY ?? "";
 const BASE = (process.env.RELAYAI_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
