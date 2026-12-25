@@ -962,6 +962,119 @@ export function isSignupPending(res: SignupResponse | SignupPending): res is Sig
   return (res as SignupPending).status === "verification_required";
 }
 
+export type DashboardPeriod = 7 | 30 | 90;
+
+export type PlanMeter = {
+  metric: "tickets" | "ai_runs" | "api_requests" | "knowledge_docs" | "seats";
+  used: number | null;
+  limit: number | null;
+  percent: number | null;
+  state: "ok" | "warning" | "reached" | "over" | string;
+};
+
+export type PortalNotification = {
+  id: string;
+  user_id: string | null;
+  type: string;
+  title: string;
+  body: string | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type ActivityItem = {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string | null;
+  actor: string | null;
+  /** In-app path, e.g. "/api-keys" or "/tickets/TCK-…". */
+  link: string | null;
+  created_at: string;
+};
+
+/**
+ * GET /dashboard/overview. Tickets and API counts are production-only; API counts are
+ * billable requests (the plan meter's rule). ``api`` (error rate, latency) is null for non-admins.
+ */
+export type DashboardOverview = {
+  period: { days: DashboardPeriod; start: string; end: string };
+  company: {
+    name: string;
+    status: "active" | "suspended" | string;
+    closure_requested: boolean;
+    active_since: string | null;
+    suspended_at: string | null;
+  };
+  usage: {
+    month_requests: number;
+    /** Month to date vs the same stretch of last month (0.25 = +25%); null when last month had none. */
+    month_change: number | null;
+    requests: number;
+    test_requests: number;
+    daily: { day: string; requests: number }[];
+    features: { key: string; label: string; requests: number }[];
+  };
+  knowledge: { total: number; ingested: number; processing: number; failed: number; chunks: number };
+  onboarding: {
+    api_key: boolean;
+    knowledge_uploaded: boolean;
+    ai_enabled: boolean;
+    rag_ready: boolean;
+    first_request: boolean;
+  };
+  workflow: {
+    documents: number;
+    processing: number;
+    failed: number;
+    chunks: number;
+    searches: number;
+    ai_runs: number;
+    ai_running: number;
+    ai_failed: number;
+    responses: number;
+  };
+  tickets: {
+    created: number;
+    created_previous: number;
+    resolved: number;
+    resolved_previous: number;
+    backlog: { open: number; in_progress: number; waiting_on_customer: number; total: number };
+    unassigned: number;
+    urgent: number;
+    overdue: number;
+    first_response_minutes: number | null;
+    first_response_minutes_previous: number | null;
+    resolution_minutes: number | null;
+    volume: { day: string; created: number; resolved: number }[];
+  };
+  ai: {
+    runs: number;
+    completed: number;
+    failed: number;
+    resolved_by_ai: number;
+    resolution_rate: number | null;
+    pending_approvals: number;
+  };
+  api: {
+    requests: number;
+    client_errors: number;
+    server_errors: number;
+    error_rate: number | null;
+    avg_latency_ms: number | null;
+  } | null;
+  attention: {
+    knowledge_failed: number;
+    knowledge_processing: number;
+    webhooks_disabled: number;
+    webhook_deliveries_failed: number;
+    api_keys_expiring: number;
+  };
+  plan: { name: string; period: string; meters: PlanMeter[] };
+  team: { members: number; pending_invitations: number; used: number; limit: number | null };
+  recent_activity: ActivityItem[];
+};
+
 export type CurrentUser = {
   user_id: string;
   organization_id: string;
@@ -1125,12 +1238,23 @@ export const api = {
   },
 
   dashboard: {
+    overview: (days: DashboardPeriod): Promise<DashboardOverview> =>
+      request<DashboardOverview>(`${BASE}/dashboard/overview?days=${days}`),
     summary: (): Promise<DashboardSummary> =>
       request<DashboardSummary>(`${BASE}/dashboard/summary`),
     recentActivity: (): Promise<RecentActivity[]> =>
       request<RecentActivity[]>(`${BASE}/dashboard/recent-activity`),
     ticketVolume: () =>
       request<{ day: string; count: number }[]>(`${BASE}/dashboard/ticket-volume`),
+  },
+
+  notifications: {
+    list: (): Promise<PortalNotification[]> =>
+      request<PortalNotification[]>(`${BASE}/notifications`),
+    markRead: (id: string): Promise<PortalNotification> =>
+      request<PortalNotification>(`${BASE}/notifications/${encodeURIComponent(id)}/read`, {
+        method: "POST",
+      }),
   },
 
   analytics: {

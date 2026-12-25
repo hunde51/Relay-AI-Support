@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,12 +15,31 @@ from app.db.models import (
     TicketORM,
     WebhookEndpointORM,
 )
+from app.services import dashboard_service
 from app.services.billing_service import get_usage_vs_limits
 from app.services.request_log_service import get_api_request_summary
 from app.services.usage_service import get_usage_summary
 from app.api.usage import can_see_costs
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+@router.get("/overview")
+async def get_overview(
+    days: int = Query(30, description="Window in days: 7, 30 or 90"),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_portal_user),
+):
+    """Everything the portal dashboard shows, for one period (every role may read it).
+
+    Request health (error rate, latency) is included only for roles that may read
+    request logs (doc 16); it is ``null`` otherwise.
+    """
+    if days not in dashboard_service.PERIODS:
+        raise HTTPException(status_code=422, detail="days must be 7, 30 or 90")
+    return await dashboard_service.get_overview(
+        db, current_user["organization_id"], days=days, include_api_health=can_see_costs(current_user),
+    )
 
 
 @router.get("/summary")

@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Sparkles } from "lucide-react";
 import { DeveloperSidebar } from "./DeveloperSidebar";
 import { DeveloperMobileSidebar } from "./DeveloperMobileSidebar";
 import { DeveloperTopbar } from "./DeveloperTopbar";
@@ -11,6 +10,12 @@ export function DeveloperAppShell({ children }: { children: ReactNode }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const navigate = useNavigate();
 
+  // Dialogs, menus and sheets render outside the shell; theme <html> while the portal is open.
+  useEffect(() => {
+    document.documentElement.classList.add("portal-theme");
+    return () => document.documentElement.classList.remove("portal-theme");
+  }, []);
+
   useEffect(() => {
     let gPressed = false;
     let gTimer: ReturnType<typeof setTimeout> | undefined;
@@ -19,9 +24,7 @@ export function DeveloperAppShell({ children }: { children: ReactNode }) {
       const target = e.target as HTMLElement | null;
       const inField =
         target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable);
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -29,7 +32,11 @@ export function DeveloperAppShell({ children }: { children: ReactNode }) {
         return;
       }
       if (inField) return;
-      if (e.key === "/") { e.preventDefault(); setCmdOpen(true); return; }
+      if (e.key === "/") {
+        e.preventDefault();
+        setCmdOpen(true);
+        return;
+      }
 
       if (e.key.toLowerCase() === "g") {
         gPressed = true;
@@ -50,7 +57,7 @@ export function DeveloperAppShell({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground overflow-x-hidden">
+    <div className="portal-theme flex min-h-screen w-full overflow-x-clip bg-background text-foreground">
       <DeveloperSidebar />
       <DeveloperMobileSidebar open={mobileNavOpen} onOpenChange={setMobileNavOpen} />
       <div className="flex flex-1 flex-col min-w-0">
@@ -61,12 +68,6 @@ export function DeveloperAppShell({ children }: { children: ReactNode }) {
         <main className="flex-1 min-w-0">{children}</main>
       </div>
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
-      <button
-        title="AI assistant (coming soon)"
-        className="fixed bottom-4 right-4 md:bottom-6 md:right-6 z-20 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:scale-105 active:scale-95"
-      >
-        <Sparkles className="h-4 w-4 md:h-5 md:w-5" />
-      </button>
     </div>
   );
 }

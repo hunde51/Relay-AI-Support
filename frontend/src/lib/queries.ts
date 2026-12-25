@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type CustomerListParams,
+  type DashboardPeriod,
   type InvitationListParams,
   type MemberListParams,
   type WebhookDeliveryFilters,
@@ -10,6 +11,10 @@ import {
 
 // ── Query keys ────────────────────────────────────────────────────────────────
 export const keys = {
+  /** Prefix of every dashboard query: invalidate it after anything that changes tickets. */
+  dashboard: ["dashboard"] as const,
+  dashboardOverview: (days: number) => ["dashboard", "overview", days] as const,
+  notifications: ["notifications"] as const,
   dashboardSummary: ["dashboard", "summary"] as const,
   recentActivity: ["dashboard", "recent-activity"] as const,
   ticketVolume: ["dashboard", "ticket-volume"] as const,
@@ -49,6 +54,33 @@ export const keys = {
 };
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
+export const useDashboardOverview = (days: DashboardPeriod) =>
+  useQuery({
+    queryKey: keys.dashboardOverview(days),
+    queryFn: () => api.dashboard.overview(days),
+    staleTime: 30_000,
+    placeholderData: (previous) => previous, // keep the last numbers while switching period
+  });
+
+/** The bell: the organization's notifications addressed to everyone or to this user. */
+export const useNotifications = (userId: string | null | undefined) =>
+  useQuery({
+    queryKey: keys.notifications,
+    queryFn: api.notifications.list,
+    enabled: !!userId,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+    select: (rows) => rows.filter((n) => n.user_id === null || n.user_id === userId),
+  });
+
+export function useMarkNotificationRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.notifications.markRead,
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.notifications }),
+  });
+}
+
 export const useDashboardSummary = () =>
   useQuery({ queryKey: keys.dashboardSummary, queryFn: api.dashboard.summary });
 
@@ -85,7 +117,7 @@ export const useResolveTicket = (id: string) => {
     onSuccess: (updated) => {
       qc.setQueryData(keys.ticket(id), updated);
       qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });
-      qc.invalidateQueries({ queryKey: keys.dashboardSummary });
+      qc.invalidateQueries({ queryKey: keys.dashboard });
     },
   });
 };
@@ -154,7 +186,7 @@ export const useCloseTicket = (id: string) => {
     onSuccess: (updated) => {
       qc.setQueryData(keys.ticket(id), updated);
       qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });
-      qc.invalidateQueries({ queryKey: keys.dashboardSummary });
+      qc.invalidateQueries({ queryKey: keys.dashboard });
     },
   });
 };
@@ -166,7 +198,7 @@ export const useReopenTicket = (id: string) => {
     onSuccess: (updated) => {
       qc.setQueryData(keys.ticket(id), updated);
       qc.invalidateQueries({ queryKey: keys.ticketTimeline(id) });
-      qc.invalidateQueries({ queryKey: keys.dashboardSummary });
+      qc.invalidateQueries({ queryKey: keys.dashboard });
     },
   });
 };

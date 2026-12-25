@@ -27,8 +27,7 @@ export function useWSSubscription(path: string) {
         const msg = JSON.parse(e.data);
         if (msg.type === "ticket_created" || msg.type === "ticket_updated" || msg.type === "ticket_resolved") {
           qc.invalidateQueries({ queryKey: ["tickets"] });
-          qc.invalidateQueries({ queryKey: keys.dashboardSummary });
-          qc.invalidateQueries({ queryKey: keys.recentActivity });
+          qc.invalidateQueries({ queryKey: keys.dashboard });
         }
         if (msg.type?.startsWith("ai_")) {
           qc.invalidateQueries({ queryKey: ["ticket", msg.ticket_id, "actions"] });
