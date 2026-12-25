@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { AuthCardLayout, PasswordField } from "@/features/auth/components/AuthCardLayout";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { api, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import { api, getApiErrorCode, getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
 import {
   PASSWORD_HINT,
   PASSWORD_MAX_LENGTH,
@@ -20,13 +20,22 @@ export const Route = createFileRoute("/_public/reset-password")({
     meta: [
       { title: "Set New Password — RelayAI" },
       { name: "description", content: "Choose a new password for your RelayAI account." },
+      // The URL carries a single-use reset token: never send it to other sites.
+      { name: "referrer", content: "no-referrer" },
     ],
   }),
   component: ResetPasswordPage,
 });
 
 function ResetPasswordPage() {
-  const { token } = Route.useSearch();
+  const search = Route.useSearch();
+  // Read once: the token is then removed from the address bar and history.
+  const [token] = useState(search.token);
+  useEffect(() => {
+    if (token && window.location.search.includes("token=")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+  }, [token]);
 
   const [checking, setChecking] = useState(Boolean(token));
   const [tokenValid, setTokenValid] = useState(false);
@@ -89,7 +98,11 @@ function ResetPasswordPage() {
     } catch (err) {
       const fieldError = getApiFieldErrors(err).new_password;
       if (fieldError) setPasswordError(fieldError);
-      else setServerError(getApiErrorMessage(err, "Failed to update password."));
+      else if (getApiErrorCode(err) === "invalid_reset_token") {
+        // Expired or replaced while the form was open.
+        setTokenValid(false);
+        setTokenMessage(getApiErrorMessage(err, "This reset link is invalid or has expired."));
+      } else setServerError(getApiErrorMessage(err, "Failed to update password."));
     } finally {
       setSubmitting(false);
     }

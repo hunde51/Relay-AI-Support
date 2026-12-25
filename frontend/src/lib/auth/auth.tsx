@@ -57,7 +57,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     const onEnded = () => resetState();
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== "VITE_CURRENT_USER_TOKEN") return;
+      // key is null when another tab cleared all of localStorage.
+      if (e.key !== null && e.key !== "VITE_CURRENT_USER_TOKEN") return;
+      if (e.key === null && localStorage.getItem("VITE_CURRENT_USER_TOKEN")) return;
       if (!e.newValue) {
         resetState();
         return;

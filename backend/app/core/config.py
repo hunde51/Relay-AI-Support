@@ -15,16 +15,32 @@ class Settings(BaseSettings):
     # Portal session lifetimes
     ACCESS_TOKEN_TTL_MINUTES: int = 15
     REFRESH_TOKEN_TTL_DAYS: int = 7
+    # Hard cap on one sign-in, however often it is refreshed: then sign in again.
+    SESSION_MAX_LIFETIME_DAYS: int = 30
 
     # Failed-login throttling (per normalized email + client IP)
     LOGIN_MAX_FAILED_ATTEMPTS: int = 5
     LOGIN_FAILURE_WINDOW_SECONDS: int = 900
     LOGIN_LOCKOUT_SECONDS: int = 900
+    # Failures from one network across every account (password spraying)
+    LOGIN_MAX_FAILED_PER_IP: int = 50
+    LOGIN_IP_WINDOW_SECONDS: int = 900
+    # Failures against one account from every network (distributed guessing)
+    LOGIN_MAX_FAILED_PER_ACCOUNT: int = 20
+    LOGIN_ACCOUNT_WINDOW_SECONDS: int = 3600
+    # Session calls per client IP per window (token refresh, sign-out)
+    AUTH_REFRESH_MAX_PER_IP: int = 120
+    AUTH_LOGOUT_MAX_PER_IP: int = 60
+    AUTH_SESSION_WINDOW_SECONDS: int = 60
 
     # Signup throttling (per client IP): attempts that pass input validation
     SIGNUP_MAX_ATTEMPTS_PER_IP: int = 5
     SIGNUP_WINDOW_SECONDS: int = 3600
     SIGNUP_LOCKOUT_SECONDS: int = 3600
+    # "Forgot password" requests: per address (silently not sent beyond it) and per IP (429)
+    PASSWORD_RESET_MAX_PER_EMAIL: int = 3
+    PASSWORD_RESET_MAX_PER_IP: int = 10
+    PASSWORD_RESET_WINDOW_SECONDS: int = 3600
     # Resending the email-verification code (per user)
     VERIFY_EMAIL_RESEND_MAX: int = 5
     VERIFY_EMAIL_RESEND_WINDOW_SECONDS: int = 3600
@@ -187,9 +203,20 @@ class Settings(BaseSettings):
         "LOGIN_MAX_FAILED_ATTEMPTS",
         "LOGIN_FAILURE_WINDOW_SECONDS",
         "LOGIN_LOCKOUT_SECONDS",
+        "SESSION_MAX_LIFETIME_DAYS",
+        "LOGIN_MAX_FAILED_PER_IP",
+        "LOGIN_IP_WINDOW_SECONDS",
+        "LOGIN_MAX_FAILED_PER_ACCOUNT",
+        "LOGIN_ACCOUNT_WINDOW_SECONDS",
+        "AUTH_REFRESH_MAX_PER_IP",
+        "AUTH_LOGOUT_MAX_PER_IP",
+        "AUTH_SESSION_WINDOW_SECONDS",
         "SIGNUP_MAX_ATTEMPTS_PER_IP",
         "SIGNUP_WINDOW_SECONDS",
         "SIGNUP_LOCKOUT_SECONDS",
+        "PASSWORD_RESET_MAX_PER_EMAIL",
+        "PASSWORD_RESET_MAX_PER_IP",
+        "PASSWORD_RESET_WINDOW_SECONDS",
         "VERIFY_EMAIL_RESEND_MAX",
         "VERIFY_EMAIL_RESEND_WINDOW_SECONDS",
         "API_KEY_MAX_ACTIVE_TEST",
@@ -354,9 +381,20 @@ except Exception as e:
         LOGIN_MAX_FAILED_ATTEMPTS = 5
         LOGIN_FAILURE_WINDOW_SECONDS = 900
         LOGIN_LOCKOUT_SECONDS = 900
+        SESSION_MAX_LIFETIME_DAYS = 30
+        LOGIN_MAX_FAILED_PER_IP = 50
+        LOGIN_IP_WINDOW_SECONDS = 900
+        LOGIN_MAX_FAILED_PER_ACCOUNT = 20
+        LOGIN_ACCOUNT_WINDOW_SECONDS = 3600
+        AUTH_REFRESH_MAX_PER_IP = 120
+        AUTH_LOGOUT_MAX_PER_IP = 60
+        AUTH_SESSION_WINDOW_SECONDS = 60
         SIGNUP_MAX_ATTEMPTS_PER_IP = 5
         SIGNUP_WINDOW_SECONDS = 3600
         SIGNUP_LOCKOUT_SECONDS = 3600
+        PASSWORD_RESET_MAX_PER_EMAIL = 3
+        PASSWORD_RESET_MAX_PER_IP = 10
+        PASSWORD_RESET_WINDOW_SECONDS = 3600
         VERIFY_EMAIL_RESEND_MAX = 5
         VERIFY_EMAIL_RESEND_WINDOW_SECONDS = 3600
         API_KEY_MAX_ACTIVE_TEST = 10

@@ -123,6 +123,19 @@ def send_password_reset_email(to: str, reset_link: str) -> bool:
     ))
 
 
+def send_password_changed_email(to: str, name: str, reset_page: str) -> bool:
+    """Security notice after a password reset: lets the real owner react if it was not them."""
+    return send_email(to, "Your RelayAI password was changed", _action_email(
+        "Your password was changed",
+        f"Hi {name}, the password of your RelayAI account was just changed and every device "
+        "was signed out. If you did this, there is nothing else to do.",
+        "I did not change it",
+        reset_page,
+        "If you did not change your password, reset it again right away with the button above "
+        "and contact your organization's admin.",
+    ))
+
+
 def send_verification_email(to: str, name: str, code: str, ttl_minutes: int = 15) -> bool:
     """Send the 6-digit email-verification code (signup and resend)."""
     html_body = f"""<!DOCTYPE html>

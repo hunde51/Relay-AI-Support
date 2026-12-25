@@ -33,6 +33,13 @@ os.environ["PLATFORM_ADMIN_SECRET"] = "test-platform-secret-at-least-32char"
 os.environ["ENVIRONMENT"] = "test"
 # Many tests sign up repeatedly from one TestClient IP; the throttle has its own test.
 os.environ["SIGNUP_MAX_ATTEMPTS_PER_IP"] = "100000"
+os.environ["PASSWORD_RESET_MAX_PER_EMAIL"] = "100000"
+os.environ["PASSWORD_RESET_MAX_PER_IP"] = "100000"
+# Network-wide sign-in and session-call throttles have their own tests (test_auth_throttles.py).
+os.environ["LOGIN_MAX_FAILED_PER_IP"] = "100000"
+os.environ["LOGIN_MAX_FAILED_PER_ACCOUNT"] = "100000"
+os.environ["AUTH_REFRESH_MAX_PER_IP"] = "100000"
+os.environ["AUTH_LOGOUT_MAX_PER_IP"] = "100000"
 os.environ["RESEND_API_KEY"] = ""
 # Verification gate off unless a test opts in (tests/test_signup_verification.py).
 os.environ["EMAIL_VERIFICATION_REQUIRED"] = "false"
@@ -203,14 +210,9 @@ def make_org(session_factory: async_sessionmaker):
 @pytest.fixture(autouse=True)
 def _reset_login_rate_limiter():
     """Each test starts with no failed-login counters or lockouts."""
-    from app.core.login_rate_limit import (
-        get_login_rate_limiter,
-        get_signup_rate_limiter,
-        get_verify_resend_rate_limiter,
-    )
+    from app.core.login_rate_limit import all_auth_limiters
     from app.services.platform_admin_service import get_platform_login_limiter
-    limiters = (get_login_rate_limiter(), get_platform_login_limiter(),
-                get_signup_rate_limiter(), get_verify_resend_rate_limiter())
+    limiters = (*all_auth_limiters(), get_platform_login_limiter())
     for limiter in limiters:
         limiter.clear_local_state()
     yield

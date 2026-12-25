@@ -114,6 +114,8 @@ class RefreshSessionORM(TimestampMixin, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     rotated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When the user signed in; copied on every rotation (absolute lifetime).
+    signed_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (
         Index("ix_refresh_sessions_user_id", "user_id"),

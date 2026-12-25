@@ -83,15 +83,27 @@ def issue_access_token(user: UserORM, session_id: str | None) -> tuple[str, int]
     return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256"), ttl
 
 
-def _new_session(user: UserORM, rotated_from: str | None = None) -> tuple[RefreshSessionORM, str]:
+def session_deadline(signed_in_at: datetime) -> datetime:
+    """The moment a sign-in ends for good, however often it was refreshed."""
+    return signed_in_at + timedelta(days=int(settings.SESSION_MAX_LIFETIME_DAYS))
+
+
+def _new_session(
+    user: UserORM, rotated_from: str | None = None, signed_in_at: datetime | None = None
+) -> tuple[RefreshSessionORM, str]:
     raw = secrets.token_urlsafe(48)
+    now = utc_now()
+    started = signed_in_at or now
+    # Idle expiry slides with each refresh, but never past the absolute cap.
+    expires_at = min(now + timedelta(days=int(settings.REFRESH_TOKEN_TTL_DAYS)), session_deadline(started))
     record = RefreshSessionORM(
         user_id=user.id,
         organization_id=user.organization_id,
         token_hash=hash_refresh_token(raw),
         status=STATUS_ACTIVE,
-        expires_at=utc_now() + timedelta(days=int(settings.REFRESH_TOKEN_TTL_DAYS)),
+        expires_at=expires_at,
         rotated_from=rotated_from,
+        signed_in_at=started,
     )
     return record, raw
 
@@ -175,7 +187,8 @@ async def rotate_refresh_token(db: AsyncSession, raw: str) -> tuple[UserORM, Iss
         raise SessionError(401, "refresh_token_reused", "Your session has ended. Please sign in again.")
     if record.status != STATUS_ACTIVE:
         raise ended
-    if record.expires_at <= now:
+    signed_in_at = record.signed_in_at or record.created_at
+    if record.expires_at <= now or (signed_in_at and session_deadline(signed_in_at) <= now):
         record.status = STATUS_REVOKED
         record.revoked_at = now
         await db.commit()
@@ -200,7 +213,7 @@ async def rotate_refresh_token(db: AsyncSession, raw: str) -> tuple[UserORM, Iss
         await db.commit()
         raise SessionError(401, "refresh_token_reused", "Your session has ended. Please sign in again.")
 
-    new_record, new_raw = _new_session(user, rotated_from=record.id)
+    new_record, new_raw = _new_session(user, rotated_from=record.id, signed_in_at=signed_in_at)
     db.add(new_record)
     await db.flush()
     access, ttl = issue_access_token(user, new_record.id)

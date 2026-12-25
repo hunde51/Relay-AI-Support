@@ -94,6 +94,9 @@ class _MemoryBackend:
     def reset(self, key: str) -> None:
         self._failures.pop(key, None)
 
+    def unlock(self, key: str) -> None:
+        self._locks.pop(key, None)
+
     def clear(self) -> None:
         self._failures.clear()
         self._locks.clear()
@@ -207,6 +210,18 @@ class LoginRateLimiter:
             except Exception as exc:  # noqa: BLE001
                 self._redis_failed(exc)
 
+    async def unlock(self, email: str, ip: str | None) -> None:
+        """Lift an active lockout and its counter (e.g. after a password reset)."""
+        subject = self.subject(email, ip)
+        self._memory.reset(subject)
+        self._memory.unlock(subject)
+        client = self._client()
+        if client is not None:
+            try:
+                await client.delete(*self._keys(subject))
+            except Exception as exc:  # noqa: BLE001
+                self._redis_failed(exc)
+
     def clear_local_state(self) -> None:
         """Test helper: forget in-process counters/locks and the Redis back-off."""
         self._memory.clear()
@@ -262,3 +277,79 @@ def get_verify_resend_rate_limiter() -> LoginRateLimiter:
             prefix="relayai:verify-resend",
         )
     return _verify_resend_limiter
+
+
+_reset_email_limiter: LoginRateLimiter | None = None
+_reset_ip_limiter: LoginRateLimiter | None = None
+
+
+def get_password_reset_limiters() -> tuple[LoginRateLimiter, LoginRateLimiter]:
+    """(per address, per client IP) throttles for POST /auth/forgot-password."""
+    global _reset_email_limiter, _reset_ip_limiter
+    window = int(settings.PASSWORD_RESET_WINDOW_SECONDS)
+    if _reset_email_limiter is None:
+        _reset_email_limiter = LoginRateLimiter(
+            settings.REDIS_URL, max_attempts=int(settings.PASSWORD_RESET_MAX_PER_EMAIL),
+            window_seconds=window, lockout_seconds=window, prefix="relayai:reset-email",
+        )
+    if _reset_ip_limiter is None:
+        _reset_ip_limiter = LoginRateLimiter(
+            settings.REDIS_URL, max_attempts=int(settings.PASSWORD_RESET_MAX_PER_IP),
+            window_seconds=window, lockout_seconds=window, prefix="relayai:reset-ip",
+        )
+    return _reset_email_limiter, _reset_ip_limiter
+
+
+# Sign-in also counts failures per network (across accounts) and per account
+# (across networks); refresh and sign-out count every call per network.
+LOGIN_IP_SUBJECT = "login-ip"
+REFRESH_SUBJECT = "refresh"
+LOGOUT_SUBJECT = "logout"
+_extra_limiters: dict[str, LoginRateLimiter] = {}
+
+
+def _cached_limiter(prefix: str, max_attempts: int, window: int, lockout: int) -> LoginRateLimiter:
+    limiter = _extra_limiters.get(prefix)
+    if limiter is None:
+        limiter = LoginRateLimiter(
+            settings.REDIS_URL, max_attempts=max_attempts,
+            window_seconds=window, lockout_seconds=lockout, prefix=prefix,
+        )
+        _extra_limiters[prefix] = limiter
+    return limiter
+
+
+def get_login_ip_limiter() -> LoginRateLimiter:
+    """Failed sign-ins from one client IP, whatever account they target."""
+    return _cached_limiter(
+        "relayai:login-ip", int(settings.LOGIN_MAX_FAILED_PER_IP),
+        int(settings.LOGIN_IP_WINDOW_SECONDS), int(settings.LOGIN_LOCKOUT_SECONDS),
+    )
+
+
+def get_login_account_limiter() -> LoginRateLimiter:
+    """Failed sign-ins against one account, from every client IP."""
+    return _cached_limiter(
+        "relayai:login-account", int(settings.LOGIN_MAX_FAILED_PER_ACCOUNT),
+        int(settings.LOGIN_ACCOUNT_WINDOW_SECONDS), int(settings.LOGIN_LOCKOUT_SECONDS),
+    )
+
+
+def get_session_call_limiters() -> tuple[LoginRateLimiter, LoginRateLimiter]:
+    """(refresh, logout) request throttles per client IP."""
+    window = int(settings.AUTH_SESSION_WINDOW_SECONDS)
+    return (
+        _cached_limiter("relayai:refresh-ip", int(settings.AUTH_REFRESH_MAX_PER_IP), window, window),
+        _cached_limiter("relayai:logout-ip", int(settings.AUTH_LOGOUT_MAX_PER_IP), window, window),
+    )
+
+
+def all_auth_limiters() -> list[LoginRateLimiter]:
+    """Every limiter of this module (tests clear them between cases)."""
+    get_login_ip_limiter()
+    get_login_account_limiter()
+    get_session_call_limiters()
+    return [
+        get_login_rate_limiter(), get_signup_rate_limiter(), get_verify_resend_rate_limiter(),
+        *get_password_reset_limiters(), *_extra_limiters.values(),
+    ]

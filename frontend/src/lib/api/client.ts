@@ -86,9 +86,11 @@ const SESSION_STORAGE_KEYS = [
   "VITE_CURRENT_USER_ROLE",
 ];
 
-function storedAccessToken(): string | undefined {
-  if (typeof window === "undefined") return import.meta.env.VITE_CURRENT_USER_TOKEN;
-  return localStorage.getItem(TOKEN_KEY) ?? import.meta.env.VITE_CURRENT_USER_TOKEN;
+/** The signed-in user's access token. Never read from build-time env: a token
+ *  compiled into the bundle would be shipped to every visitor. */
+function storedAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function clearStoredSession(): void {
@@ -96,21 +98,34 @@ export function clearStoredSession(): void {
   for (const key of SESSION_STORAGE_KEYS) localStorage.removeItem(key);
 }
 
-let refreshInFlight: Promise<string | null> | null = null;
+/**
+ * What a refresh attempt achieved:
+ * - ``token``: a new access token;
+ * - ``ended``: the server rejected the session (or there is none) and it was cleared;
+ * - ``unavailable``: the server could not answer now (throttled, down, offline).
+ *   The session is kept; the caller gets this response instead of the old 401,
+ *   so a blip never looks like "signed out".
+ */
+type RefreshOutcome =
+  | { kind: "token"; token: string }
+  | { kind: "ended" }
+  | { kind: "unavailable"; response: Response };
+
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
 /**
  * Exchange the stored refresh token for a new pair. Single-flight inside the
  * tab, and serialised across tabs with the Web Locks API so two tabs never
  * present the same refresh token (the server treats that as token theft).
  */
-export function refreshAccessToken(failedToken: string | null): Promise<string | null> {
-  if (typeof window === "undefined") return Promise.resolve(null);
+function refreshAccessToken(failedToken: string | null): Promise<RefreshOutcome> {
+  if (typeof window === "undefined") return Promise.resolve({ kind: "ended" });
   if (refreshInFlight) return refreshInFlight;
   const run = () => performRefresh(failedToken);
   const locks = "locks" in navigator ? navigator.locks : undefined;
   // locks.request resolves with the callback's resolved value at runtime.
-  const pending: Promise<string | null> = locks
-    ? (locks.request("relayai-auth-refresh", run) as unknown as Promise<string | null>)
+  const pending: Promise<RefreshOutcome> = locks
+    ? (locks.request("relayai-auth-refresh", run) as unknown as Promise<RefreshOutcome>)
     : run();
   const flight = pending.finally(() => {
     refreshInFlight = null;
@@ -119,34 +134,31 @@ export function refreshAccessToken(failedToken: string | null): Promise<string |
   return flight;
 }
 
-async function performRefresh(failedToken: string | null): Promise<string | null> {
+function endSession(): RefreshOutcome {
+  clearStoredSession();
+  window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
+  return { kind: "ended" };
+}
+
+async function performRefresh(failedToken: string | null): Promise<RefreshOutcome> {
   // Another tab may have refreshed while this one waited for the lock.
   const current = localStorage.getItem(TOKEN_KEY);
-  if (current && current !== failedToken) return current;
+  if (current && current !== failedToken) return { kind: "token", token: current };
   const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-  if (!refreshToken) return null;
+  if (!refreshToken) return endSession();
 
-  let response: Response;
-  try {
-    response = await fetch(`${BASE}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-  } catch {
-    return null; // offline: keep the session, the caller sees the original 401
-  }
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      clearStoredSession();
-      window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
-    }
-    return null;
-  }
+  // A network failure (offline) throws to the caller like any failed request.
+  const response = await fetch(`${BASE}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  if (response.status === 401 || response.status === 403) return endSession();
+  if (!response.ok) return { kind: "unavailable", response };
   const body = (await response.json()) as LoginResponse;
   localStorage.setItem(TOKEN_KEY, body.access_token);
   if (body.refresh_token) localStorage.setItem(REFRESH_TOKEN_KEY, body.refresh_token);
-  return body.access_token;
+  return { kind: "token", token: body.access_token };
 }
 
 /** Sign-in style endpoints: a 401 there is an answer, not an expired token. */
@@ -159,7 +171,7 @@ function isAuthEndpoint(input: RequestInfo | URL): boolean {
 
 /** fetch() with the portal bearer token, refreshing once on 401. */
 export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const send = (token: string | undefined | null) => {
+  const send = (token: string | null) => {
     const headers = new Headers(init?.headers as HeadersInit);
     if (token) headers.set("Authorization", `Bearer ${token}`);
     return fetch(input, { ...(init ?? {}), headers });
@@ -169,8 +181,10 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (response.status !== 401 || !token || typeof window === "undefined" || isAuthEndpoint(input)) {
     return response;
   }
-  const fresh = await refreshAccessToken(token);
-  return fresh ? send(fresh) : response;
+  const outcome = await refreshAccessToken(token);
+  if (outcome.kind === "token") return send(outcome.token);
+  if (outcome.kind === "unavailable") return outcome.response;
+  return response;
 }
 
 /** Best-effort server-side logout; reads the stored tokens synchronously. */

@@ -138,3 +138,115 @@ def test_expired_reset_token_rejected(client, session_factory, monkeypatch):
         json={"token": raw_token, "new_password": "NewStrongPassword1!"},
     )
     assert reset_resp.status_code == 400
+
+
+# ── Hardening (Step 7.1) ──────────────────────────────────────────────────────
+
+def _capture(monkeypatch) -> dict:
+    sent = {"reset": [], "changed": []}
+    monkeypatch.setattr("app.api.auth.is_email_configured", lambda: True)
+    monkeypatch.setattr("app.api.auth.send_password_reset_email",
+                        lambda to, link: sent["reset"].append((to, link)) or True)
+    monkeypatch.setattr("app.api.auth.send_password_changed_email",
+                        lambda to, name, page: sent["changed"].append((to, page)) or True)
+    return sent
+
+
+def _token(link: str) -> str:
+    return parse_qs(urlparse(link).query)["token"][0]
+
+
+def test_reset_link_points_at_the_frontend(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    monkeypatch.setattr(settings, "FRONTEND_URL", "http://app.example:3000/")
+    _create_org_user(client, email="link@acme.io")
+    client.post("/auth/forgot-password", json={"email": "link@acme.io"})
+    assert sent["reset"][0][1].startswith("http://app.example:3000/reset-password?token=")
+
+
+def test_only_the_newest_link_works(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    _create_org_user(client, email="newest@acme.io")
+    client.post("/auth/forgot-password", json={"email": "newest@acme.io"})
+    client.post("/auth/forgot-password", json={"email": "newest@acme.io"})
+    old, new = (_token(link) for _, link in sent["reset"])
+    r = client.post("/auth/reset-password", json={"token": old, "new_password": "brandnew1"})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_reset_token"
+    assert client.post("/auth/reset-password", json={"token": new, "new_password": "brandnew1"}).status_code == 200
+
+
+def test_reset_signs_out_everywhere_and_sends_a_security_notice(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    _create_org_user(client, email="notice@acme.io", password="OldPassword123!")
+    login = client.post("/auth/login", json={"email": "notice@acme.io", "password": "OldPassword123!"})
+    old_access = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    old_refresh = login.json()["refresh_token"]
+
+    client.post("/auth/forgot-password", json={"email": "notice@acme.io"})
+    token = _token(sent["reset"][0][1])
+    assert client.post("/auth/reset-password", json={"token": token, "new_password": "brandnew1"}).status_code == 200
+
+    assert sent["changed"] and sent["changed"][0][0] == "notice@acme.io"
+    assert sent["changed"][0][1].endswith("/forgot-password")
+    assert client.get("/organizations/current", headers=old_access).status_code == 401
+    assert client.post("/auth/refresh", json={"refresh_token": old_refresh}).status_code == 401
+    assert client.post("/auth/login", json={"email": "notice@acme.io", "password": "OldPassword123!"}).status_code == 401
+    assert client.post("/auth/login", json={"email": "notice@acme.io", "password": "brandnew1"}).status_code == 200
+    # Single use
+    again = client.post("/auth/reset-password", json={"token": token, "new_password": "another1"})
+    assert again.status_code == 400
+
+
+def test_reset_clears_a_failed_login_lockout(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    _create_org_user(client, email="locked@acme.io", password="OldPassword123!")
+    for _ in range(int(settings.LOGIN_MAX_FAILED_ATTEMPTS)):
+        client.post("/auth/login", json={"email": "locked@acme.io", "password": "wrong-password"})
+    assert client.post("/auth/login", json={"email": "locked@acme.io", "password": "OldPassword123!"}).status_code == 429
+
+    client.post("/auth/forgot-password", json={"email": "locked@acme.io"})
+    token = _token(sent["reset"][0][1])
+    assert client.post("/auth/reset-password", json={"token": token, "new_password": "brandnew1"}).status_code == 200
+    assert client.post("/auth/login", json={"email": "locked@acme.io", "password": "brandnew1"}).status_code == 200
+
+
+def test_weak_new_password_rejected_on_its_field(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    _create_org_user(client, email="weak@acme.io")
+    client.post("/auth/forgot-password", json={"email": "weak@acme.io"})
+    r = client.post("/auth/reset-password", json={"token": _token(sent["reset"][0][1]), "new_password": "short"})
+    assert r.status_code == 422 and "new_password" in r.json()["detail"]["field_errors"]
+
+
+def test_forgot_password_throttled_per_address_silently(client, monkeypatch):
+    from app.core.login_rate_limit import get_password_reset_limiters
+
+    sent = _capture(monkeypatch)
+    per_email, _ = get_password_reset_limiters()
+    monkeypatch.setattr(per_email, "max_attempts", 2)
+    _create_org_user(client, email="flood@acme.io")
+    responses = [client.post("/auth/forgot-password", json={"email": "flood@acme.io"}) for _ in range(5)]
+    assert all(r.status_code == 200 for r in responses)
+    assert len({r.json()["message"] for r in responses}) == 1  # nothing reveals the throttle
+    assert len(sent["reset"]) == 2
+
+
+def test_forgot_password_throttled_per_ip(client, monkeypatch):
+    from app.core.login_rate_limit import get_password_reset_limiters
+
+    _capture(monkeypatch)
+    _, per_ip = get_password_reset_limiters()
+    monkeypatch.setattr(per_ip, "max_attempts", 3)
+    codes = [client.post("/auth/forgot-password", json={"email": f"u{i}@acme.io"}).status_code for i in range(5)]
+    assert codes[:3] == [200, 200, 200] and codes[3] == 429
+
+
+def test_unknown_and_inactive_accounts_get_the_same_answer_and_no_email(client, monkeypatch):
+    sent = _capture(monkeypatch)
+    r = client.post("/auth/forgot-password", json={"email": "ghost@acme.io"})
+    assert r.status_code == 200 and sent["reset"] == []
+
+
+def test_validate_endpoint_reports_invalid_links(client):
+    r = client.get("/auth/reset-password/validate", params={"token": "nope"})
+    assert r.status_code == 200 and r.json()["valid"] is False

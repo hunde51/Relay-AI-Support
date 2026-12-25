@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, HTTPException, Request, Depends, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Request, Depends, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr
@@ -14,8 +14,15 @@ from app.services import organization_lifecycle_service as lifecycle
 from app.core.config import settings
 from app.core.errors import api_error
 from app.core.login_rate_limit import (
+    LOGIN_IP_SUBJECT,
+    LOGOUT_SUBJECT,
+    REFRESH_SUBJECT,
     SIGNUP_SUBJECT,
+    get_login_account_limiter,
+    get_login_ip_limiter,
     get_login_rate_limiter,
+    get_session_call_limiters,
+    get_password_reset_limiters,
     get_signup_rate_limiter,
     get_verify_resend_rate_limiter,
 )
@@ -38,6 +45,7 @@ from app.services import auth_session_service as sessions
 from app.services import organization_service as org_service
 from app.services.email_sender import (
     is_email_configured,
+    send_password_changed_email,
     send_password_reset_email,
     send_verification_email,
 )
@@ -51,6 +59,7 @@ _dummy_hash: str | None = None
 INVALID_CREDENTIALS_MESSAGE = "Invalid email or password"
 SUSPENDED_MESSAGE = "This account has been suspended. Contact support for assistance."
 TOO_MANY_ATTEMPTS_MESSAGE = "Too many failed sign-in attempts. Please try again later."
+TOO_MANY_SESSION_CALLS_MESSAGE = "Too many requests. Please wait a moment and try again."
 TOO_MANY_SIGNUPS_MESSAGE = "Too many sign-up attempts from your network. Please try again later."
 
 
@@ -276,16 +285,27 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
     if not email:
         raise _invalid()
 
+    # Three counters of failed attempts: this account from this network (the
+    # usual lockout), this network against any account (password spraying) and
+    # this account from any network (guessing spread over many addresses).
     limiter = get_login_rate_limiter()
+    per_ip = get_login_ip_limiter()
+    per_account = get_login_account_limiter()
     client_ip = request.client.host if request.client else None
-    retry_after = await limiter.locked_for(email, client_ip)
+    retry_after = max(
+        await limiter.locked_for(email, client_ip),
+        await per_ip.locked_for(LOGIN_IP_SUBJECT, client_ip),
+        await per_account.locked_for(email, None),
+    )
     if retry_after:
-        # Checked before any password work: a locked pair learns nothing more.
+        # Checked before any password work: a locked caller learns nothing more.
         raise api_error(request, 429, "too_many_login_attempts", TOO_MANY_ATTEMPTS_MESSAGE,
                         headers={"Retry-After": str(retry_after)})
 
     async def _failed():
         await limiter.register_failure(email, client_ip)
+        await per_ip.register_failure(LOGIN_IP_SUBJECT, client_ip)
+        await per_account.register_failure(email, None)
         return _invalid()
 
     # bcrypt would silently truncate anything past 72 bytes; such a password can
@@ -301,8 +321,10 @@ async def login(req: LoginRequest, request: Request, db: AsyncSession = Depends(
     if not _verify_password(req.password, user.password_hash):
         raise await _failed()
 
-    # Credentials proven: clear the failure counter for this (account, IP).
+    # Credentials proven: clear this account's counters. The network counter
+    # stays, or one valid account would let a sprayer start over.
     await limiter.reset(email, client_ip)
+    await per_account.reset(email, None)
 
     # Organization status is checked only after the credentials are proven, so
     # suspension state is never disclosed to someone who doesn't know the password.
@@ -331,9 +353,20 @@ class LogoutRequest(BaseModel):
     all_sessions: bool = False
 
 
+async def _throttle_session_call(request: Request, limiter, subject: str) -> None:
+    """Count one refresh/sign-out call from this client IP; 429 past the limit."""
+    client_ip = request.client.host if request.client else None
+    retry_after = await limiter.locked_for(subject, client_ip)
+    if retry_after:
+        raise api_error(request, 429, "too_many_requests", TOO_MANY_SESSION_CALLS_MESSAGE,
+                        headers={"Retry-After": str(retry_after)})
+    await limiter.register_failure(subject, client_ip)
+
+
 @router.post("/auth/refresh", response_model=TokenResponse)
 async def refresh_session(req: RefreshRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Exchange a refresh token for a new access + refresh token pair (rotation)."""
+    await _throttle_session_call(request, get_session_call_limiters()[0], REFRESH_SUBJECT)
     try:
         user, issued = await sessions.rotate_refresh_token(db, req.refresh_token)
     except sessions.SessionError as exc:
@@ -354,6 +387,7 @@ async def logout(
     client whose access token already expired can still sign out. Always 204
     once some credential was presented, so it cannot probe token validity.
     """
+    await _throttle_session_call(request, get_session_call_limiters()[1], LOGOUT_SUBJECT)
     token_user = getattr(request.state, "current_user", None) or {}
     user_id = token_user.get("user_id") if token_user.get("auth_method") == "jwt" else None
     raw_refresh = req.refresh_token if req else None
@@ -926,23 +960,51 @@ async def _find_valid_reset_token(db: AsyncSession, raw_token: str) -> PasswordR
     return record
 
 
+INVALID_RESET_LINK_MESSAGE = "This password reset link is invalid or has expired. Request a new one."
+TOO_MANY_RESETS_MESSAGE = "Too many password reset requests. Please try again later."
+
+
+def _frontend_url() -> str:
+    return getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+
 @router.post("/auth/forgot-password", response_model=ForgotPasswordResponse)
-async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Email a reset link if the address belongs to an active account.
+
+    The answer is identical whether or not the account exists, and the email is
+    sent after the response (background task), so neither the body nor the
+    timing reveals which addresses are registered. Throttled per IP (429) and
+    per address (further requests are accepted but nothing more is sent).
+    """
     if not is_email_configured():
-        raise HTTPException(
-            status_code=503,
-            detail="Password reset email delivery is not configured on this server.",
-        )
+        raise api_error(request, 503, "email_unavailable",
+                        "Password reset email delivery is not configured on this server.")
 
     email = normalize_email(str(req.email))
-    result = await db.execute(
+    client_ip = request.client.host if request.client else None
+    per_email, per_ip = get_password_reset_limiters()
+    retry_after = await per_ip.locked_for("forgot", client_ip)
+    if retry_after:
+        raise api_error(request, 429, "too_many_reset_requests", TOO_MANY_RESETS_MESSAGE,
+                        headers={"Retry-After": str(retry_after)})
+    await per_ip.register_failure("forgot", client_ip)
+    if await per_email.locked_for(email, None):
+        return ForgotPasswordResponse(message=_GENERIC_FORGOT_MSG)
+    await per_email.register_failure(email, None)
+
+    user = (await db.execute(
         select(UserORM).where(UserORM.email == email, UserORM.is_active == True)  # noqa: E712
-    )
-    user = result.scalar_one_or_none()
+    )).scalar_one_or_none()
 
     if user:
         now = utc_now()
-        # Invalidate prior unused tokens for this user
+        # Only the newest link works.
         prior_res = await db.execute(
             select(PasswordResetTokenORM).where(
                 PasswordResetTokenORM.user_id == user.id,
@@ -953,17 +1015,14 @@ async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends
             prior.used_at = now
 
         raw_token = secrets.token_urlsafe(32)
-        reset_record = PasswordResetTokenORM(
+        db.add(PasswordResetTokenORM(
             user_id=user.id,
             token_hash=_hash_reset_token(raw_token),
             expires_at=now + timedelta(minutes=RESET_TOKEN_TTL_MINUTES),
-        )
-        db.add(reset_record)
+        ))
         await db.commit()
-
-        base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
-        reset_link = f"{base_url}/reset-password?token={raw_token}"
-        send_password_reset_email(email, reset_link)
+        background.add_task(send_password_reset_email, email,
+                            f"{_frontend_url()}/reset-password?token={raw_token}")
 
     return ForgotPasswordResponse(message=_GENERIC_FORGOT_MSG)
 
@@ -975,12 +1034,17 @@ async def validate_reset_token(
 ):
     record = await _find_valid_reset_token(db, token)
     if not record:
-        return ResetValidateResponse(valid=False, message="This password reset link is invalid or has expired.")
+        return ResetValidateResponse(valid=False, message=INVALID_RESET_LINK_MESSAGE)
     return ResetValidateResponse(valid=True, message="Reset token is valid.")
 
 
 @router.post("/auth/reset-password", response_model=ResetPasswordResponse)
-async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
+async def reset_password(
+    req: ResetPasswordRequest,
+    request: Request,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
     try:
         validate_password(req.new_password)
     except IdentityValidationError as exc:
@@ -988,14 +1052,14 @@ async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncS
 
     record = await _find_valid_reset_token(db, req.token)
     if not record:
-        raise HTTPException(status_code=400, detail="Invalid or expired password reset token.")
+        raise api_error(request, 400, "invalid_reset_token", INVALID_RESET_LINK_MESSAGE)
 
     user_result = await db.execute(
         select(UserORM).where(UserORM.id == record.user_id, UserORM.is_active == True)  # noqa: E712
     )
     user = user_result.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=400, detail="Account is unavailable.")
+        raise api_error(request, 400, "invalid_reset_token", INVALID_RESET_LINK_MESSAGE)
 
     user.password_hash = _hash_password(req.new_password)
     record.used_at = utc_now()
@@ -1005,4 +1069,10 @@ async def reset_password(req: ResetPasswordRequest, request: Request, db: AsyncS
     await sessions.revoke_all_sessions(db, user.id)
     await db.commit()
 
+    # A failed-login lockout from before the reset no longer protects anything.
+    # The owner proved control of the mailbox: lift their sign-in lockouts.
+    await get_login_rate_limiter().unlock(user.email, request.client.host if request.client else None)
+    await get_login_account_limiter().unlock(user.email, None)
+    background.add_task(send_password_changed_email, user.email, user.name,
+                        f"{_frontend_url()}/forgot-password")
     return ResetPasswordResponse(message="Your password has been updated. You can now sign in.")
