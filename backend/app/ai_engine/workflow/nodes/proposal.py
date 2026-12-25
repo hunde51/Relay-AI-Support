@@ -286,7 +286,8 @@ def _auto_facts(state: dict) -> dict:
     return {"requested_action": analysis.requested_action if analysis else None,
             "evidence_status": evidence.status if evidence else None,
             "grounded": bool(grounding and grounding.supported),
-            "confidence": approval.confidence if approval else 0.0}
+            "confidence": approval.confidence if approval else 0.0,
+            "handover": state.get("handover") is True}
 
 
 @instrumented("build_outcome", summarize=lambda u: {"status": u["outcome"]["status"]})

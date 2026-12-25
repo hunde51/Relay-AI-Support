@@ -10,7 +10,9 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "test:api-docs": "node --test scripts/api-docs.test.mts",
+    "verify:api-docs": "node scripts/verify-api-docs.mts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

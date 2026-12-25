@@ -79,7 +79,7 @@ class OrgAIPolicy(Frozen):
     org_status: Literal["active", "suspended", "closing", "closed"]
     ai_enabled: bool
     auto_execute_enabled: bool                           # organization_settings.auto_resolve_enabled
-    approval_threshold: float = Field(ge=0.80, le=1.00)
+    approval_threshold: float = Field(ge=0.70, le=1.00)
     auto_allowed_types: frozenset[ProposalType] = frozenset()
     auto_resolve_after_reply: bool = False
     proposal_ttl_hours: int = Field(default=72, ge=1, le=720)
@@ -232,6 +232,7 @@ class WorkflowState(RunInput, total=False):
     grounding: Grounding | None
     repairs: int
     approval: ApprovalDecision
+    handover: bool                                       # the run handed the ticket to the team
     outcome: RunOutcome
     usage: Annotated[Usage, add_usage]
     errors: Annotated[list[NodeError], operator.add]
@@ -253,11 +254,12 @@ WRITERS: dict[str, tuple[str, ...]] = {
     "analysis": ("analyze_ticket",),
     "evidence": ("retrieve_evidence",),
     "plan": ("apply_policy",),
-    "draft": ("generate_proposal", "repair_proposal", "downgrade_to_handoff"),
-    "validation": ("validate_proposal", "downgrade_to_handoff"),
+    "draft": ("generate_proposal", "repair_proposal", "downgrade_to_handoff", "hand_over"),
+    "validation": ("validate_proposal", "downgrade_to_handoff", "hand_over"),
     "grounding": ("verify_grounding",),
     "repairs": ("repair_proposal",),
-    "approval": ("decide_approval",),
+    "approval": ("decide_approval", "hand_over"),
+    "handover": ("hand_over",),
     "outcome": ("build_outcome",),
     "usage": ("analyze_ticket", "generate_proposal", "repair_proposal", "verify_grounding"),
     "errors": ("*",),                                    # any node may append an error

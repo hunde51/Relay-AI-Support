@@ -15,7 +15,7 @@ from app.ai_engine.workflow.nodes.analyze import analyze_ticket  # noqa: E402
 from app.ai_engine.workflow.nodes.context_nodes import check_eligibility, load_context  # noqa: E402
 from app.ai_engine.workflow.nodes.retrieve import retrieve_evidence  # noqa: E402
 # P5 (doc 27): deterministic policy.
-from app.ai_engine.workflow.nodes.policy import apply_policy, decide_approval  # noqa: E402
+from app.ai_engine.workflow.nodes.policy import apply_policy, decide_approval, hand_over  # noqa: E402
 
 # P6 (doc 28): proposal generation, validation, repair, template handoff and the outcome.
 from app.ai_engine.workflow.nodes.proposal import (  # noqa: E402

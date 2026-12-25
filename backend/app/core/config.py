@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSIONS: int = 768
     EMBEDDING_BATCH_SIZE: int = 64
     EMBEDDING_REQUEST_TIMEOUT_SECONDS: float = 60.0
+    # Knowledge search (API, portal, AI): one query embedding. A slow provider call is abandoned
+    # after this many seconds and tried again, instead of holding the request for a minute.
+    QUERY_EMBEDDING_TIMEOUT_SECONDS: float = 5.0
+    QUERY_EMBEDDING_ATTEMPTS: int = 2
+    QUERY_EMBEDDING_CACHE_SIZE: int = 256
     # D7: chunking, in characters of normalized text.
     KNOWLEDGE_CHUNK_SIZE: int = 800
     KNOWLEDGE_CHUNK_OVERLAP: int = 120
@@ -141,10 +146,11 @@ class Settings(BaseSettings):
     AI_DISPATCH_AFTER_SECONDS: int = 120
     # Automatic execution of AI proposals (D9, doc 32). Platform kill switch: while it is off nothing
     # runs on its own, whatever the organizations chose. Turning it off also stops queued ones.
-    AI_AUTO_EXECUTION_ENABLED: bool = False
-    # Automatic messages to customers (replies and clarifying questions) need the evaluation
-    # sign-off first (doc 31 §8: NOT given on 2026-12-19); until then PATCH /settings/ai refuses them.
-    AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF: bool = False
+    # On by default since 2026-12-25 (owner decision): answers at ≥ 70 % confidence go out on their own.
+    AI_AUTO_EXECUTION_ENABLED: bool = True
+    # Automatic messages to customers (replies and clarifying questions). Owner sign-off given on
+    # 2026-12-25; set to false to make every message to a customer wait for a person again.
+    AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF: bool = True
     AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY: int = 3
     # The LLM grounding check before an automatic customer-visible action (doc 32). It only costs a
     # call when a message could be sent without a person; without it no such message is sent.
@@ -280,6 +286,20 @@ class Settings(BaseSettings):
     def validate_embedding_batch_size(cls, v: int) -> int:
         if not 1 <= v <= 100:
             raise ValueError("EMBEDDING_BATCH_SIZE must be between 1 and 100")
+        return v
+
+    @field_validator("QUERY_EMBEDDING_TIMEOUT_SECONDS")
+    @classmethod
+    def validate_query_embedding_timeout(cls, v: float) -> float:
+        if not 0.5 <= v <= 120:
+            raise ValueError("QUERY_EMBEDDING_TIMEOUT_SECONDS must be between 0.5 and 120")
+        return v
+
+    @field_validator("QUERY_EMBEDDING_ATTEMPTS")
+    @classmethod
+    def validate_query_embedding_attempts(cls, v: int) -> int:
+        if not 1 <= v <= 5:
+            raise ValueError("QUERY_EMBEDDING_ATTEMPTS must be between 1 and 5")
         return v
 
     @field_validator("EMBEDDING_REQUEST_TIMEOUT_SECONDS")

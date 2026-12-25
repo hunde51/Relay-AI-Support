@@ -1,143 +1,23 @@
 import { useMemo, useState } from "react";
-import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Send } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Send, ShieldAlert } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api/client";
+import { useAISettings, useKBDocuments, useUsageLimits } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-
-// ── Endpoint catalogue ───────────────────────────────────────────────────────
-// Every entry is a real /v1 route (backend/app/api/external.py) with the scope it checks,
-// its real query parameters and limits, and a body the server accepts as-is.
-
-type QueryField = {
-  name: string;
-  placeholder?: string;
-  options?: readonly string[];
-  def?: string;
-};
-
-type Endpoint = {
-  id: string;
-  method: "GET" | "POST" | "PATCH";
-  /** Path template; `{ticket_id}` / `{customer_id}` are filled from the form. */
-  path: string;
-  pathParam?: { name: "ticket_id" | "customer_id"; source: "ticket" | "customer"; example: string };
-  scope: string;
-  label: string;
-  query?: QueryField[];
-  body?: Record<string, unknown>;
-  idempotent?: boolean;
-  /** A successful response returns this kind of object; its id is offered to later requests. */
-  produces?: "ticket" | "customer";
-  /** One line on behaviour that isn't obvious from the path. */
-  note?: string;
-};
-
-const ENDPOINTS: Endpoint[] = [
-  {
-    id: "ticket-create",
-    method: "POST",
-    path: "/v1/tickets",
-    scope: "tickets:write",
-    label: "Create a ticket",
-    idempotent: true,
-    produces: "ticket",
-    body: {
-      title: "Cannot sign in",
-      message: "I get an error after entering my password.",
-      priority: "high",
-      category: "account",
-      customer: { email: "jane@example.com", name: "Jane Doe" },
-    },
-  },
-  {
-    id: "ticket-get",
-    method: "GET",
-    path: "/v1/tickets/{ticket_id}",
-    pathParam: { name: "ticket_id", source: "ticket", example: "TKT-…" },
-    scope: "tickets:read",
-    label: "Get a ticket",
-  },
-  {
-    id: "ticket-messages",
-    method: "GET",
-    path: "/v1/tickets/{ticket_id}/messages",
-    pathParam: { name: "ticket_id", source: "ticket", example: "TKT-…" },
-    scope: "tickets:read",
-    label: "Ticket conversation",
-    note: "Replies from agents, AI and the customer, oldest first. The opening text is the ticket's message field.",
-    query: [
-      { name: "page", def: "1" },
-      { name: "page_size", def: "25", placeholder: "1–100" },
-    ],
-  },
-  {
-    id: "kb-search",
-    method: "POST",
-    path: "/v1/knowledge/search",
-    scope: "knowledge:read",
-    label: "Search knowledge (RAG)",
-    note: "Returns the best-matching passages from processed documents, with citations. top_k: 1–20.",
-    body: { query: "How long do refunds take?", top_k: 5 },
-  },
-  {
-    id: "kb-docs",
-    method: "GET",
-    path: "/v1/knowledge/documents",
-    scope: "knowledge:read",
-    label: "List documents",
-  },
-  {
-    id: "customer-create",
-    method: "POST",
-    path: "/v1/customers",
-    scope: "customers:write",
-    label: "Create a customer",
-    produces: "customer",
-    note: "201 when created; 200 with the existing customer if the email is already known.",
-    body: {
-      email: "jane@example.com",
-      name: "Jane Doe",
-      company: "Acme Inc",
-      external_id: "user_123",
-    },
-  },
-  {
-    id: "customer-list",
-    method: "GET",
-    path: "/v1/customers",
-    scope: "customers:read",
-    label: "List customers",
-    query: [
-      { name: "search", placeholder: "name or email" },
-      { name: "external_id", placeholder: "your user id" },
-      { name: "status", def: "active", options: ["active", "archived", "merged", "erased", "all"] },
-      { name: "page", def: "1" },
-      { name: "page_size", def: "25", placeholder: "1–100" },
-    ],
-  },
-  {
-    id: "customer-get",
-    method: "GET",
-    path: "/v1/customers/{customer_id}",
-    pathParam: { name: "customer_id", source: "customer", example: "CUS-…" },
-    scope: "customers:read",
-    label: "Get a customer",
-  },
-  {
-    id: "customer-update",
-    method: "PATCH",
-    path: "/v1/customers/{customer_id}",
-    pathParam: { name: "customer_id", source: "customer", example: "CUS-…" },
-    scope: "customers:write",
-    label: "Update a customer",
-    produces: "customer",
-    note: "Only the fields you send change.",
-    body: { company: "Acme Corporation" },
-  },
-];
+import {
+  ENDPOINTS,
+  ERRORS,
+  ERROR_EXAMPLE,
+  GROUPS,
+  LANGUAGES,
+  buildUrl,
+  snippet,
+  type Endpoint,
+  type Language,
+} from "./apiReference";
 
 const BASE = API_BASE_URL.replace(/\/$/, "");
-const LANGUAGES = ["cURL", "Node.js", "Python"] as const;
-type Language = (typeof LANGUAGES)[number];
+const KEY_LIMIT = { live: 300, test: 30 }; // API_KEY_RATE_LIMIT_{PRODUCTION,TEST}_PER_MINUTE
 
 const METHOD_CLS: Record<Endpoint["method"], string> = {
   GET: "text-[var(--tone-api)]",
@@ -153,15 +33,6 @@ const SHOWN_HEADERS = [
   "x-ratelimit-scope",
   "retry-after",
   "idempotent-replay",
-];
-
-const ERRORS: [string, string][] = [
-  ["401", "Missing, invalid, expired or revoked key"],
-  ["403", "Key lacks the endpoint's scope, or the company is suspended"],
-  ["404", "Not found in this key's environment (test keys only see test data)"],
-  ["422", "Invalid fields; field_errors names each one"],
-  ["429", "Rate limit (see X-RateLimit-Limit) or monthly quota; wait Retry-After seconds"],
-  ["503", "Search temporarily unavailable; retry"],
 ];
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -190,20 +61,6 @@ function defaults(e: Endpoint): Values {
   };
 }
 
-function buildUrl(e: Endpoint, v: Values, pathId: string): string {
-  let path = e.path;
-  if (e.pathParam) {
-    path = path.replace(
-      `{${e.pathParam.name}}`,
-      pathId ? encodeURIComponent(pathId) : `{${e.pathParam.name}}`,
-    );
-  }
-  const qs = new URLSearchParams(
-    Object.entries(v.query).filter(([, value]) => value.trim() !== ""),
-  ).toString();
-  return `${BASE}${path}${qs ? `?${qs}` : ""}`;
-}
-
 function parseBody(text: string): { value?: unknown; error?: string } {
   if (!text.trim()) return { error: "Body is required" };
   try {
@@ -215,57 +72,6 @@ function parseBody(text: string): { value?: unknown; error?: string } {
   } catch (err) {
     return { error: `Invalid JSON: ${(err as Error).message}` };
   }
-}
-
-function snippet(e: Endpoint, lang: Language, url: string, body: unknown | undefined): string {
-  const hasBody = body !== undefined;
-  if (lang === "cURL") {
-    const lines = [`curl -X ${e.method} "${url}"`, `  -H "X-API-Key: $RELAYAI_API_KEY"`];
-    if (hasBody) lines.push(`  -H "Content-Type: application/json"`);
-    if (e.idempotent) lines.push(`  -H "Idempotency-Key: $(uuidgen)"`);
-    if (hasBody) lines.push(`  -d '${JSON.stringify(body).replace(/'/g, "'\\''")}'`);
-    return lines.join(" \\\n");
-  }
-  if (lang === "Node.js") {
-    const headers = [`    "X-API-Key": process.env.RELAYAI_API_KEY,`];
-    if (hasBody) headers.push(`    "Content-Type": "application/json",`);
-    if (e.idempotent) headers.push(`    "Idempotency-Key": crypto.randomUUID(),`);
-    const json = hasBody ? JSON.stringify(body, null, 2).split("\n").join("\n  ") : "";
-    return [
-      `// Node 18+ (ES module)`,
-      `const res = await fetch("${url}", {`,
-      `  method: "${e.method}",`,
-      `  headers: {`,
-      ...headers,
-      `  },`,
-      ...(hasBody ? [`  body: JSON.stringify(${json}),`] : []),
-      `});`,
-      `if (!res.ok) throw new Error(\`RelayAI \${res.status}: \${await res.text()}\`);`,
-      `const data = await res.json();`,
-    ].join("\n");
-  }
-  const py = hasBody
-    ? JSON.stringify(body, null, 4)
-        .replace(/: true/g, ": True")
-        .replace(/: false/g, ": False")
-        .replace(/: null/g, ": None")
-        .split("\n")
-        .join("\n    ")
-    : "";
-  const headers = [`"X-API-Key": os.environ["RELAYAI_API_KEY"]`];
-  if (e.idempotent) headers.push(`"Idempotency-Key": str(uuid.uuid4())`);
-  return [
-    e.idempotent ? "import os, uuid, requests" : "import os, requests",
-    "",
-    `res = requests.${e.method.toLowerCase()}(`,
-    `    "${url}",`,
-    `    headers={${headers.join(", ")}},`,
-    ...(hasBody ? [`    json=${py},`] : []),
-    `    timeout=10,`,
-    `)`,
-    `res.raise_for_status()`,
-    `data = res.json()`,
-  ].join("\n");
 }
 
 type Result =
@@ -318,7 +124,7 @@ function Segmented<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className="inline-flex rounded-md border border-border p-0.5"
+      className="inline-flex flex-wrap rounded-md border border-border p-0.5"
     >
       {options.map((o) => (
         <button
@@ -341,8 +147,28 @@ function Segmented<T extends string>({
   );
 }
 
+function CodeBlock({ code, label, tall }: { code: string; label: string; tall?: boolean }) {
+  return (
+    <div className="relative rounded-md border border-border bg-background">
+      <div className="absolute right-1.5 top-1.5">
+        <CopyButton text={code} label={label} />
+      </div>
+      <pre
+        className={cn(
+          "overflow-auto p-3 pr-20 font-mono text-xs leading-relaxed",
+          tall && "max-h-96",
+        )}
+      >
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 const inputCls =
   "w-full rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none placeholder:text-muted-foreground/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring";
+
+const linkCls = "text-primary hover:underline";
 
 function statusTone(status: number) {
   if (status < 300) return "text-success border-success/40";
@@ -350,11 +176,11 @@ function statusTone(status: number) {
   return "text-destructive border-destructive/40";
 }
 
-function ResponseView({ result }: { result: Result | null }) {
+function LiveResponse({ result }: { result: Result | null }) {
   if (!result) {
     return (
-      <p className="py-10 text-center text-xs text-muted-foreground">
-        Send the request to see the live response.
+      <p className="rounded-md border border-dashed border-border py-10 text-center text-xs text-muted-foreground">
+        Nothing sent yet. Press Send request to call the API with your key.
       </p>
     );
   }
@@ -394,49 +220,181 @@ function ResponseView({ result }: { result: Result | null }) {
           ))}
         </dl>
       )}
-      <div className="relative rounded-md border border-border bg-background">
-        <div className="absolute right-1.5 top-1.5">
-          <CopyButton text={result.body} label="Copy response" />
-        </div>
-        <pre className="max-h-96 overflow-auto p-3 pr-20 font-mono text-xs leading-relaxed">
-          <code>{result.body || "(empty body)"}</code>
-        </pre>
-      </div>
+      <CodeBlock code={result.body || "(empty body)"} label="Copy response" tall />
     </div>
+  );
+}
+
+// ── Integration steps, with the company's real state ─────────────────────────
+
+function Step({
+  n,
+  title,
+  status,
+  done,
+  action,
+}: {
+  n: number;
+  title: string;
+  status: string;
+  done: boolean | null;
+  action?: React.ReactNode;
+}) {
+  return (
+    <li className="flex min-w-0 gap-2.5 bg-card p-3">
+      <span
+        className={cn(
+          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold",
+          done ? "border-success/50 text-success" : "border-border text-muted-foreground",
+        )}
+        aria-label={done ? "Done" : undefined}
+      >
+        {done ? <Check className="h-3 w-3" /> : n}
+      </span>
+      <div className="min-w-0">
+        <div className="text-xs font-medium">{title}</div>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">{status}</div>
+        {action && <div className="mt-1 text-[11px]">{action}</div>}
+      </div>
+    </li>
+  );
+}
+
+function IntegrationSteps({
+  activeKeys,
+  onCreateKey,
+}: {
+  activeKeys: number;
+  onCreateKey?: () => void;
+}) {
+  const docs = useKBDocuments();
+  const ai = useAISettings();
+  const searchable = (docs.data ?? []).filter((d) => d.status === "ingested");
+  const liveDocs = searchable.filter((d) => d.environment === "production").length;
+  const testDocs = searchable.length - liveDocs;
+  const aiOnApi = ai.data
+    ? ai.data.ai_enabled && ai.data.auto_trigger_channels.includes("api")
+    : null;
+  // Replies go out on their own only with automatic execution on for customer replies; else a person approves.
+  const autoSend =
+    !!ai.data?.auto_execution_available &&
+    !!ai.data?.auto_resolve_enabled &&
+    !!ai.data?.auto_allowed_types.includes("customer_reply");
+
+  return (
+    <ol
+      aria-label="Integration steps"
+      className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 xl:grid-cols-5"
+    >
+      <Step
+        n={1}
+        title="Upload your knowledge"
+        done={docs.data ? searchable.length > 0 : null}
+        status={docs.data ? `Searchable: ${liveDocs} live · ${testDocs} test` : "Checking…"}
+        action={
+          <Link to="/knowledge-base" className={linkCls}>
+            Knowledge
+          </Link>
+        }
+      />
+      <Step
+        n={2}
+        title="Let AI answer API tickets"
+        done={aiOnApi}
+        status={
+          aiOnApi === null
+            ? "Checking…"
+            : aiOnApi
+              ? autoSend
+                ? "On: AI replies from your knowledge"
+                : "On: AI drafts from your knowledge; your team approves in Tickets"
+              : "Off: tickets wait for your team"
+        }
+        action={
+          <Link to="/settings" hash="section-ai" className={linkCls}>
+            Settings → AI agents
+          </Link>
+        }
+      />
+      <Step
+        n={3}
+        title="Create an API key"
+        done={activeKeys > 0}
+        status={`${activeKeys} active · use a test key while you build`}
+        action={
+          onCreateKey && (
+            <button type="button" onClick={onCreateKey} className={linkCls}>
+              Create key
+            </button>
+          )
+        }
+      />
+      <Step
+        n={4}
+        title="Call RelayAI from your backend"
+        done={null}
+        status="Key from RELAYAI_API_KEY; create tickets, add messages, search knowledge"
+      />
+      <Step
+        n={5}
+        title="Show replies to your customer"
+        done={null}
+        status="Read the ticket conversation, or receive webhooks"
+        action={
+          <Link to="/integrations" className={linkCls}>
+            Webhooks
+          </Link>
+        }
+      />
+    </ol>
   );
 }
 
 // ── The guide + console ──────────────────────────────────────────────────────
 
+const VIEWS = ["Code", "Example response", "Live response"] as const;
+type View = (typeof VIEWS)[number];
+
 export function ApiGuide({
   apiKey,
   onApiKeyChange,
   onCreateKey,
+  activeKeys,
 }: {
   apiKey: string;
   onApiKeyChange: (key: string) => void;
   onCreateKey?: () => void;
+  activeKeys: number;
 }) {
   const [showKey, setShowKey] = useState(false);
   const [endpointId, setEndpointId] = useState(ENDPOINTS[0].id);
   const [values, setValues] = useState<Record<string, Values>>({});
   const [ids, setIds] = useState<{ ticket?: string; customer?: string }>({});
-  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+  // One Idempotency-Key per endpoint; a changed request gets a fresh one (reusing a key for other
+  // content is refused with 409 idempotency_key_reused), an unchanged resend replays.
+  const [idemKeys, setIdemKeys] = useState<Record<string, string>>({});
   const [lang, setLang] = useState<Language>("cURL");
-  const [view, setView] = useState<"Code" | "Response">("Code");
+  const [view, setView] = useState<View>("Code");
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const limits = useUsageLimits();
 
   const endpoint = ENDPOINTS.find((e) => e.id === endpointId) ?? ENDPOINTS[0];
   const v = values[endpoint.id] ?? defaults(endpoint);
   const pathId = endpoint.pathParam ? v.pathId || ids[endpoint.pathParam.source] || "" : "";
-  const url = buildUrl(endpoint, v, pathId);
+  const url = buildUrl(BASE, endpoint, pathId, v.query);
   const parsed = endpoint.body ? parseBody(v.body) : {};
   const env = keyEnvironment(apiKey);
   const code = useMemo(
     () => snippet(endpoint, lang, url, endpoint.body ? (parsed.value ?? endpoint.body) : undefined),
     [endpoint, lang, url, parsed.value],
   );
+
+  const orgLimit = limits.data?.limits.api_rate_limit ?? null;
+  const perMinute = (k: keyof typeof KEY_LIMIT) =>
+    orgLimit ? Math.min(KEY_LIMIT[k], orgLimit) : KEY_LIMIT[k];
+  const monthly = limits.data ? limits.data.limits.monthly_api_request_limit : undefined;
+  const errorCodes = ["401", "403", ...endpoint.errors, "429"].sort();
 
   const blocker = !apiKey.trim()
     ? "Paste an API key first"
@@ -446,17 +404,34 @@ export function ApiGuide({
         ? parsed.error
         : null;
 
+  const idempotencyKey = idemKeys[endpoint.id] ?? "";
+  const setIdempotencyKey = (value: string) =>
+    setIdemKeys((all) => ({ ...all, [endpoint.id]: value }));
+
   function update(patch: Partial<Values>) {
     setValues((all) => ({ ...all, [endpoint.id]: { ...v, ...patch } }));
+    if (endpoint.idempotent && (patch.body !== undefined || patch.pathId !== undefined)) {
+      setIdempotencyKey(newIdempotencyKey());
+    }
+  }
+
+  function selectEndpoint(id: string) {
+    setEndpointId(id);
+    setResult(null);
+    setView((cur) => (cur === "Live response" ? "Code" : cur));
   }
 
   async function send() {
     if (blocker) return;
     setSending(true);
-    setView("Response");
+    setView("Live response");
     const headers: Record<string, string> = { "X-API-Key": apiKey.trim() };
     if (endpoint.body) headers["Content-Type"] = "application/json";
-    if (endpoint.idempotent) headers["Idempotency-Key"] = idempotencyKey;
+    if (endpoint.idempotent) {
+      const key = idempotencyKey.trim() || newIdempotencyKey();
+      if (!idempotencyKey.trim()) setIdempotencyKey(key);
+      headers["Idempotency-Key"] = key;
+    }
     const started = performance.now();
     try {
       const res = await fetch(url, {
@@ -515,18 +490,24 @@ export function ApiGuide({
         </h2>
       </header>
 
+      <IntegrationSteps activeKeys={activeKeys} onCreateKey={onCreateKey} />
+
       {/* Setup */}
-      <div className="grid grid-cols-1 gap-px bg-border md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-px border-t border-border bg-border md:grid-cols-3">
         <div className="bg-card p-4">
-          <div className="text-xs text-muted-foreground">1 · Base URL</div>
+          <div className="text-xs text-muted-foreground">Base URL</div>
           <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1">
             <code className="truncate font-mono text-xs">{BASE}/v1</code>
             <CopyButton text={`${BASE}/v1`} label="Copy base URL" />
           </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Send JSON bodies with <code className="font-mono">Content-Type: application/json</code>.
+            Times are UTC.
+          </p>
         </div>
         <div className="bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <label htmlFor="console-key">2 · API key (X-API-Key header)</label>
+            <label htmlFor="console-key">API key, sent as X-API-Key</label>
             {env && (
               <span
                 className={cn(
@@ -564,32 +545,22 @@ export function ApiGuide({
           </div>
           <p className="mt-1 text-[11px] text-muted-foreground">
             {env === "live"
-              ? "Live key: requests create real data and count toward your quota."
+              ? "Live key: requests create real data and count toward your monthly quota."
               : env === "unknown"
                 ? "Keys start with relayai_test_ or relayai_live_."
-                : "Kept in this tab only. Use a test key to experiment."}
-            {!apiKey && onCreateKey && (
-              <>
-                {" "}
-                <button
-                  type="button"
-                  onClick={onCreateKey}
-                  className="text-primary hover:underline"
-                >
-                  Create a key
-                </button>
-              </>
-            )}
+                : "For this console only: kept in this tab, never saved. Test keys see only test data."}
           </p>
         </div>
         <div className="bg-card p-4">
-          <div className="text-xs text-muted-foreground">
-            3 · On your server, read it from the environment
-          </div>
+          <div className="text-xs text-muted-foreground">On your server</div>
           <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1">
             <code className="truncate font-mono text-xs">RELAYAI_API_KEY=relayai_live_…</code>
             <CopyButton text="RELAYAI_API_KEY=" label="Copy variable name" />
           </div>
+          <p className="mt-1 flex gap-1 text-[11px] text-[var(--tone-warning)]">
+            <ShieldAlert className="mt-px h-3 w-3 shrink-0" />
+            Backend only. Never put a key in browser JavaScript, mobile apps or a public repository.
+          </p>
         </div>
       </div>
 
@@ -599,43 +570,46 @@ export function ApiGuide({
           aria-label="Endpoints"
           className="border-b border-border p-2 lg:border-b-0 lg:border-r"
         >
-          <ul className="space-y-0.5">
-            {ENDPOINTS.map((e) => (
-              <li key={e.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEndpointId(e.id);
-                    setView("Code");
-                    setResult(null);
-                  }}
-                  aria-pressed={e.id === endpoint.id}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
-                    e.id === endpoint.id
-                      ? "bg-accent text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "w-11 shrink-0 font-mono text-[11px] font-semibold",
-                      METHOD_CLS[e.method],
-                    )}
-                  >
-                    {e.method}
-                  </span>
-                  <span className="truncate">{e.label}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {GROUPS.map((g) => (
+            <div key={g} className="mb-2 last:mb-0">
+              <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                {g}
+              </div>
+              <ul className="space-y-0.5">
+                {ENDPOINTS.filter((e) => e.group === g).map((e) => (
+                  <li key={e.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectEndpoint(e.id)}
+                      aria-pressed={e.id === endpoint.id}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+                        e.id === endpoint.id
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-11 shrink-0 font-mono text-[11px] font-semibold",
+                          METHOD_CLS[e.method],
+                        )}
+                      >
+                        {e.method}
+                      </span>
+                      <span className="truncate">{e.label}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
 
         <div className="min-w-0 space-y-3 p-4">
           {/* Request line */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex min-w-0 basis-full items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs sm:basis-0 sm:flex-1">
+            <div className="flex min-w-0 basis-full items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs sm:flex-1 sm:basis-0">
               <span className={cn("font-semibold", METHOD_CLS[endpoint.method])}>
                 {endpoint.method}
               </span>
@@ -643,7 +617,10 @@ export function ApiGuide({
                 {url.replace(BASE, "")}
               </span>
             </div>
-            <span className="rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            <span
+              className="rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+              title="Scope the API key needs"
+            >
               {endpoint.scope}
             </span>
             <button
@@ -661,10 +638,39 @@ export function ApiGuide({
               Send request
             </button>
           </div>
-          {endpoint.note && <p className="text-xs text-muted-foreground">{endpoint.note}</p>}
+          <p className="text-xs text-muted-foreground">{endpoint.summary}</p>
           {blocker && apiKey && <p className="text-[11px] text-muted-foreground">{blocker}</p>}
 
-          {/* Parameters */}
+          {/* Parameter reference */}
+          {endpoint.params.length > 0 && (
+            <div className="overflow-x-auto rounded-md border border-border">
+              <table className="w-full text-left text-[11px]">
+                <thead className="text-muted-foreground">
+                  <tr className="border-b border-border">
+                    <th className="px-2.5 py-1.5 font-medium">Parameter</th>
+                    <th className="px-2.5 py-1.5 font-medium">In</th>
+                    <th className="px-2.5 py-1.5 font-medium">Type</th>
+                    <th className="px-2.5 py-1.5 font-medium">Description</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {endpoint.params.map((p) => (
+                    <tr key={`${p.in}-${p.name}`} className="border-b border-border last:border-0">
+                      <td className="whitespace-nowrap px-2.5 py-1.5 font-mono">
+                        {p.name}
+                        {p.required && <span className="text-destructive"> *</span>}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-muted-foreground">{p.in}</td>
+                      <td className="px-2.5 py-1.5 font-mono text-muted-foreground">{p.type}</td>
+                      <td className="px-2.5 py-1.5 text-muted-foreground">{p.description}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Inputs */}
           {(endpoint.pathParam || endpoint.query || endpoint.idempotent) && (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {endpoint.pathParam && (
@@ -711,6 +717,7 @@ export function ApiGuide({
                   <div className="flex gap-1">
                     <input
                       value={idempotencyKey}
+                      placeholder="generated on send"
                       onChange={(e) => setIdempotencyKey(e.target.value)}
                       className={inputCls}
                     />
@@ -759,41 +766,157 @@ export function ApiGuide({
 
           {/* Output */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Segmented
-              value={view}
-              options={["Code", "Response"] as const}
-              onChange={setView}
-              label="Output"
-            />
+            <Segmented value={view} options={VIEWS} onChange={setView} label="Output" />
             {view === "Code" && (
               <Segmented value={lang} options={LANGUAGES} onChange={setLang} label="Language" />
             )}
           </div>
-          {view === "Code" ? (
-            <div className="relative rounded-md border border-border bg-background">
-              <div className="absolute right-1.5 top-1.5">
-                <CopyButton text={code} label="Copy code" />
+          {view === "Code" && <CodeBlock code={code} label="Copy code" />}
+          {view === "Example response" && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded border border-success/40 px-1.5 py-0.5 font-mono font-semibold text-success">
+                  {endpoint.success}
+                </span>
+                <span className="text-muted-foreground">
+                  Example: your ids, times and content will differ.
+                </span>
               </div>
-              <pre className="overflow-x-auto p-3 pr-20 font-mono text-xs leading-relaxed">
-                <code>{code}</code>
-              </pre>
+              <CodeBlock
+                code={JSON.stringify(endpoint.example, null, 2)}
+                label="Copy example"
+                tall
+              />
             </div>
-          ) : (
-            <ResponseView result={result} />
           )}
+          {view === "Live response" && <LiveResponse result={result} />}
+
+          <p className="text-[11px] text-muted-foreground">
+            Errors:{" "}
+            {errorCodes.map((c, i) => (
+              <span key={c}>
+                {i > 0 && " · "}
+                <a
+                  href={`#api-error-${c}`}
+                  className="font-mono hover:text-foreground hover:underline"
+                >
+                  {c}
+                </a>
+              </span>
+            ))}
+            {endpoint.paginated && " · Paginated (see Pagination)"}
+          </p>
+        </div>
+      </div>
+
+      {/* Reference */}
+      <div className="grid grid-cols-1 gap-px border-t border-border bg-border lg:grid-cols-3">
+        <div className="bg-card p-4">
+          <h3 className="text-xs font-medium">Limits</h3>
+          <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+            <li>
+              Per key: <span className="font-mono text-foreground">{perMinute("live")}</span>/min
+              live, <span className="font-mono text-foreground">{perMinute("test")}</span>/min test
+              {orgLimit ? `, within your plan's ${orgLimit}/min per environment` : ""}.
+            </li>
+            <li>
+              Monthly quota, live keys only:{" "}
+              <span className="font-mono text-foreground">
+                {monthly === undefined
+                  ? "…"
+                  : monthly === null
+                    ? "unlimited"
+                    : `${monthly.toLocaleString()} requests`}
+              </span>
+              .
+            </li>
+            <li>
+              Responses carry <span className="font-mono">X-RateLimit-Limit</span>,{" "}
+              <span className="font-mono">X-RateLimit-Remaining</span> and{" "}
+              <span className="font-mono">X-Request-Id</span> (quote it to support).
+            </li>
+          </ul>
+        </div>
+        <div className="bg-card p-4">
+          <h3 className="text-xs font-medium">Pagination</h3>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            List customers and Ticket conversation take <span className="font-mono">page</span>{" "}
+            (from 1) and <span className="font-mono">page_size</span> (1–100, default 25), and
+            return <span className="font-mono">items</span>,{" "}
+            <span className="font-mono">total</span>, <span className="font-mono">page</span>,{" "}
+            <span className="font-mono">page_size</span> and{" "}
+            <span className="font-mono">pages</span>. Fetch the next page while{" "}
+            <span className="font-mono">page &lt; pages</span>.
+          </p>
+        </div>
+        <div className="bg-card p-4">
+          <h3 className="text-xs font-medium">Retries</h3>
+          <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+            <li>
+              <span className="font-mono">429</span>: wait{" "}
+              <span className="font-mono">Retry-After</span> seconds.{" "}
+              <span className="font-mono">503</span> and network errors: back off 1 s, 2 s, 4 s.
+            </li>
+            <li>Other 4xx: fix the request; retrying unchanged won't help.</li>
+            <li>
+              Search answers in about a second; RelayAI gives the AI provider at most two 5 s tries,
+              then answers <span className="font-mono">503</span>. Keep your client timeout above
+              that (the examples use 30 s).
+            </li>
+            <li>
+              Retrying a ticket or a message? Reuse its{" "}
+              <span className="font-mono">Idempotency-Key</span> to get the first one back, never a
+              duplicate.
+            </li>
+          </ul>
         </div>
       </div>
 
       <div className="border-t border-border p-4">
-        <h3 className="text-xs font-medium text-muted-foreground">Errors</h3>
-        <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2 xl:grid-cols-3">
-          {ERRORS.map(([status, text]) => (
-            <div key={status} className="flex gap-2">
-              <dt className="w-8 shrink-0 font-mono font-semibold">{status}</dt>
-              <dd className="text-muted-foreground">{text}</dd>
-            </div>
-          ))}
-        </dl>
+        <h3 className="text-xs font-medium">Errors</h3>
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Every error has an <span className="font-mono">error</span> object with the same shape:{" "}
+          <span className="font-mono">code</span> (stable, use it in your code),{" "}
+          <span className="font-mono">message</span>, <span className="font-mono">status</span> and{" "}
+          <span className="font-mono">request_id</span>, plus{" "}
+          <span className="font-mono">field_errors</span> (422),{" "}
+          <span className="font-mono">scope</span> (403) or{" "}
+          <span className="font-mono">retry_after</span> (429).{" "}
+          <span className="font-mono">detail</span> is kept for older clients. Rows the selected
+          endpoint never returns are dimmed.
+        </p>
+        <div className="mt-2">
+          <CodeBlock code={JSON.stringify(ERROR_EXAMPLE, null, 2)} label="Copy error example" />
+        </div>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-[11px]">
+            <thead className="text-muted-foreground">
+              <tr className="border-b border-border">
+                <th className="py-1.5 pr-3 font-medium">Status</th>
+                <th className="py-1.5 pr-3 font-medium">Meaning</th>
+                <th className="py-1.5 pr-3 font-medium">error.code</th>
+                <th className="py-1.5 font-medium">What to do</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ERRORS.map((e) => (
+                <tr
+                  key={e.status}
+                  id={`api-error-${e.status}`}
+                  className={cn(
+                    "scroll-mt-20 border-b border-border align-top last:border-0",
+                    !errorCodes.includes(e.status) && "opacity-50",
+                  )}
+                >
+                  <td className="py-1.5 pr-3 font-mono font-semibold">{e.status}</td>
+                  <td className="py-1.5 pr-3 text-muted-foreground">{e.meaning}</td>
+                  <td className="py-1.5 pr-3 font-mono text-muted-foreground">{e.codes}</td>
+                  <td className="py-1.5 text-muted-foreground">{e.action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );

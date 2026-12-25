@@ -71,6 +71,8 @@ async def _knowledge_maintenance_async() -> dict:
     try:
         async with SessionLocal() as db:
             result["ticket_idempotency_keys_purged"] = await ticket_service.purge_idempotency_keys(db)
+            result["ticket_message_idempotency_keys_purged"] = (
+                await ticket_service.purge_message_idempotency_keys(db))
     except Exception:
         logger.warning("Ticket idempotency key purge failed", exc_info=True)
     # Same beat: erase the customers of organizations closed for 30 days (doc 15).

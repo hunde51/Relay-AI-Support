@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 STEP_NAMES = (
     "load_context", "check_eligibility", "analyze_ticket", "retrieve_evidence", "apply_policy",
     "generate_proposal", "validate_proposal", "repair_proposal", "verify_grounding",
-    "downgrade_to_handoff", "decide_approval", "build_outcome",
+    "downgrade_to_handoff", "decide_approval", "hand_over", "build_outcome",
 )
 STEP_STATUSES = ("completed", "degraded", "failed")
 _CODE = re.compile(r"^[A-Za-z0-9_:.\-]{1,64}$")   # codes only: no spaces, no sentences

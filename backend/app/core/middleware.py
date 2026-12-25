@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.core.api_errors import is_v1, v1_error_body
 from app.core import log_context
 from app.core.config import settings
 
@@ -72,7 +73,11 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
         request_id = uuid.uuid4().hex
         request.state.request_id = request_id
         with log_context.bound(request_id=request_id):
-            return await self._handle(request, call_next, request_id)
+            response = await self._handle(request, call_next, request_id)
+        # Every response names its request (errors included), the same id error bodies carry,
+        # so a failing call can be matched to the server logs.
+        response.headers.setdefault("X-Request-Id", request_id)
+        return response
 
     async def _handle(self, request: Request, call_next: Callable, request_id: str):
         start = time.monotonic()
@@ -89,6 +94,8 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
                 (user or {}).get("organization_id", "-"),
                 (user or {}).get("user_id", "-"),
             )
+            if is_v1(request):
+                return JSONResponse(status_code=he.status_code, content=v1_error_body(request, he.status_code, he.detail))
             return JSONResponse(status_code=he.status_code, content={"error": he.detail})
         except Exception:
             duration = time.monotonic() - start
@@ -100,6 +107,10 @@ class StructuredLogMiddleware(BaseHTTPMiddleware):
                 (user or {}).get("organization_id", "-"),
                 (user or {}).get("user_id", "-"),
             )
+            if is_v1(request):
+                return JSONResponse(status_code=500, content=v1_error_body(
+                    request, 500, {"code": "internal_error",
+                                   "message": "Something went wrong on our side. Retry later; quote request_id to support."}))
             return JSONResponse(status_code=500, content={"error": "internal_server_error"})
 
         duration = time.monotonic() - start

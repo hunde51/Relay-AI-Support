@@ -173,6 +173,28 @@ class TicketIdempotencyKeyORM(Base):
     )
 
 
+class TicketMessageIdempotencyKeyORM(Base):
+    """Idempotency-Key replay records for ``POST /v1/tickets/{id}/messages``, kept 24 h like the
+    ticket ones. Its own table: a key used to create a ticket may be reused for its messages."""
+
+    __tablename__ = "ticket_message_idempotency_keys"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: make_id("TMK"))
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    environment: Mapped[str] = mapped_column(String, nullable=False)
+    key: Mapped[str] = mapped_column(String(255), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    message_id: Mapped[str] = mapped_column(ForeignKey("ticket_messages.id", ondelete="CASCADE"), nullable=False)
+    api_key_id: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "environment", "key", name="uq_ticket_message_idempotency_keys_scope_key"),
+        Index("ix_ticket_message_idempotency_keys_created_at", "created_at"),
+    )
+
+
 class TagORM(TimestampMixin, Base):
     __tablename__ = "tags"
 

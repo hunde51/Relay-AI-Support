@@ -228,6 +228,36 @@ def test_private_targets_override_ignored_in_production(client, org, monkeypatch
     assert r.status_code == 422 and reason(r) == "resolves_to_private"
 
 
+@pytest.mark.parametrize("target", [
+    "169.254.169.254", "[fe80::1]", "[::ffff:169.254.169.254]", "[64:ff9b::a9fe:a9fe]", "[fd00:ec2::254]",
+    "168.63.129.16", "100.100.100.200", "0.0.0.0", "[::]", "224.0.0.1",
+])
+def test_metadata_and_link_local_refused_even_with_private_targets_allowed(client, org, monkeypatch, target):
+    monkeypatch.setattr(settings, "WEBHOOK_ALLOW_PRIVATE_TARGETS", True)
+    r = client.post("/webhooks/endpoints", json={"url": f"https://{target}/latest", "events": ["ticket.created"]},
+                    headers=org["h"])
+    assert r.status_code == 422 and reason(r) == "resolves_to_private", target
+
+
+def test_metadata_hostname_refused_even_with_private_targets_allowed(client, org, monkeypatch, webhook_sandbox):
+    monkeypatch.setattr(settings, "WEBHOOK_ALLOW_PRIVATE_TARGETS", True)
+    webhook_sandbox.dns["metadata.google.internal"] = ["169.254.169.254"]
+    r = client.post("/webhooks/endpoints", json={"url": "https://metadata.google.internal/x", "events": ["ticket.created"]},
+                    headers=org["h"])
+    assert r.status_code == 422 and reason(r) == "resolves_to_private"
+    endpoint(client, org["h"], url="https://10.0.0.5/hook")          # ordinary private targets still work
+
+
+def test_rebinding_to_metadata_with_private_targets_allowed_not_sent(client, org, session_factory, webhook_sandbox,
+                                                                    monkeypatch):
+    monkeypatch.setattr(settings, "WEBHOOK_ALLOW_PRIVATE_TARGETS", True)
+    webhook_sandbox.dns["rebind2.example.com"] = ["10.0.0.7"]
+    ep, d = staged_one(client, org, session_factory, url="https://rebind2.example.com/x")
+    webhook_sandbox.dns["rebind2.example.com"] = ["169.254.169.254"]
+    assert deliver(session_factory, d.id) == "failed"
+    assert webhook_sandbox.requests == []
+
+
 def test_dns_rebinding_at_send_time_not_sent_not_retried(client, org, session_factory, webhook_sandbox):
     webhook_sandbox.dns["rebind.example.com"] = ["93.184.216.34"]
     ep, d = staged_one(client, org, session_factory, url="https://rebind.example.com/x")

@@ -13,7 +13,7 @@ from app.ai_engine.workflow import routing as r
 from app.ai_engine.workflow.context import WorkflowContext
 from app.ai_engine.workflow.state import RunInput, WorkflowOutput, WorkflowState
 
-GRAPH_VERSION = "2.1.0"
+GRAPH_VERSION = "2.2.0"     # 2.2: hand_over after decide_approval (automatic mode)
 NODE_TIMEOUT_SECONDS = 150          # hard cap per node attempt; inner timeouts are shorter (§11.3)
 RECURSION_LIMIT = 25
 
@@ -36,6 +36,7 @@ def build_workflow():
     g.add_node("verify_grounding", n.verify_grounding)      # only when it could be automatic (P10)
     g.add_node("downgrade_to_handoff", n.downgrade_to_handoff)
     g.add_node("decide_approval", n.decide_approval)
+    g.add_node("hand_over", n.hand_over)                    # automatic mode: answer, or a person does
     g.add_node("build_outcome", n.build_outcome)
 
     g.add_edge(START, "load_context")
@@ -52,7 +53,8 @@ def build_workflow():
     g.add_edge("repair_proposal", "validate_proposal")
     g.add_edge("verify_grounding", "decide_approval")
     g.add_edge("downgrade_to_handoff", "decide_approval")
-    g.add_edge("decide_approval", "build_outcome")
+    g.add_conditional_edges("decide_approval", r.after_approval, ["hand_over", "build_outcome"])
+    g.add_edge("hand_over", "build_outcome")
     g.add_edge("build_outcome", END)
     return g.compile()                                       # no checkpointer (D2)
 

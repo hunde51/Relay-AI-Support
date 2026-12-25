@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
+from collections import OrderedDict
 import html
 import io
 import logging
@@ -552,6 +554,61 @@ def embed_query(query: str) -> list[float]:
     return get_embeddings().embed_query(query)
 
 
+# Search waits at most QUERY_EMBEDDING_TIMEOUT_SECONDS per attempt (the client's own timeout is the
+# long one used for document batches), tries QUERY_EMBEDDING_ATTEMPTS times, and keeps the last
+# QUERY_EMBEDDING_CACHE_SIZE query vectors: a repeated question needs no provider call. Vectors
+# depend only on the text and the embedding signature, so the cache never goes stale.
+_query_cache: "OrderedDict[tuple[str, str], list[float]]" = OrderedDict()
+_query_cache_lock = threading.Lock()
+
+
+def clear_query_cache() -> None:
+    with _query_cache_lock:
+        _query_cache.clear()
+
+
+async def embed_query_bounded(query: str) -> list[float]:
+    from app.core.config import settings
+
+    key = (embedding_signature(), query)
+    with _query_cache_lock:
+        cached = _query_cache.get(key)
+        if cached is not None:
+            _query_cache.move_to_end(key)
+            return cached
+    timeout = float(settings.QUERY_EMBEDDING_TIMEOUT_SECONDS)
+    attempts = int(settings.QUERY_EMBEDDING_ATTEMPTS)
+    last: BaseException | None = None
+    for attempt in range(1, attempts + 1):
+        started = asyncio.get_running_loop().time()
+        try:
+            vector = await asyncio.wait_for(asyncio.to_thread(embed_query, query), timeout)
+        except asyncio.TimeoutError as exc:
+            last = exc
+            logger.warning("knowledge.query_embedding.timeout", extra={"attempt": attempt, "timeout_s": timeout})
+            continue
+        except Exception as exc:  # provider or network trouble: one more try, then the caller's 503
+            last = exc
+            logger.warning("knowledge.query_embedding.failed", extra={"attempt": attempt,
+                                                                      "error": type(exc).__name__})
+            if attempt < attempts:
+                await asyncio.sleep(min(0.25 * attempt, 1.0))
+            continue
+        elapsed = asyncio.get_running_loop().time() - started
+        if elapsed > 2:
+            logger.info("knowledge.query_embedding.slow", extra={"seconds": round(elapsed, 2), "attempt": attempt})
+        size = int(settings.QUERY_EMBEDDING_CACHE_SIZE)
+        if size > 0:
+            with _query_cache_lock:
+                _query_cache[key] = vector
+                _query_cache.move_to_end(key)
+                while len(_query_cache) > size:
+                    _query_cache.popitem(last=False)
+        return vector
+    assert last is not None
+    raise last
+
+
 def _query_points(client, collection: str, vector: list[float], flt, limit: int, threshold: float):
     """Search the current collection. No existence check on the normal path: when the query
     fails, a missing collection means "nothing indexed yet" (``[]``); anything else re-raises
@@ -653,7 +710,7 @@ async def search_knowledge_detailed(
         must.append(_meta_condition("source", source_filter))
     flt = Filter(must=must, must_not=base.must_not)
 
-    vector = await asyncio.to_thread(embed_query, query)
+    vector = await embed_query_bounded(query)
     client, collection = get_index()
     points = await asyncio.to_thread(_query_points, client, collection, vector, flt, top_k, score_threshold)
 

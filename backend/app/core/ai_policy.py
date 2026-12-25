@@ -28,7 +28,7 @@ from app.ai_engine.workflow.state import (
     ProposalDraft, TicketAnalysis, TicketSnapshot, Validation,
 )
 
-POLICY_VERSION = "2026-12.2"      # .2: P9 evaluation (doc 31): S8 retired, sign-off covers clarifying questions
+POLICY_VERSION = "2026-12.3"      # .3: answers on their own at ≥ 70 % confidence; otherwise a handover to the team      # .2: P9 evaluation (doc 31): S8 retired, sign-off covers clarifying questions
 
 # Requests that always go to a person and are never automated (organizations cannot remove any).
 SENSITIVE_ACTIONS = frozenset({"refund", "cancellation", "account_change", "data_request", "security_report", "legal"})
@@ -37,6 +37,10 @@ ACCOUNT_DATA_ACTIONS = frozenset({"account_change", "data_request", "cancellatio
 RISKY_CATEGORIES = frozenset({"billing", "account", "unknown"})
 RISKY_SENTIMENTS = frozenset({"angry", "frustrated", "unknown"})
 CUSTOMER_VISIBLE = frozenset({"customer_reply", "clarifying_question"})
+HANDOVER_TYPES = frozenset({"internal_note", "escalation"})
+# Confidence the AI needs before it answers on its own (organization_settings.human_approval_threshold).
+APPROVAL_THRESHOLD_DEFAULT = 0.70
+APPROVAL_THRESHOLD_MIN = 0.70
 AUTOMATABLE_TYPES = ("internal_note", "escalation", "clarifying_question", "customer_reply")
 RESOLVABLE_ACTIONS = frozenset({"question", "how_to"})
 EVIDENCE_CONFIDENCE = {"sufficient": 1.0, "weak": 0.6, "none": 0.0, "failed": 0.0, "skipped": 0.0}
@@ -56,10 +60,12 @@ class OrgAIPolicySettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    auto_allowed_types: list[Literal["internal_note", "escalation", "clarifying_question", "customer_reply"]] = []
+    # On by default (owner decision 2026-12-25): the AI answers from the knowledge base by itself
+    # when every rule passes and its confidence reaches the threshold; anything else is handed over.
+    auto_allowed_types: list[Literal["internal_note", "escalation", "clarifying_question", "customer_reply"]] = ["customer_reply"]
     auto_resolve_after_reply: bool = False
     # Channels whose tickets and customer messages start an AI run on their own (D12, doc 33).
-    auto_trigger_channels: list[Literal["widget", "api", "email"]] = ["widget"]
+    auto_trigger_channels: list[Literal["widget", "api", "email"]] = ["widget", "api"]
     proposal_ttl_hours: int = Field(default=72, ge=1, le=720)
 
     @field_validator("auto_allowed_types", "auto_trigger_channels")
@@ -265,6 +271,7 @@ class ExecutionFacts:
     confidence: float = 1.0               # composite, compared with the *current* org threshold
     auto_actions_on_ticket_today: int = 0
     reasons: tuple[str, ...] = field(default_factory=tuple)
+    handover: bool = False                # RelayAI's template note handing the ticket to the team
 
 
 def may_auto_execute(
@@ -282,6 +289,21 @@ def may_auto_execute(
         return False, "org_inactive"
     if not org.ai_enabled:
         return False, "ai_disabled"
+    if facts.handover:
+        # The note that hands a ticket to the team is internal and written by RelayAI (it quotes
+        # nothing the customer wrote), so risk and confidence do not hold it back: they are why it
+        # exists. It still needs automatic mode, a pending proposal and the per-ticket cap.
+        if not org.auto_execute_enabled:
+            return False, "not_opted_in"
+        if facts.proposal_type not in HANDOVER_TYPES:
+            return False, "not_handover"
+        if facts.proposal_status != "pending":
+            return False, "not_pending"
+        if facts.approval_required:
+            return False, "approval_required"
+        if facts.auto_actions_on_ticket_today >= max_auto_actions_per_ticket_per_day:
+            return False, "ticket_auto_cap"
+        return True, None
     if not org.auto_execute_enabled or facts.proposal_type not in org.auto_allowed_types:
         return False, "not_opted_in"
     if facts.proposal_type in CUSTOMER_VISIBLE and not customer_reply_signed_off:

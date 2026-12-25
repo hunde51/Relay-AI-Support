@@ -409,7 +409,8 @@ async def auto_refusal(db: AsyncSession, p: AISuggestedActionORM) -> str | None:
             approval_required=bool(p.requires_approval), risk_level=p.risk_level,
             evidence_status=facts.get("evidence_status") or "none", requested_action=facts.get("requested_action"),
             then_status=(p.payload or {}).get("then_status"), grounded=facts.get("grounded") is True,
-            confidence=float(facts.get("confidence") or 0.0), auto_actions_on_ticket_today=recent),
+            confidence=float(facts.get("confidence") or 0.0), auto_actions_on_ticket_today=recent,
+            handover=facts.get("handover") is True),
         org, kill_switch_on=bool(settings.AI_AUTO_EXECUTION_ENABLED),
         customer_reply_signed_off=bool(settings.AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF),
         max_auto_actions_per_ticket_per_day=int(settings.AI_MAX_AUTO_ACTIONS_PER_TICKET_PER_DAY))
@@ -458,6 +459,8 @@ async def execute_auto(db: AsyncSession, proposal_id: str) -> dict:
     except CommandRefused as exc:
         return {"status": "skipped", "reason": exc.code}
     reason = await auto_refusal(db, p)
+    handover = ((p.payload or {}).get("auto_facts") or {}).get("handover") is True
+    ticket_id = p.ticket_id
     if reason is not None:
         require_person(db, p, reason)
         _audit(db, p, None, "auto_execute_refused", {"reason": reason})
@@ -478,7 +481,24 @@ async def execute_auto(db: AsyncSession, proposal_id: str) -> dict:
         logger.exception("ai.command.auto_failed", extra={"proposal_id": proposal_id})
         await _hand_over(db, proposal_id, organization_id, "execution_error")
         return {"status": "needs_review", "reason": "execution_error"}
+    if handover:
+        await _notify_handover(db, proposal_id, organization_id, ticket_id)
     return {"status": "executed", "proposal_id": proposal_id, "ticket_id": result["ticket_id"]}
+
+
+async def _notify_handover(db: AsyncSession, proposal_id: str, organization_id: str, ticket_id: str) -> None:
+    """The team is told that a customer waits for a person (the AI did not answer)."""
+    from app.models.audit import NotificationORM
+
+    try:
+        db.add(NotificationORM(
+            organization_id=organization_id, user_id=None, type="ai_handover",
+            title="A customer is waiting for your team",
+            body=f"RelayAI did not answer ticket {ticket_id}: please reply to the customer."))
+        await db.commit()
+    except Exception:                                         # the note is posted; a lost notice is logged
+        await db.rollback()
+        logger.warning("ai.command.handover_notice_failed", extra={"proposal_id": proposal_id}, exc_info=True)
 
 
 async def reject(db: AsyncSession, proposal_id: str, *, organization_id: str, user_id: str | None,

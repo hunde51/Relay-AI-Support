@@ -7,6 +7,7 @@ import { ApiKeyTable } from "@/dashboards/developer/components/api-keys/ApiKeyTa
 import { CreateApiKeyDialog } from "@/dashboards/developer/components/api-keys/CreateApiKeyDialog";
 import { RevealApiKeyDialog } from "@/dashboards/developer/components/api-keys/RevealApiKeyDialog";
 import { ApiGuide } from "@/dashboards/developer/components/api-keys/ApiGuide";
+import { keyStatus } from "@/dashboards/developer/components/api-keys/ApiKeyTable";
 
 export const Route = createFileRoute("/_app/api-keys")({
   head: () => ({
@@ -56,6 +57,7 @@ function ApiKeysPage() {
         apiKey={consoleKey}
         onApiKeyChange={setConsoleKey}
         onCreateKey={() => setCreateOpen(true)}
+        activeKeys={apiKeys.filter((k) => keyStatus(k) === "active").length}
       />
 
       <CreateApiKeyDialog

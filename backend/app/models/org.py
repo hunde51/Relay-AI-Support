@@ -128,8 +128,9 @@ class OrganizationSettingsORM(TimestampMixin, Base):
 
     organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    auto_resolve_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    human_approval_threshold: Mapped[str] = mapped_column(String, default="0.85", nullable=False)
+    # Automatic execution of AI proposals: on by default; the AI answers when it is ≥ 70 % sure.
+    auto_resolve_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    human_approval_threshold: Mapped[str] = mapped_column(String, default="0.70", nullable=False)
     monthly_ticket_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     api_rate_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Doc 16: billable /v1 requests per calendar month (None = plan default; plans default to unlimited).

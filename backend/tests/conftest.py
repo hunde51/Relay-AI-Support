@@ -221,6 +221,15 @@ def _reset_login_rate_limiter():
 
 
 @pytest.fixture(autouse=True)
+def _reset_query_embedding_cache():
+    """Each test starts without cached query vectors (tests swap the embeddings client)."""
+    from app.services import rag_service
+    rag_service.clear_query_cache()
+    yield
+    rag_service.clear_query_cache()
+
+
+@pytest.fixture(autouse=True)
 def _reset_api_key_rate_limiter():
     """Each test starts with empty /v1 rate-limit counters."""
     from app.core.api_key_rate_limit import get_api_key_rate_limiter

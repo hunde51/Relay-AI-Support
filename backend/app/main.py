@@ -230,19 +230,37 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.core.ticket_policy import TicketRuleError  # noqa: E402
 
-_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/usage", "/webhooks",
+_ENVELOPE_PREFIXES = ("/tickets", "/v1/tickets", "/customers", "/v1/customers", "/v1/knowledge", "/usage", "/webhooks",
                       "/members", "/invitations", "/organizations/current", "/settings/plan", "/billing",
                       "/platform-admin")
+
+
+from fastapi.exception_handlers import http_exception_handler  # noqa: E402
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+
+from app.core.api_errors import is_v1, v1_error_body  # noqa: E402
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException):
+    """/v1 errors keep ``detail`` and add the uniform ``error`` object; other routes are unchanged."""
+    if not is_v1(request):
+        return await http_exception_handler(request, exc)
+    headers = getattr(exc, "headers", None)
+    return JSONResponse(status_code=exc.status_code, headers=headers,
+                        content=jsonable_encoder(v1_error_body(request, exc.status_code, exc.detail, headers)))
 
 
 @app.exception_handler(TicketRuleError)
 async def _ticket_rule_error(request: Request, exc: TicketRuleError):
     detail = exc.detail()
     detail.setdefault("request_id", getattr(request.state, "request_id", None))
+    headers = getattr(exc, "headers", None)
+    content = v1_error_body(request, exc.status_code, detail, headers) if is_v1(request) else {"detail": detail}
     return JSONResponse(
         status_code=exc.status_code,
-        content=jsonable_encoder({"detail": detail}),
-        headers=getattr(exc, "headers", None),
+        content=jsonable_encoder(content),
+        headers=headers,
     )
 
 
@@ -254,15 +272,19 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     errors = exc.errors()
     field_errors: dict[str, str] = {}
     for err in errors:
-        loc = [str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path", "header")]
+        # Drop only the leading location ("body", "query", ...): a field may itself be named "body".
+        raw = list(err.get("loc", ()))
+        loc = [str(p) for p in (raw[1:] if raw and raw[0] in ("body", "query", "path", "header") else raw)]
         field_errors.setdefault(".".join(loc) or "request", err.get("msg", "Invalid value"))
     first = next(iter(field_errors.items()), ("request", "Invalid request"))
-    return JSONResponse(status_code=422, content=jsonable_encoder({"detail": {
+    detail = {
         "code": "validation_error",
         "message": f"{first[0]}: {first[1]}",
         "field_errors": field_errors,
         "request_id": getattr(request.state, "request_id", None),
-    }}))
+    }
+    content = v1_error_body(request, 422, detail) if is_v1(request) else {"detail": detail}
+    return JSONResponse(status_code=422, content=jsonable_encoder(content))
 
 
 app.include_router(tickets_router)

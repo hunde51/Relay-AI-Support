@@ -36,6 +36,13 @@ def grounding_wanted(s: WorkflowState, settings) -> bool:
     return not ai_policy.decide_approval(policy_inputs(s), s["plan"], s["draft"], s["validation"], None).approval_required
 
 
+def after_approval(s: WorkflowState, runtime) -> str:
+    """Automatic mode: what the AI may not do on its own is handed to the team (2026-12-25)."""
+    from app.ai_engine.workflow.nodes.policy import handover_wanted
+
+    return "hand_over" if handover_wanted(s, runtime.context.settings) else "build_outcome"
+
+
 def after_validation(s: WorkflowState, runtime) -> str:
     validation = s["validation"]
     if validation.passed:

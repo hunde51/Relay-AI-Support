@@ -142,13 +142,15 @@ class DbTicketContextPort:
 
 
 def parse_threshold(value) -> float:
-    """The stored threshold as a number in [0.80, 1.00]. Unreadable legacy text means 1.00
+    """The stored threshold as a number in [0.70, 1.00]. Unreadable legacy text means 1.00
     ("never skip approval"): a broken setting must not loosen anything."""
     try:
         number = float(str(value).strip())
     except (TypeError, ValueError):
         return 1.0
-    return min(1.0, max(0.80, number))
+    from app.core.ai_policy import APPROVAL_THRESHOLD_MIN
+
+    return min(1.0, max(APPROVAL_THRESHOLD_MIN, number))
 
 
 class DbPolicyConfigPort:
@@ -169,8 +171,13 @@ class DbPolicyConfigPort:
         row = (await db.execute(select(OrganizationSettingsORM).where(
             OrganizationSettingsORM.organization_id == organization_id)
             .execution_options(populate_existing=True))).scalar_one_or_none()
+        from app.core.ai_policy import APPROVAL_THRESHOLD_DEFAULT, stored_policy
+
         extra = ((row.settings or {}).get("ai_policy") if row else None) or {}
-        allowed = frozenset(t for t in extra.get("auto_allowed_types", []) if t in PROPOSAL_TYPES)
+        # Missing values take the defaults (stored_policy), so a company that never saved its AI
+        # settings gets automatic answers like a new one.
+        allowed = frozenset(t for t in stored_policy(row.settings if row else None).auto_allowed_types
+                            if t in PROPOSAL_TYPES)
         try:
             ttl = min(720, max(1, int(extra.get("proposal_ttl_hours", 72))))
         except (TypeError, ValueError):
@@ -181,8 +188,8 @@ class DbPolicyConfigPort:
             policy_version=POLICY_VERSION,
             org_status=org_status or "closed",                 # unknown organization: treat as closed
             ai_enabled=bool(row.ai_enabled) if row else True,
-            auto_execute_enabled=bool(row.auto_resolve_enabled) if row else False,
-            approval_threshold=parse_threshold(row.human_approval_threshold if row else "0.85"),
+            auto_execute_enabled=bool(row.auto_resolve_enabled) if row else True,
+            approval_threshold=parse_threshold(row.human_approval_threshold if row else APPROVAL_THRESHOLD_DEFAULT),
             auto_allowed_types=allowed,
             auto_resolve_after_reply=extra.get("auto_resolve_after_reply") is True,
             proposal_ttl_hours=ttl,

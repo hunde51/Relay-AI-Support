@@ -2,14 +2,19 @@
 email delivery (doc 14 stage 4)."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+from datetime import timedelta
 
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import ticket_policy as tp
 from app.core.ticket_policy import Actor, TicketRuleError
 from app.models.base import utc_now
-from app.models.ticket import TicketMessageORM
+from app.models.ticket import TicketMessageIdempotencyKeyORM, TicketMessageORM
 from app.repositories import ticket_repository
 from app.repositories import ticket_repository as repo
 from app.schemas.ticket import MessageCreate
@@ -45,6 +50,89 @@ async def add_message(
     if send_email:
         msg = await _deliver_email(db, ticket, msg)
     return msg
+
+
+def message_request_hash(ticket_id: str, body: str) -> str:
+    return hashlib.sha256(json.dumps({"ticket_id": ticket_id, "body": body}, sort_keys=True).encode()).hexdigest()
+
+
+async def _message_replay(db: AsyncSession, organization_id: str, environment: str, key: str, req_hash: str):
+    """The message stored for this key; None when unused or expired (then deleted)."""
+    row = (await db.execute(select(TicketMessageIdempotencyKeyORM).where(
+        TicketMessageIdempotencyKeyORM.organization_id == organization_id,
+        TicketMessageIdempotencyKeyORM.environment == environment,
+        TicketMessageIdempotencyKeyORM.key == key,
+    ))).scalar_one_or_none()
+    if row is None:
+        return None
+    if row.created_at < utc_now() - timedelta(hours=tp.IDEMPOTENCY_TTL_HOURS):
+        await db.execute(delete(TicketMessageIdempotencyKeyORM).where(TicketMessageIdempotencyKeyORM.id == row.id))
+        await db.flush()
+        return None
+    if row.request_hash != req_hash:
+        raise TicketRuleError("idempotency_key_reused", 409)
+    return await db.get(TicketMessageORM, row.message_id)
+
+
+async def add_message_idempotent(
+    db: AsyncSession,
+    ticket_id: str,
+    data: MessageCreate,
+    *,
+    organization_id: str,
+    environment: str,
+    actor: Actor,
+    idempotency_key: str | None,
+    api_key_id: str | None = None,
+) -> tuple[TicketMessageORM, bool]:
+    """``add_message`` with an optional Idempotency-Key; returns ``(message, replayed)``.
+
+    The ticket row lock serialises requests on one ticket, and the key record commits in the
+    message's transaction: a retry gets the first message back, never a second copy. The same key
+    with another ticket or text answers 409 ``idempotency_key_reused``.
+    """
+    from app.services.ticket_service.crud import validate_idempotency_key
+
+    key = validate_idempotency_key(idempotency_key)
+    if key is None:
+        return await add_message(db, ticket_id, data, organization_id=organization_id, actor=actor), False
+    req_hash = message_request_hash(ticket_id, data.body)
+    ticket = await load_locked(db, ticket_id, organization_id)
+    try:
+        existing = await _message_replay(db, organization_id, environment, key, req_hash)
+        if existing is not None:
+            await db.commit()
+            return existing, True
+        fx = Effects(ticket.organization_id)
+        msg, send_email = await add_message_tx(db, fx, ticket, data, actor)
+        db.add(TicketMessageIdempotencyKeyORM(
+            organization_id=organization_id, environment=environment, key=key, request_hash=req_hash,
+            ticket_id=ticket.id, message_id=msg.id, api_key_id=api_key_id,
+        ))
+        await db.flush()
+    except TicketRuleError:
+        await db.rollback()
+        raise
+    except IntegrityError:
+        # The same key is being used on another ticket at this moment: that request won.
+        await db.rollback()
+        existing = await _message_replay(db, organization_id, environment, key, req_hash)
+        await db.commit()
+        if existing is None:
+            raise
+        return existing, True
+    await commit(db, fx, msg, ticket)
+    if send_email:
+        msg = await _deliver_email(db, ticket, msg)
+    return msg, False
+
+
+async def purge_message_idempotency_keys(db: AsyncSession) -> int:
+    cutoff = utc_now() - timedelta(hours=tp.IDEMPOTENCY_TTL_HOURS)
+    result = await db.execute(delete(TicketMessageIdempotencyKeyORM).where(
+        TicketMessageIdempotencyKeyORM.created_at < cutoff))
+    await db.commit()
+    return result.rowcount or 0
 
 
 async def add_message_tx(

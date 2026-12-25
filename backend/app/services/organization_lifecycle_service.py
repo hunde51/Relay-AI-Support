@@ -252,6 +252,7 @@ async def finalize_closure(db: AsyncSession, company_id: str, *, actor_admin_id:
         TicketAssignmentORM,
         TicketEventORM,
         TicketIdempotencyKeyORM,
+        TicketMessageIdempotencyKeyORM,
         TicketMessageORM,
         TicketORM,
         TicketTagORM,
@@ -303,6 +304,8 @@ async def finalize_closure(db: AsyncSession, company_id: str, *, actor_admin_id:
     await _count_delete(db, delete(TicketTagORM).where(TicketTagORM.ticket_id.in_(ticket_ids)))
     await _count_delete(db, delete(TicketAssignmentORM).where(TicketAssignmentORM.ticket_id.in_(ticket_ids)))
     await _count_delete(db, delete(TicketEventORM).where(TicketEventORM.ticket_id.in_(ticket_ids)))
+    await _count_delete(db, delete(TicketMessageIdempotencyKeyORM).where(
+        TicketMessageIdempotencyKeyORM.organization_id == company_id))
     counts["ticket_messages_deleted"] = await _count_delete(db, delete(TicketMessageORM).where(
         TicketMessageORM.ticket_id.in_(ticket_ids)))
     await _count_delete(db, delete(TicketIdempotencyKeyORM).where(TicketIdempotencyKeyORM.organization_id == company_id))

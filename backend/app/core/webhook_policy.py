@@ -173,6 +173,33 @@ _ULA = ipaddress.ip_network("fc00::/7")
 _TEREDO = ipaddress.ip_network("2001::/32")
 
 
+# Never a webhook target, whatever WEBHOOK_ALLOW_PRIVATE_TARGETS says: cloud metadata and host
+# services (AWS/GCP/Azure/OpenStack 169.254.169.254 sits in link-local; AWS IPv6, Azure wire
+# server, Alibaba), link-local, unspecified and multicast addresses.
+_METADATA = {ipaddress.ip_address(a) for a in ("fd00:ec2::254", "168.63.129.16", "100.100.100.200")}
+
+
+def _plain(addr: ipaddress.IPv4Address | ipaddress.IPv6Address):
+    """The IPv4 address hidden in a mapped / NAT64 / 6to4 IPv6 address, else the address."""
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped
+        if addr in _NAT64:
+            return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+        if addr.sixtofour is not None:
+            return addr.sixtofour
+    return addr
+
+
+def is_never_allowed_ip(value: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    try:
+        addr = ipaddress.ip_address(value) if isinstance(value, str) else value
+    except ValueError:
+        return True
+    addr = _plain(addr)
+    return addr in _METADATA or addr.is_link_local or addr.is_unspecified or addr.is_multicast
+
+
 def is_blocked_ip(value: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """True for every address a webhook must never reach (loopback, private, link-local …)."""
     try:
@@ -265,6 +292,8 @@ async def check_url(url: str) -> Target:
             addresses = []
         if not addresses:
             raise url_error("unresolvable")
+    if any(is_never_allowed_ip(a) for a in addresses):
+        raise url_error("resolves_to_private")
     if not private_targets_allowed() and any(is_blocked_ip(a) for a in addresses):
         raise url_error("resolves_to_private")
     return Target(url=url.strip(), scheme=scheme, host=host.strip("[]"), port=port, ip=addresses[0])

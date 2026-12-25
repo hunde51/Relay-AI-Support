@@ -38,7 +38,7 @@ from app.models.knowledge import KnowledgeDocumentORM, KnowledgeSourceORM
 from app.models.org import OrganizationORM
 from app.models.ticket import TicketCategory, TicketPriority
 from app.schemas.customer import CustomerRef, CustomerUpdate, ExternalCustomerCreate
-from app.schemas.ticket import TicketCreate, TicketResponse, TicketText, TicketTitle
+from app.schemas.ticket import MessageCreate, TicketCreate, TicketResponse, TicketText, TicketTitle
 from app.services import customer_service, rag_service, ticket_service
 from app.services.ai_run_service import start_automatic
 from app.services.api_key_service import key_rate_limit, verify_api_key
@@ -210,6 +210,12 @@ class ExternalMessage(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ExternalMessageCreate(BaseModel):
+    """A customer's follow-up, sent by the organization's backend (doc 33 §4)."""
+
+    body: TicketText
+
+
 class ExternalMessagePage(BaseModel):
     items: list[ExternalMessage]
     total: int
@@ -335,6 +341,51 @@ async def external_list_ticket_messages(
         await ticket_service.get_public_messages(db, ticket.id, page=page, page_size=page_size), from_attributes=True)
     await _log_outcome(db, request, current_user, status_code=200)
     _set_rate_headers(response, request)
+    return result
+
+
+@router.post("/tickets/{ticket_id}/messages", status_code=201, response_model=ExternalMessage)
+async def external_add_ticket_message(
+    ticket_id: str,
+    data: ExternalMessageCreate,
+    request: Request,
+    response: Response,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_scope(APIKeyScope.TICKETS_WRITE)),
+):
+    """Adds the customer's next message to the conversation. It reopens a resolved ticket and moves a
+    waiting one back to in progress (the same rules as the widget and email); a closed ticket answers
+    409 ``ticket_closed``. Starts an AI run when the organization turned the API channel on.
+    ``Idempotency-Key`` (24 h): a retry returns the first message (200, ``Idempotent-Replay: true``)."""
+    ticket = await ticket_service.get_ticket(
+        db, ticket_id,
+        organization_id=current_user["organization_id"],
+        environment=current_user["environment"],
+    )
+    if not ticket:
+        await _log_outcome(db, request, current_user, status_code=404, error_code="not_found")
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    try:
+        msg, replayed = await ticket_service.add_message_idempotent(
+            db, ticket.id, MessageCreate(body=data.body, is_internal=False),
+            organization_id=current_user["organization_id"],
+            environment=current_user["environment"],
+            actor=Actor.customer(ticket.customer_id),
+            idempotency_key=idempotency_key,
+            api_key_id=current_user["key_id"],
+        )
+    except TicketRuleError as exc:
+        await _log_outcome(db, request, current_user, status_code=exc.status_code, error_code=exc.code)
+        raise
+    result = ExternalMessage.model_validate(msg)
+    if not replayed:
+        await start_automatic(db, ticket.id, "api_message")
+    await _log_outcome(db, request, current_user, status_code=200 if replayed else 201)
+    _set_rate_headers(response, request)
+    if replayed:
+        response.status_code = 200
+        response.headers["Idempotent-Replay"] = "true"
     return result
 
 

@@ -155,8 +155,8 @@ async def get_ai_settings(
 
 
 # Doc langgraph-all F-30: the approval threshold is a number in this range, stored as text.
-# 1.00 means "never skip approval"; below 0.80 is refused.
-AI_THRESHOLD_MIN = 0.80
+# 1.00 means "never answer on its own"; below 0.70 is refused.
+AI_THRESHOLD_MIN = 0.70
 AI_THRESHOLD_MAX = 1.00
 
 
