@@ -166,6 +166,8 @@ def test_context_is_newest_public_messages_and_query_uses_latest_question(client
     from ai_fakes import install_workflow, prompt_texts
 
     org = signup(client, "Context Co", "owner@context.example.com")
+    # Review mode: this test is about the context, not about who sends the reply.
+    assert client.patch("/settings/ai", json={"auto_resolve_enabled": False, "human_approval_threshold": "0.85", "auto_allowed_types": []}, headers=org["h"]).status_code == 200
     tid = new_ticket(client, org, title="Export problem", message="MSG-INITIAL")
     start = datetime.utcnow() - timedelta(hours=2)
 
@@ -235,7 +237,7 @@ def test_trust_boundary_wraps_every_prompt(client, session_factory, monkeypatch)
 def test_approval_threshold_is_validated_and_changes_are_audited(client, session_factory):
     org = signup(client, "Settings Co", "owner@settings.example.com")
 
-    for bad in ("abc", "0.5", "1.5", ""):
+    for bad in ("abc", "0.5", "0.69", "1.5", ""):                     # 0.70 (the default) is the lowest
         r = client.patch("/settings/ai", json={"human_approval_threshold": bad}, headers=org["h"])
         assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_threshold", (bad, r.text)
     r = client.patch("/settings/ai", json={"human_approval_threshold": "0.9"}, headers=org["h"])
@@ -246,7 +248,7 @@ def test_approval_threshold_is_validated_and_changes_are_audited(client, session
             AuditLogORM.organization_id == org["organization_id"], AuditLogORM.action == "ai_settings_update",
         ))).scalars().all()
     [row] = with_session(session_factory, _audit)
-    assert row.metadata_json["changes"]["human_approval_threshold"] == {"from": "0.85", "to": "0.90"}
+    assert row.metadata_json["changes"]["human_approval_threshold"] == {"from": "0.70", "to": "0.90"}
 
 
 # ── F-26 / F-33: execution is claimed once, keeps the approver, restores on failure ──────────

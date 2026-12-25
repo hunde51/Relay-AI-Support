@@ -260,8 +260,9 @@ def test_policy_port_reads_settings_conservatively(client, session_factory):
     org = signup(client)
     port = DbPolicyConfigPort(session_factory)
     policy = run(port.load(organization_id=org["organization_id"]))
-    assert (policy.org_status, policy.ai_enabled, policy.auto_execute_enabled) == ("active", True, False)
-    assert policy.approval_threshold == 0.85 and policy.auto_allowed_types == frozenset()
+    # On by default (2026-12-25): automatic answers from 70 % confidence.
+    assert (policy.org_status, policy.ai_enabled, policy.auto_execute_enabled) == ("active", True, True)
+    assert policy.approval_threshold == 0.70 and policy.auto_allowed_types == frozenset({"customer_reply"})
 
     async def _legacy(db):
         row = await db.get(OrganizationSettingsORM, org["organization_id"])
@@ -274,7 +275,7 @@ def test_policy_port_reads_settings_conservatively(client, session_factory):
     assert policy.approval_threshold == 1.0                           # unreadable → never automatic
     assert policy.auto_allowed_types == frozenset({"internal_note"}) and policy.proposal_ttl_hours == 720
     assert run(port.load(organization_id="ORG-DOES-NOT-EXIST")).org_status == "closed"
-    assert [parse_threshold(v) for v in ("0.9", "0.5", "7", None)] == [0.9, 0.8, 1.0, 1.0]
+    assert [parse_threshold(v) for v in ("0.9", "0.5", "7", None)] == [0.9, 0.7, 1.0, 1.0]
 
 
 def test_retrieval_port_retries_transient_errors_once(session_factory, monkeypatch):
@@ -442,10 +443,11 @@ def test_graph_topology_matches_the_design():
     assert set(graph.nodes) - {"__start__", "__end__"} == {
         "load_context", "check_eligibility", "analyze_ticket", "retrieve_evidence", "apply_policy",
         "generate_proposal", "validate_proposal", "repair_proposal", "verify_grounding", "downgrade_to_handoff",
-        "decide_approval", "build_outcome"}
+        "decide_approval", "hand_over", "build_outcome"}
     edges = {(e.source, e.target) for e in graph.edges}
     for edge in [("__start__", "load_context"), ("analyze_ticket", "apply_policy"), ("retrieve_evidence", "apply_policy"),
-                 ("repair_proposal", "validate_proposal"), ("decide_approval", "build_outcome"), ("build_outcome", "__end__")]:
+                 ("repair_proposal", "validate_proposal"), ("decide_approval", "build_outcome"),
+                 ("decide_approval", "hand_over"), ("hand_over", "build_outcome"), ("build_outcome", "__end__")]:
         assert edge in edges, edge
 
 

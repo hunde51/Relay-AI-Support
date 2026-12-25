@@ -224,7 +224,8 @@ def test_how_to_question_gets_a_cited_reply_proposal(client, session_factory):
     o = out["outcome"]
     assert o["status"] == "proposed" and o["draft"].proposal_type == "customer_reply"
     assert o["draft"].citations[0].chunk_id == "c1"
-    assert o["approval"].approval_required and "A1:not_automated" in o["approval"].reasons   # nobody opted in
+    # Customer replies are automatic by default (2026-12-25): nothing here asks for a person.
+    assert not o["approval"].approval_required and o["approval"].reasons == ()
     assert o["evidence_refs"] == [{"index": 1, "chunk_id": "c1", "document_id": "DOC-c1", "version_id": "VER-c1",
                                    "score": 0.9, "cited": True}]
     assert o["versions"]["graph"] == GRAPH_VERSION and o["versions"]["prompt:reply"] == "reply_v1"

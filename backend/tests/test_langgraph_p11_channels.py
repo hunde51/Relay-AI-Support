@@ -183,9 +183,9 @@ def test_automatic_runs_on_test_tickets_are_capped_per_day(client, session_facto
 
 
 @pytest.mark.parametrize("stored,expected", [
-    (None, ["widget"]), ({}, ["widget"]), ({"ai_policy": "broken"}, ["widget"]),
-    ({"ai_policy": {"auto_trigger_channels": ["sms"]}}, ["widget"]),
-    ({"ai_policy": {"auto_trigger_channels": "api"}}, ["widget"]),
+    (None, ["widget", "api"]), ({}, ["widget", "api"]), ({"ai_policy": "broken"}, ["widget", "api"]),
+    ({"ai_policy": {"auto_trigger_channels": ["sms"]}}, ["widget", "api"]),
+    ({"ai_policy": {"auto_trigger_channels": "api"}}, ["widget", "api"]),
     ({"ai_policy": {"auto_trigger_channels": ["api"], "proposal_ttl_hours": -1}}, ["api"]),
     ({"ai_policy": {"auto_trigger_channels": []}}, []),
 ])
@@ -194,11 +194,12 @@ def test_invalid_stored_channels_fall_back_to_the_default(stored, expected):
 
 
 def test_organizations_do_not_share_the_setting(client, session_factory, org, v2):  # noqa: F811
-    channels(client, org, "api")
+    """``org`` turned API tickets off; a new company has them on by default (2026-12-25)."""
     r = client.post("/organizations", json={"org_name": "Other Co", "admin_email": "o@other.example.com",
                                             "admin_name": "O", "password": "Password123!"})
     other = {"h": {"Authorization": f"Bearer {r.json()['access_token']}"}}
-    assert runs(session_factory, v1_ticket(client, api_key(client, other))) == []
+    assert len(runs(session_factory, v1_ticket(client, api_key(client, other)))) == 1
+    assert runs(session_factory, v1_ticket(client, api_key(client, org))) == []
 
 
 # ── Webhook events ───────────────────────────────────────────────────────────────────────────

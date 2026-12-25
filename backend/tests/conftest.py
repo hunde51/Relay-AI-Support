@@ -221,6 +221,14 @@ def _reset_login_rate_limiter():
 
 
 @pytest.fixture(autouse=True)
+def _no_broker_for_automatic_execution(monkeypatch):
+    """Automatic execution is on by default (2026-12-25): tests never reach a real broker. Tests
+    about automatic execution record or run the hand-over themselves."""
+    from app.services import ai_run_service
+    monkeypatch.setattr(ai_run_service, "dispatch_execution", lambda proposal_id: True)
+
+
+@pytest.fixture(autouse=True)
 def _reset_query_embedding_cache():
     """Each test starts without cached query vectors (tests swap the embeddings client)."""
     from app.services import rag_service

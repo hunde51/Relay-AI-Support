@@ -72,6 +72,11 @@ def org(client):
     body = r.json()
     body["h"] = {"Authorization": f"Bearer {body['access_token']}"}
     assert client.patch("/settings/plan", json={"monthly_ai_run_limit": 50}, headers=body["h"]).status_code == 200
+    # These workflow tests describe review mode (every proposal waits for a person), which a company
+    # can still choose; automatic mode, the default since 2026-12-25, has tests of its own.
+    review = {"auto_resolve_enabled": False, "human_approval_threshold": "0.85", "auto_allowed_types": [],
+              "auto_trigger_channels": ["widget"]}
+    assert client.patch("/settings/ai", json=review, headers=body["h"]).status_code == 200
     return body
 
 
@@ -83,8 +88,10 @@ def v2(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "REDIS_URL", "redis://test-broker:6379/0")
     monkeypatch.setattr(ai_run_service, "dispatch", lambda run_id, *, countdown=None: sent.append(run_id) or True)
+    executions: list[str] = []
+    monkeypatch.setattr(ai_run_service, "dispatch_execution", lambda pid: executions.append(pid) or True)
     state = {"script": dict(GOOD), "retrieval": Retrieval(SearchOutcome([kb_result()], 1)), "gateways": [],
-             "sent": sent}
+             "sent": sent, "executions": executions}
 
     def gateway(model, budget):
         gw = FakeGateway(state["script"])

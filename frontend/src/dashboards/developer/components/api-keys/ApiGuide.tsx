@@ -275,7 +275,7 @@ function IntegrationSteps({
   const aiOnApi = ai.data
     ? ai.data.ai_enabled && ai.data.auto_trigger_channels.includes("api")
     : null;
-  // Replies go out on their own only with automatic execution on for customer replies; else a person approves.
+  // Automatic mode (the default): the AI answers when sure enough, else the team does. Off: a person approves each draft.
   const autoSend =
     !!ai.data?.auto_execution_available &&
     !!ai.data?.auto_resolve_enabled &&
@@ -306,7 +306,7 @@ function IntegrationSteps({
             ? "Checking…"
             : aiOnApi
               ? autoSend
-                ? "On: AI replies from your knowledge"
+                ? `On: AI answers when ≥ ${Math.round(Number(ai.data?.human_approval_threshold ?? 0.7) * 100)}% sure, else hands over to your team`
                 : "On: AI drafts from your knowledge; your team approves in Tickets"
               : "Off: tickets wait for your team"
         }

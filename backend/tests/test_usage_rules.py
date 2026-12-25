@@ -363,7 +363,7 @@ def test_process_ai_run_commits_usage(client, org, session_factory, monkeypatch)
         return run(_go())
 
     make_run("AIR-OK")
-    assert process("AIR-OK")["status"] == "completed"
+    assert process("AIR-OK")["status"] in ("completed", "needs_review")          # both billable
     fakes.script["reply_v1"] = RuntimeError("model error")
     make_run("AIR-BAD")
     assert process("AIR-BAD")["status"] == "failed"

@@ -220,7 +220,8 @@ def _text(p: AISuggestedActionORM) -> str:
     return str(payload.get("response") or legacy or payload.get("escalation_note") or "")
 
 
-async def _apply(db: AsyncSession, fx, ticket, p: AISuggestedActionORM, actor: Actor) -> tuple[dict, list]:
+async def _apply(db: AsyncSession, fx, ticket, p: AISuggestedActionORM, actor: Actor,
+                 allow_resolve: bool = True) -> tuple[dict, list]:
     """Apply ``p`` to the locked ``ticket``. Returns (result, messages to email after commit)."""
     from app.services.ticket_service.core import apply_status
     from app.services.ticket_service.message import add_message_tx
@@ -228,7 +229,7 @@ async def _apply(db: AsyncSession, fx, ticket, p: AISuggestedActionORM, actor: A
 
     kind, body, emails = p.proposal_type, _text(p), []
     result: dict = {"proposal_id": p.id, "ticket_id": ticket.id, "proposal_type": kind}
-    resolve = kind == "customer_reply" and (
+    resolve = allow_resolve and kind == "customer_reply" and (
         (p.payload or {}).get("then_status") == tp.RESOLVED or p.action_type == "resolve")
     if not body.strip():
         # A v1 "resolve" or "escalate" may come without text: the status change still applies.
@@ -287,7 +288,7 @@ async def _record_failure(db: AsyncSession, proposal_id: str, organization_id: s
 
 
 async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, user_id: str | None,
-                          idempotency_key: str | None, *, mode: str = "human") -> dict:
+                          idempotency_key: str | None, *, mode: str = "human", allow_resolve: bool = True) -> dict:
     """Execute a fresh, locked proposal that was approved (or cleared for automatic execution) and
     commit. The caller holds both row locks."""
     from app.services.ticket_service.core import Effects
@@ -298,7 +299,7 @@ async def _execute_locked(db: AsyncSession, p: AISuggestedActionORM, ticket, use
     actor, ai_assisted = _actor(p, user_id, mode)
     fx = Effects(organization_id)
     try:
-        result, emails = await _apply(db, fx, ticket, p, actor)
+        result, emails = await _apply(db, fx, ticket, p, actor, allow_resolve)
         p.approval_status = "executed"
         p.executed_by_user_id, p.executed_at, p.decision_mode = user_id, utc_now(), mode
         p.error_code = None
@@ -417,6 +418,18 @@ async def auto_refusal(db: AsyncSession, p: AISuggestedActionORM) -> str | None:
     return reason
 
 
+async def _auto_resolve_allowed(db: AsyncSession, p: AISuggestedActionORM) -> bool:
+    """An automatic reply resolves the ticket only when the company allows it for this kind of request."""
+    from app.services.ai_workflow_ports import DbPolicyConfigPort
+
+    facts = (p.payload or {}).get("auto_facts") or {}
+    org = await DbPolicyConfigPort.read(db, p.organization_id)
+    return ai_policy.may_auto_resolve(ai_policy.ExecutionFacts(
+        proposal_type=p.proposal_type or "", proposal_status=p.approval_status, approval_required=False,
+        risk_level=p.risk_level or "low", evidence_status=facts.get("evidence_status") or "none",
+        requested_action=facts.get("requested_action"), then_status=(p.payload or {}).get("then_status")), org)
+
+
 def require_person(db: AsyncSession, p: AISuggestedActionORM, reason: str | None = None) -> None:
     """Leave ``p`` pending for a person and tell the organization (not committed here)."""
     from app.models.audit import NotificationORM
@@ -468,8 +481,9 @@ async def execute_auto(db: AsyncSession, proposal_id: str) -> dict:
         _observe(p, "refused", mode="auto", status="needs_review", code=reason)
         await _broadcast(p, "ai_action_updated", reason=reason)
         return {"status": "needs_review", "reason": reason}
+    allow_resolve = await _auto_resolve_allowed(db, p)
     try:
-        result = await _execute_locked(db, p, ticket, None, None, mode="auto")
+        result = await _execute_locked(db, p, ticket, None, None, mode="auto", allow_resolve=allow_resolve)
     except CommandRefused as exc:                             # recorded as failed by _execute_locked
         p = await _lock(db, proposal_id, organization_id)
         require_person(db, p)                                 # nobody clicked, so somebody must be told

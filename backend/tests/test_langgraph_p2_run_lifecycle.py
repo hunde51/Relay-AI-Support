@@ -43,6 +43,8 @@ def org(client):
     body["h"] = {"Authorization": f"Bearer {body['access_token']}"}
     # A monthly AI-run limit, so every queued run holds a reservation we can count.
     assert client.patch("/settings/plan", json={"monthly_ai_run_limit": 50}, headers=body["h"]).status_code == 200
+    # Review mode: these tests are about the run lifecycle, not about who sends the reply.
+    assert client.patch("/settings/ai", json={"auto_resolve_enabled": False, "human_approval_threshold": "0.85", "auto_allowed_types": []}, headers=body["h"]).status_code == 200
     return body
 
 

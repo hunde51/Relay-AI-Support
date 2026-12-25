@@ -138,7 +138,7 @@ export const ENDPOINTS: Endpoint[] = [
     scope: "tickets:write",
     label: "Create a ticket",
     summary:
-      "Open a support ticket for a customer. With AI turned on for API tickets, RelayAI starts answering it from your knowledge base.",
+      "Open a support ticket for a customer. RelayAI answers it from your knowledge base when it is at least 70% sure (adjustable in Settings → AI); otherwise it hands the ticket to your team.",
     params: [
       {
         name: "title",

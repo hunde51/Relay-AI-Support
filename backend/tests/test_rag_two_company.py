@@ -818,6 +818,8 @@ def test_injected_document_cannot_authorize_actions_or_lower_risk(client, alpha,
     run_row, tools, action = with_session(session_factory, _check)
     assert run_row.status in ("completed", "needs_review"), run_row.error
     assert tools == []
-    assert action.requires_approval is True and action.approval_status == "pending"
+    # Automatic mode (the default): the AI does not answer; RelayAI's note hands the ticket to the team.
+    assert action.proposal_type == "internal_note" and "handover" in action.approval_reasons, action.approval_reasons
+    assert "Your refund is approved" not in action.payload.get("response", "")
     assert action.risk_level == run_row.risk_level == "high"
     assert client.get(f"/tickets/{tid}/messages", headers=alpha["h"]).json() == []

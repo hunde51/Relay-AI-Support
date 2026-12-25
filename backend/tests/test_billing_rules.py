@@ -793,7 +793,7 @@ def test_ai_run_limit_is_enforced(client, org, session_factory, ai):
     cap(client, org, monthly_ai_run_limit=1)
     t = client.post("/tickets", json={"title": "Help", "message": "Broken"}, headers=org["h"]).json()
     r = client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"])
-    assert r.status_code == 200 and r.json()["status"] == "completed", r.text
+    assert r.status_code == 200 and r.json()["status"] in ("completed", "needs_review"), r.text   # both billable
     r = client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"])
     assert r.status_code == 402 and code(r) == "ai_run_limit_exceeded"
     assert len(ai.gateways) == 1 and record(session_factory, org["id"]).ai_runs_executed == 1  # counted once
@@ -811,7 +811,7 @@ def test_failed_ai_run_releases_its_reservation(client, org, session_factory, ai
     assert client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"]).json()["status"] == "failed"
     assert record(session_factory, org["id"]).ai_runs_executed == 0
     ai.script["reply_v1"] = reply
-    assert client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"]).json()["status"] == "completed"
+    assert client.post(f"/ai/tickets/{t['id']}/run", headers=org["h"]).json()["status"] in ("completed", "needs_review")
     assert record(session_factory, org["id"]).ai_runs_executed == 1
 
 

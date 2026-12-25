@@ -52,7 +52,7 @@ async def decide_approval(state, runtime) -> dict:
 # Why the AI did not answer, in words for the team. Codes not listed are shown as they are.
 _REASON_TEXT = {
     "A4:low_confidence": None,                            # written with the numbers, see below
-    "A1:not_automated": "this kind of action is not set to happen automatically",
+    "A1:not_automated": None,                             # only meaningful for answers, see below
     "A2:risk_medium": "the request looks risky",
     "A2:risk_high": "the request is high-risk",
     "validation_failed": "its draft did not pass RelayAI's checks",
@@ -100,6 +100,8 @@ def handover_body(state) -> str:
     words = []
     if "A4:low_confidence" in codes:
         words.append(f"its confidence ({approval.confidence:.0%}) is below your {org.approval_threshold:.0%} threshold")
+    if "A1:not_automated" in codes and plan.proposal_type in ("customer_reply", "clarifying_question"):
+        words.append("automatic answers of this kind are turned off in Settings → AI")
     words += [w for w in (_reason_words(c) for c in codes) if w]
     lines = ["RelayAI did not reply to the customer and handed this ticket to your team. Please reply.",
              "Why: " + ("; ".join(dict.fromkeys(words)) if words else "it was not sure enough to answer") + "."]

@@ -208,7 +208,6 @@ ALLOW = dict(kill_switch_on=True, customer_reply_signed_off=True, max_auto_actio
     (dict(requested_action="refund"), AUTO_ORG, {}, "sensitive_action"),
     (dict(risk_level="medium"), AUTO_ORG, {}, "risk_not_low"),
     (dict(proposal_type="customer_reply", evidence_status="weak"), AUTO_ORG, {}, "evidence_not_sufficient"),
-    (dict(proposal_type="customer_reply", then_status="resolved", grounded=True), AUTO_ORG, {}, "resolve_not_allowed"),
     (dict(proposal_type="customer_reply"), AUTO_ORG, {}, "grounding_unverified"),
     (dict(proposal_type="clarifying_question"), AUTO_ORG, {}, "grounding_unverified"),
     (dict(confidence=0.5), AUTO_ORG, {}, "low_confidence"),
@@ -223,6 +222,11 @@ def test_auto_execution_allowed_and_resolve_after_reply():
     assert ap.may_auto_execute(FACTS, AUTO_ORG, **ALLOW) == (True, None)
     resolving = replace(FACTS, proposal_type="customer_reply", then_status="resolved", grounded=True)
     assert ap.may_auto_execute(resolving, upd(AUTO_ORG, auto_resolve_after_reply=True), **ALLOW) == (True, None)
+    # Not allowed to resolve: the reply still goes out (2026-12-25); only the resolve is skipped.
+    assert ap.may_auto_execute(resolving, AUTO_ORG, **ALLOW) == (True, None)
+    assert ap.may_auto_resolve(resolving, upd(AUTO_ORG, auto_resolve_after_reply=True))
+    assert not ap.may_auto_resolve(resolving, AUTO_ORG)
+    assert not ap.may_auto_resolve(replace(resolving, requested_action="other"), upd(AUTO_ORG, auto_resolve_after_reply=True))
 
 
 # ── Properties (§17.9), checked over every combination in a grid ─────────────────────────────
@@ -311,12 +315,16 @@ def owner(client):
 def test_ai_settings_expose_policy_defaults(client):
     o = owner(client)
     body = client.get("/settings/ai", headers=o["h"]).json()
-    assert body == {"auto_execution_available": False, "ai_enabled": True, "auto_resolve_enabled": False, "human_approval_threshold": "0.85",
-                    "auto_allowed_types": [], "auto_resolve_after_reply": False,
-                    "auto_trigger_channels": ["widget"], "proposal_ttl_hours": 72}
+    # On by default (owner decision 2026-12-25).
+    assert body == {"auto_execution_available": True, "ai_enabled": True, "auto_resolve_enabled": True, "human_approval_threshold": "0.70",
+                    "auto_allowed_types": ["customer_reply"], "auto_resolve_after_reply": False,
+                    "auto_trigger_channels": ["widget", "api"], "proposal_ttl_hours": 72}
 
 
-def test_ai_policy_settings_are_validated_and_audited(client, session_factory):
+def test_ai_policy_settings_are_validated_and_audited(client, session_factory, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "AI_CUSTOMER_REPLY_AUTOMATION_SIGNED_OFF", False)   # sign-off withdrawn
     o = owner(client)
     ok = client.patch("/settings/ai", headers=o["h"], json={
         "auto_resolve_enabled": True, "auto_allowed_types": ["internal_note", "escalation", "internal_note"],
@@ -342,8 +350,21 @@ def test_ai_policy_settings_are_validated_and_audited(client, session_factory):
         async with session_factory() as db:
             return await _audit(db)
     [changes] = asyncio.run(_go())
-    assert changes["auto_allowed_types"] == {"from": [], "to": ["internal_note", "escalation"]}
-    assert changes["auto_resolve_enabled"] == {"from": False, "to": True} and changes["proposal_ttl_hours"]["to"] == 48
+    assert changes["auto_allowed_types"] == {"from": ["customer_reply"], "to": ["internal_note", "escalation"]}
+    # Automatic mode is on by default, so switching it on is no change.
+    assert "auto_resolve_enabled" not in changes and changes["proposal_ttl_hours"]["to"] == 48
+
+
+@pytest.mark.parametrize("stored, expected", [
+    (None, ["customer_reply"]), ({"ai_policy": {}}, ["customer_reply"]),        # never chose: the default
+    ({"ai_policy": {"auto_allowed_types": []}}, []),                             # chose nothing: nothing
+    ({"ai_policy": {"auto_allowed_types": ["internal_note", "delete_everything"]}}, ["internal_note"]),
+    ({"ai_policy": {"auto_allowed_types": "customer_reply"}}, []),               # unreadable: nothing, not the default
+])
+def test_stored_automatic_types_never_fall_back_to_something_looser(stored, expected):
+    from app.core.ai_policy import stored_policy
+
+    assert stored_policy(stored).auto_allowed_types == expected
 
 
 def test_customer_reply_automation_after_sign_off(client, monkeypatch):

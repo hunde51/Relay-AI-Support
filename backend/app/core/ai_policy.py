@@ -80,8 +80,13 @@ def stored_policy(org_settings: dict | None) -> OrgAIPolicySettings:
     stored = (org_settings or {}).get("ai_policy")
     stored = stored if isinstance(stored, dict) else {}
     values = {}
+    if "auto_allowed_types" in stored:
+        # What the company chose, minus what is not valid; never the (looser) default instead.
+        raw = stored["auto_allowed_types"]
+        values["auto_allowed_types"] = [t for t in dict.fromkeys(raw) if t in AUTOMATABLE_TYPES] \
+            if isinstance(raw, list) else []
     for name in OrgAIPolicySettings.model_fields:
-        if name in stored:
+        if name in stored and name not in values:
             try:
                 values[name] = getattr(OrgAIPolicySettings(**{name: stored[name]}), name)
             except ValidationError:
@@ -274,6 +279,12 @@ class ExecutionFacts:
     handover: bool = False                # RelayAI's template note handing the ticket to the team
 
 
+def may_auto_resolve(facts: ExecutionFacts, org: OrgAIPolicy) -> bool:
+    """Whether an automatic reply may also mark the ticket resolved."""
+    return (facts.then_status == "resolved" and org.auto_resolve_after_reply
+            and facts.requested_action in RESOLVABLE_ACTIONS)
+
+
 def may_auto_execute(
     facts: ExecutionFacts,
     org: OrgAIPolicy,
@@ -322,9 +333,8 @@ def may_auto_execute(
         return False, "grounding_unverified"
     if facts.confidence < org.approval_threshold:
         return False, "low_confidence"
-    if facts.then_status == "resolved" and not (org.auto_resolve_after_reply
-                                               and facts.requested_action in RESOLVABLE_ACTIONS):
-        return False, "resolve_not_allowed"
+    # A reply that would also resolve the ticket still goes out; the resolve is applied only when
+    # ``may_auto_resolve`` allows it (2026-12-25: a good answer is never held back by the status).
     if facts.auto_actions_on_ticket_today >= max_auto_actions_per_ticket_per_day:
         return False, "ticket_auto_cap"
     return True, None
