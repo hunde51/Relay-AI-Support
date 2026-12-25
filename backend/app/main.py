@@ -214,7 +214,11 @@ app.add_middleware(
     ),
     allow_origin_regex=None if _IS_PRODUCTION else r"http://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id", "X-Platform-Reauth"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-Id", "X-Platform-Reauth",
+                   "Idempotency-Key"],
+    # Readable by the portal's API console (/v1 responses); browsers hide other headers.
+    expose_headers=["X-Request-Id", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Scope",
+                    "Retry-After", "Idempotent-Replay"],
     allow_credentials=False,
 )
 

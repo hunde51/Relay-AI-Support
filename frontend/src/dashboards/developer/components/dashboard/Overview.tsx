@@ -1,9 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
 import {
   AlertTriangle,
-  ArrowDown,
   ArrowRight,
   BarChart3,
   BookOpen,
@@ -12,11 +11,11 @@ import {
   Check,
   ChevronRight,
   Clock,
-  Database,
+  Cog,
   FileText,
   Key,
-  Layers,
-  MessageSquareText,
+  MessageSquareCheck,
+  Network,
   Search,
   Ticket,
   Upload,
@@ -811,79 +810,128 @@ export function RecentActivity({ items }: { items: ActivityItem[] }) {
 
 type StageState = "done" | "processing" | "failed" | "idle";
 
-const STATE_META: Record<StageState, { label: string; Icon: typeof Check; cls: string }> = {
-  done: { label: "Working", Icon: Check, cls: "text-success" },
-  processing: { label: "Processing", Icon: Clock, cls: "text-info" },
-  failed: { label: "Needs attention", Icon: XCircle, cls: "text-destructive" },
-  idle: { label: "Not started", Icon: Clock, cls: "text-muted-foreground" },
-};
+type Stage = { name: string; detail: string; Icon: typeof Key; state: StageState };
 
-function stages(w: DashboardOverview["workflow"], days: number) {
+/** Each stage's state comes from real counts only; nothing is shown as running unless it is. */
+function stages(w: DashboardOverview["workflow"], days: number): Stage[] {
   const ingested = Math.max(0, w.documents - w.processing - w.failed);
+  const recent = (n: number, one: string, many?: string) => `${plural(n, one, many)} · ${days}d`;
   return [
     {
-      name: "Your documents",
-      tone: "knowledge" as Tone,
+      name: "Your Documents",
       Icon: FileText,
-      state: (w.documents ? "done" : "idle") as StageState,
-      stat: plural(w.documents, "document"),
+      state: w.documents ? "done" : "idle",
+      detail: plural(w.documents, "document"),
     },
     {
-      name: "Ingestion & chunking",
-      tone: "knowledge" as Tone,
-      Icon: Layers,
-      state: (w.failed
-        ? "failed"
-        : w.processing
-          ? "processing"
-          : ingested
-            ? "done"
-            : "idle") as StageState,
-      stat: w.failed
+      name: "Ingestion & Chunking",
+      Icon: Cog,
+      state: w.failed ? "failed" : w.processing ? "processing" : ingested ? "done" : "idle",
+      detail: w.failed
         ? `${w.failed} failed`
         : w.processing
           ? `${w.processing} in progress`
-          : `${plural(ingested, "document")} processed`,
+          : `${ingested.toLocaleString()} processed`,
     },
     {
-      name: "Embedding generation",
-      tone: "search" as Tone,
-      Icon: Database,
-      state: (w.chunks ? "done" : w.processing ? "processing" : "idle") as StageState,
-      stat: `${plural(w.chunks, "chunk")} embedded`,
+      name: "Embedding (Gemini)",
+      Icon: Network,
+      state: w.chunks ? "done" : w.processing ? "processing" : "idle",
+      detail: plural(w.chunks, "chunk"),
     },
     {
-      name: "RAG search (Qdrant)",
-      tone: "search" as Tone,
+      name: "RAG Search (Qdrant)",
       Icon: Search,
-      state: (w.searches || w.chunks ? "done" : "idle") as StageState,
-      stat: `${plural(w.searches, "search", "searches")} in ${days} days`,
+      state: w.searches || w.chunks ? "done" : "idle",
+      detail: recent(w.searches, "search", "searches"),
     },
     {
-      name: "AI agent (LangGraph)",
-      tone: "ai" as Tone,
+      name: "AI Agent (LangGraph)",
       Icon: Bot,
-      state: (w.ai_running
-        ? "processing"
+      state: w.ai_running ? "processing" : w.ai_failed ? "failed" : w.ai_runs ? "done" : "idle",
+      detail: w.ai_running
+        ? `${w.ai_running} running`
         : w.ai_failed
-          ? "failed"
-          : w.ai_runs
-            ? "done"
-            : "idle") as StageState,
-      stat: w.ai_running
-        ? `${w.ai_running} running now`
-        : w.ai_failed
-          ? `${w.ai_failed} of ${plural(w.ai_runs, "run")} failed`
-          : `${plural(w.ai_runs, "run")} in ${days} days`,
+          ? `${w.ai_failed} failed`
+          : recent(w.ai_runs, "run"),
     },
     {
-      name: "Smart response",
-      tone: "ai" as Tone,
-      Icon: MessageSquareText,
-      state: (w.responses ? "done" : "idle") as StageState,
-      stat: `${plural(w.responses, "response")} in ${days} days`,
+      name: "Smart Response",
+      Icon: MessageSquareCheck,
+      state: w.responses ? "done" : "idle",
+      detail: recent(w.responses, "response"),
     },
   ];
+}
+
+const STATE_LABEL: Record<StageState, string> = {
+  done: "complete",
+  processing: "processing",
+  failed: "needs attention",
+  idle: "not started",
+};
+
+/** Small mark on the node's corner: green check, accent dot, red cross, or a hollow ring. */
+function StageMark({ state }: { state: StageState }) {
+  const base =
+    "absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full ring-2 ring-card";
+  if (state === "done")
+    return (
+      <span className={cn(base, "bg-success text-background")} aria-hidden="true">
+        <Check className="h-2.5 w-2.5" strokeWidth={3} />
+      </span>
+    );
+  if (state === "failed")
+    return (
+      <span className={cn(base, "bg-destructive text-background")} aria-hidden="true">
+        <XCircle className="h-2.5 w-2.5" strokeWidth={3} />
+      </span>
+    );
+  if (state === "processing")
+    return (
+      <span className={cn(base, "bg-card")} aria-hidden="true">
+        <span className="h-2 w-2 rounded-full bg-primary" />
+      </span>
+    );
+  return <span className={cn(base, "border border-input bg-card")} aria-hidden="true" />;
+}
+
+function StageNode({ stage }: { stage: Stage }) {
+  const { Icon } = stage;
+  return (
+    <div
+      className={cn(
+        "relative flex flex-1 items-center gap-2 rounded-sm border bg-background px-2.5 py-2.5",
+        stage.state === "failed" ? "border-destructive/50" : "border-border",
+      )}
+    >
+      <Icon
+        className="h-4 w-4 shrink-0 text-muted-foreground"
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+      <div className="min-w-0">
+        <div className="whitespace-nowrap text-xs font-medium">{stage.name}</div>
+        <div className="whitespace-nowrap text-[11px] text-muted-foreground">{stage.detail}</div>
+      </div>
+      <StageMark state={stage.state} />
+      <span className="sr-only">({STATE_LABEL[stage.state]})</span>
+    </div>
+  );
+}
+
+/** Thin arrow; tinted with the accent when it leads into a stage that is working right now. */
+function Connector({ active }: { active: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 8"
+      className={cn("h-2 w-4 shrink-0", active ? "text-primary" : "text-muted-foreground/45")}
+      aria-hidden="true"
+    >
+      <path d="M0 4h15" stroke="currentColor" strokeWidth="1" />
+      <path d="M12 1l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1" />
+    </svg>
+  );
 }
 
 export function Workflow({ data, days }: { data: DashboardOverview; days: DashboardPeriod }) {
@@ -893,46 +941,24 @@ export function Workflow({ data, days }: { data: DashboardOverview; days: Dashbo
       title="RelayAI Workflow"
       description="From your company's knowledge to intelligent responses — powered by RelayAI."
     >
-      <ol className="flex flex-col items-stretch gap-1 lg:flex-row lg:gap-0">
-        {list.map((s, i) => {
-          const meta = STATE_META[s.state];
-          return (
-            <li key={s.name} className="flex flex-col items-stretch lg:flex-1 lg:flex-row">
-              <div
-                className={cn(
-                  "flex flex-1 items-center gap-3 rounded-md border bg-background/40 px-3 py-2.5 lg:flex-col lg:items-start lg:gap-1.5",
-                  s.state === "processing"
-                    ? "border-info/60"
-                    : s.state === "failed"
-                      ? "border-destructive/60"
-                      : "border-border",
-                )}
-              >
-                <IconTile Icon={s.Icon} tone={s.tone} />
-                <div className="min-w-0 flex-1 lg:w-full">
-                  <div className="text-sm font-medium leading-tight">{s.name}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">{s.stat}</div>
-                </div>
-                <span
-                  className={cn("inline-flex shrink-0 items-center gap-1 text-[11px]", meta.cls)}
-                >
-                  <meta.Icon className="h-3 w-3" aria-hidden="true" />
-                  {meta.label}
-                </span>
-              </div>
-              {i < list.length - 1 && (
-                <span
-                  className="flex items-center justify-center py-0.5 text-muted-foreground lg:px-1.5 lg:py-0"
-                  aria-hidden="true"
-                >
-                  <ArrowDown className="h-3.5 w-3.5 lg:hidden" />
-                  <ArrowRight className="hidden h-3.5 w-3.5 lg:block" />
-                </span>
+      {/* One row; scrolls sideways on narrow screens instead of squeezing the nodes. */}
+      <div className="-mx-4 overflow-x-auto px-4 pb-1 pt-1.5">
+        <ol className="flex min-w-max items-center gap-1">
+          {list.map((stage, i) => (
+            <Fragment key={stage.name}>
+              {i > 0 && (
+                <li aria-hidden="true" className="flex shrink-0">
+                  <Connector active={stage.state === "processing"} />
+                </li>
               )}
-            </li>
-          );
-        })}
-      </ol>
+              {/* Equal widths (basis-0), never narrower than the node's own content. */}
+              <li className="flex flex-1 basis-0">
+                <StageNode stage={stage} />
+              </li>
+            </Fragment>
+          ))}
+        </ol>
+      </div>
     </Panel>
   );
 }

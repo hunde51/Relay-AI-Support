@@ -338,7 +338,7 @@ html[data-public-theme="light"] body:has(.public-theme) {
   }
 }
 
-/* Company portal theme: charcoal neutrals with a sparing RelayAI red accent.
+/* Company portal theme: charcoal neutrals with a sparing sage accent (#c7d5be).
    Applied to the portal shell and, while it is mounted, to <html> so dialogs and
    sheets rendered in portals match. Platform admin and public pages are unaffected. */
 .portal-theme {
@@ -349,11 +349,10 @@ html[data-public-theme="light"] body:has(.public-theme) {
   --card-foreground: #ededef;
   --popover: #17181b;
   --popover-foreground: #ededef;
-  /* Fill red: white text on it is 4.8:1. */
-  --primary: #d13b40;
-  --primary-foreground: #ffffff;
-  /* Text red: 4.7:1 on cards. No single red passes both as a fill and as text. */
-  --brand-ink: #e5484d;
+  /* Sage is light, so text on a sage fill is dark (13:1); sage text on cards is 12:1. */
+  --primary: #c7d5be;
+  --primary-foreground: #0c0d0f;
+  --brand-ink: #c7d5be;
   --secondary: #1a1b1f;
   --secondary-foreground: #ededef;
   --muted: #1a1b1f;
@@ -367,15 +366,15 @@ html[data-public-theme="light"] body:has(.public-theme) {
   --info: #338ced;
   --border: #24262b;
   --input: #30333a;
-  --ring: #d13b40;
+  --ring: #c7d5be;
   --sidebar: #0f1012;
   --sidebar-foreground: #d8d9dc;
-  --sidebar-primary: #d13b40;
-  --sidebar-primary-foreground: #ffffff;
+  --sidebar-primary: #c7d5be;
+  --sidebar-primary-foreground: #0c0d0f;
   --sidebar-accent: #1b1c20;
   --sidebar-accent-foreground: #ededef;
   --sidebar-border: #202226;
-  --sidebar-ring: #d13b40;
+  --sidebar-ring: #c7d5be;
   color-scheme: dark;
 }
 /* Icon tones: one muted hue per product area, so the same area reads the same everywhere. */
@@ -385,7 +384,7 @@ html[data-public-theme="light"] body:has(.public-theme) {
   --tone-team: oklch(0.76 0.09 185);
   --tone-company: oklch(0.76 0.11 155);
   --tone-tickets: oklch(0.78 0.1 65);
-  --tone-ai: oklch(0.74 0.11 350);
+  --tone-ai: #c7d5be;
   --tone-search: oklch(0.77 0.09 215);
   --tone-warning: oklch(0.8 0.11 85);
   --tone-danger: var(--destructive);

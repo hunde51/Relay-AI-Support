@@ -73,7 +73,7 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
         <DialogHeader>
           <DialogTitle>Create API key</DialogTitle>
           <DialogDescription>
-            Use this key in your server-side backend only. Never embed it in browser or mobile code.
+            For server-side use only.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -101,7 +101,7 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              Test keys only see test tickets and test knowledge; production keys never see test data.
+              Test keys only see test data.
             </p>
           </div>
 
@@ -145,8 +145,7 @@ export function CreateApiKeyDialog({ open, onOpenChange, onCreated }: CreateApiK
               onChange={(e) => setExpiresInDays(e.target.value)}
             />
             <p className="text-xs text-muted-foreground">
-              Every key expires. {environment === "test" ? "Test" : "Production"} keys default to{" "}
-              {LIFETIME_DAYS[environment].def} days, maximum {LIFETIME_DAYS[environment].max}.
+              Default {LIFETIME_DAYS[environment].def} days, maximum {LIFETIME_DAYS[environment].max}.
             </p>
           </div>
 

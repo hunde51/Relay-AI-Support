@@ -12,9 +12,17 @@ interface RevealApiKeyDialogProps {
   onOpenChange: (v: boolean) => void;
   apiKey: string;
   keyName: string;
+  /** Hands the secret to the page's API console (kept in memory only). */
+  onUseInConsole?: (apiKey: string) => void;
 }
 
-export function RevealApiKeyDialog({ open, onOpenChange, apiKey, keyName }: RevealApiKeyDialogProps) {
+export function RevealApiKeyDialog({
+  open,
+  onOpenChange,
+  apiKey,
+  keyName,
+  onUseInConsole,
+}: RevealApiKeyDialogProps) {
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -32,8 +40,7 @@ export function RevealApiKeyDialog({ open, onOpenChange, apiKey, keyName }: Reve
         <DialogHeader>
           <DialogTitle>Save your API key</DialogTitle>
           <DialogDescription>
-            <strong className="text-foreground">{keyName}</strong> — this key is shown only once. Copy and store it
-            somewhere safe. You cannot retrieve it again after closing this dialog.
+            <strong className="text-foreground">{keyName}</strong> is shown only once. Copy it now.
           </DialogDescription>
         </DialogHeader>
 
@@ -73,18 +80,25 @@ export function RevealApiKeyDialog({ open, onOpenChange, apiKey, keyName }: Reve
             </div>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            Use this key only in your server-side backend. Never include it in browser JavaScript,
-            mobile app bundles, or public repositories.
-          </p>
-
           <div className="rounded-md bg-muted p-3 text-xs font-mono text-muted-foreground leading-relaxed">
             <span className="text-foreground">X-API-Key: </span>
             {visible ? apiKey : "••••••••••••••••••••••••"}
           </div>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          {onUseInConsole && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                onUseInConsole(apiKey);
+                setVisible(false);
+                onOpenChange(false);
+              }}
+            >
+              Try it in the API console
+            </Button>
+          )}
           <Button onClick={() => { setVisible(false); onOpenChange(false); }}>
             I've saved it
           </Button>

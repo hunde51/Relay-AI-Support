@@ -1,4 +1,6 @@
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+/** The API origin this portal talks to; the public /v1 API lives under it. */
+export const API_BASE_URL: string = BASE;
 
 export const WS_BASE = import.meta.env.VITE_WS_BASE_URL ?? "ws://localhost:8000";
 

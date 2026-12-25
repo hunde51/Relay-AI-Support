@@ -204,7 +204,7 @@ export function ApiKeyTable({ keys: apiKeys, loading, onRevealRotated }: ApiKeyT
           <AlertDialogHeader>
             <AlertDialogTitle>Revoke this API key?</AlertDialogTitle>
             <AlertDialogDescription>
-              This action is immediate and permanent. Any integrations using this key will stop working.
+              Integrations using this key stop working immediately. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
