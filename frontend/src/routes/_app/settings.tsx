@@ -12,6 +12,8 @@ import {
   useUsageSummary, useUsageHistory, useUsageLimits,
   usePlanSettings,
 } from "@/lib/queries";
+import { getApiErrorMessage, getApiFieldErrors } from "@/lib/api/client";
+import { ORG_NAME_MAX_LENGTH } from "@/features/auth/constants";
 import type { WorkspaceSettings, AISettings, AIProposalType, AITriggerChannel, NotificationSettings, ApiKey, WidgetKey } from "@/lib/api/client";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -104,13 +106,17 @@ function Settings() {
         {wsLoading || !ws ? <SkeletonRows n={3} /> : (
           <>
             <EditableField label="Organization" value={ws.name} saving={patchWs.isPending}
-              onSave={(v) => patchWs.mutate({ name: v })} />
+              maxLength={ORG_NAME_MAX_LENGTH}
+              onSave={(v) => patchWs.mutateAsync({ name: v })} />
             <div className="flex items-center justify-between px-5 py-3 text-sm gap-4">
               <span className="text-muted-foreground shrink-0">Plan</span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-3 py-0.5 text-xs font-semibold text-primary capitalize">{ws.plan}</span>
             </div>
-            <EditableField label="Region" value={ws.region} saving={patchWs.isPending}
-              onSave={(v) => patchWs.mutate({ region: v })} />
+            {/* Where the data lives is decided by RelayAI, not edited here. */}
+            <div className="flex items-center justify-between px-5 py-3 text-sm gap-4">
+              <span className="text-muted-foreground shrink-0">Region</span>
+              <span className="font-mono text-right" title="Set by RelayAI">{ws.region}</span>
+            </div>
           </>
         )}
       </Section>
@@ -516,23 +522,40 @@ function WidgetKeyRow({ keyData, onRevoke, onUpdate, editingWidgetId, setEditing
   );
 }
 
-function EditableField({ label, value, onSave, saving }: {
-  label: string; value: string; onSave: (v: string) => void; saving?: boolean;
+function EditableField({ label, value, onSave, saving, maxLength }: {
+  label: string; value: string; onSave: (v: string) => void | Promise<unknown>; saving?: boolean;
+  maxLength?: number;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
-  const commit = () => { onSave(draft); setEditing(false); };
+  const [error, setError] = useState<string | null>(null);
+  // A rejected save keeps the field open with the server's reason.
+  const commit = async () => {
+    setError(null);
+    try {
+      await onSave(draft);
+      setEditing(false);
+    } catch (err) {
+      const fields = getApiFieldErrors(err);
+      setError(Object.values(fields)[0] ?? getApiErrorMessage(err, "Could not save. Please try again."));
+    }
+  };
+  const cancel = () => { setEditing(false); setError(null); };
 
   return (
     <div className="flex items-center justify-between px-5 py-3 text-sm gap-4">
       <div className="text-muted-foreground shrink-0">{label}</div>
       {editing ? (
-        <div className="flex items-center gap-2">
-          <input value={draft} onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
-            className="rounded border border-border bg-background px-2 py-1 text-sm outline-none focus:border-primary w-40" autoFocus />
-          <button onClick={commit} className="text-xs text-primary hover:underline">Save</button>
-          <button onClick={() => setEditing(false)} className="text-xs text-muted-foreground hover:underline">Cancel</button>
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex items-center gap-2">
+            <input value={draft} onChange={(e) => { setDraft(e.target.value); setError(null); }}
+              onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") cancel(); }}
+              maxLength={maxLength} aria-label={label} aria-invalid={Boolean(error)}
+              className="rounded border border-border bg-background px-2 py-1 text-sm outline-none focus:border-primary w-40" autoFocus />
+            <button onClick={() => void commit()} disabled={saving} className="text-xs text-primary hover:underline disabled:opacity-60">Save</button>
+            <button onClick={cancel} className="text-xs text-muted-foreground hover:underline">Cancel</button>
+          </div>
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         </div>
       ) : (
         <button onClick={() => { setDraft(value); setEditing(true); }}

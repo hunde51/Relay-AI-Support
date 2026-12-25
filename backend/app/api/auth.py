@@ -43,6 +43,7 @@ from app.models.email_verification import EmailVerificationTokenORM
 from app.models.pending_signup import PendingSignupORM
 from app.services import auth_session_service as sessions
 from app.services import organization_service as org_service
+from app.services.audit_service import record_audit
 from app.services.email_sender import (
     is_email_configured,
     send_password_changed_email,
@@ -158,6 +159,7 @@ async def require_portal_user(
         "email_verified": user.email_verified_at is not None,
         "session_id": token_user.get("session_id"),
         "organization_status": org.status,
+        "organization_name": org.name,
         "restricted": restricted,
     }
 
@@ -535,6 +537,13 @@ async def _create_account(
             org.owner_user_id = user.id  # the signing-up admin owns the organization (doc 18)
             db.add(OrganizationSettingsORM(organization_id=org.id))
             db.add(NotificationSettingsORM(organization_id=org.id))
+            # Who created the company, when and from where: part of the same transaction.
+            record_audit(db, organization_id=org.id, actor_user_id=user.id,
+                         action="organization.created", resource_type="organization", resource_id=org.id,
+                         metadata={"name": org_name, "slug": slug, "plan": org.plan or "starter",
+                                   "email_verified": verified_at is not None,
+                                   "ip": request.client.host if request.client else None,
+                                   "user_agent": (request.headers.get("user-agent") or "")[:200]})
             await db.flush()
             # The first refresh session is part of the same atomic signup.
             issued = await sessions.start_session(db, user)
@@ -769,6 +778,7 @@ class ResendVerificationResponse(BaseModel):
 class MeResponse(BaseModel):
     user_id: str
     organization_id: str
+    organization_name: str
     name: str
     email: str
     role: str
@@ -812,6 +822,7 @@ async def me(current_user: dict = Depends(require_portal_user)):
     return MeResponse(
         user_id=current_user["user_id"],
         organization_id=current_user["organization_id"],
+        organization_name=current_user.get("organization_name") or "",
         name=current_user["name"],
         email=current_user["email"],
         role=current_user["role"],

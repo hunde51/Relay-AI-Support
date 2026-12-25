@@ -965,6 +965,7 @@ export function isSignupPending(res: SignupResponse | SignupPending): res is Sig
 export type CurrentUser = {
   user_id: string;
   organization_id: string;
+  organization_name: string;
   name: string;
   email: string;
   role: string;

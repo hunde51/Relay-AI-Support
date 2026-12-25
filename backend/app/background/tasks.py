@@ -256,6 +256,17 @@ def ai_retention_task():
     return _run_async(_run())
 
 
+@celery_app.task(name="app.background.tasks.purge_pending_signups_task")
+def purge_pending_signups_task():
+    """Hourly: remove self-signups whose verification window has passed."""
+    async def _run():
+        from app.services.pending_signup_service import purge_expired_pending_signups
+
+        async with SessionLocal() as db:
+            return {"pending_signups_deleted": await purge_expired_pending_signups(db)}
+    return _run_async(_run())
+
+
 @celery_app.task(
     name="app.background.tasks.process_document_ingestion_task",
     bind=True,

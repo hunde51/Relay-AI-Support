@@ -51,12 +51,19 @@ export function DeveloperTopbar({ onOpenCommand, onToggleMobileNav }: DeveloperT
           <>
             <div
               className="flex items-center gap-1.5 rounded-lg pl-1 pr-1.5 md:pr-2 py-1"
-              title={me?.email ?? ""}
+              title={me ? `${me.email} · ${me.organization_name}` : ""}
             >
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-primary/40 to-info/40 text-xs font-medium text-foreground">
                 {initials}
               </div>
-              <span className="hidden sm:block text-sm max-w-[120px] truncate">{displayName}</span>
+              <span className="hidden sm:flex flex-col leading-tight max-w-[160px]">
+                <span className="text-sm truncate">{displayName}</span>
+                {me?.organization_name && (
+                  <span className="text-[11px] text-muted-foreground truncate">
+                    {me.organization_name}
+                  </span>
+                )}
+              </span>
               <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-muted-foreground shrink-0" />
             </div>
             <button

@@ -21,8 +21,9 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 
 
 class WorkspacePatch(BaseModel):
+    """Only the display name is editable. ``region`` (where data lives) is set by
+    RelayAI and is ignored here, like ``plan``."""
     name: Optional[str] = None
-    region: Optional[str] = None
 
 
 class AIPatch(BaseModel):

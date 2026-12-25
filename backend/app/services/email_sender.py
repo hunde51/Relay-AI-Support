@@ -173,21 +173,25 @@ def send_invitation_email(
         base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173")
     accept_link = f"{base_url.rstrip('/')}/accept-invite?token={plain_token}"
 
+    # Subject is plain text; every value placed in the HTML is escaped, because
+    # organization and member names are typed by customers.
     subject = f"You've been invited to join {org_name} on RelayAI"
+    org_html, inviter_html, role_html = escape(org_name), escape(inviter_name), escape(role)
+    link_html = escape(accept_link, quote=True)
     html_body = f"""
 <!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px;">
   <div style="border: 1px solid #e5e7eb; border-radius: 12px; padding: 32px;">
-    <h1 style="font-size: 20px; margin: 0 0 8px;">You're invited to {org_name}</h1>
+    <h1 style="font-size: 20px; margin: 0 0 8px;">You're invited to {org_html}</h1>
     <p style="color: #6b7280; font-size: 14px; line-height: 1.5;">
-      {inviter_name} has invited you to join <strong>{org_name}</strong> on RelayAI with the role of <strong>{role}</strong>.
+      {inviter_html} has invited you to join <strong>{org_html}</strong> on RelayAI with the role of <strong>{role_html}</strong>.
     </p>
     <p style="color: #6b7280; font-size: 14px; line-height: 1.5;">
       Click the button below to set your password and get started.
     </p>
-    <a href="{accept_link}"
+    <a href="{link_html}"
        style="display: inline-block; margin-top: 16px; padding: 12px 24px;
               background-color: #6366f1; color: #fff; text-decoration: none;
               border-radius: 8px; font-size: 14px; font-weight: 600;">

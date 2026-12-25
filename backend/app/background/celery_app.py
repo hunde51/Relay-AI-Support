@@ -36,6 +36,10 @@ celery_app.conf.update(
             "task": "app.background.tasks.ai_retention_task",
             "schedule": 86400.0,  # step journal older than AI_STEP_RETENTION_DAYS (doc 34)
         },
+        "purge-pending-signups-every-hour": {
+            "task": "app.background.tasks.purge_pending_signups_task",
+            "schedule": 3600.0,  # unfinished self-signups past their expiry (password hashes)
+        },
         "poll-gmail-every-60s": {
             "task": "app.background.tasks.poll_gmail",
             "schedule": 60.0,

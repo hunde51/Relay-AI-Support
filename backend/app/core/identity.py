@@ -75,8 +75,28 @@ def validate_password(raw: str | None) -> str:
     return raw
 
 
+# Names are shown to other people (team lists, invitation emails), so they may
+# not carry markup, web addresses or invisible characters.
+_FORBIDDEN_NAME_CHARS = frozenset("<>")
+# Cc control, Cf format (zero-width, bidi overrides), Co private use, Cs surrogates.
+_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs"})
+
+
+def check_display_name(name: str, code: str, label: str) -> None:
+    """Raise unless ``name`` (already normalized) is safe to show to others."""
+    if any(ch in _FORBIDDEN_NAME_CHARS for ch in name):
+        raise IdentityValidationError(code, f"{label} can't contain < or >.")
+    if any(unicodedata.category(ch) in _FORBIDDEN_NAME_CATEGORIES for ch in name):
+        raise IdentityValidationError(code, f"{label} contains characters that aren't allowed.")
+    lowered = name.lower()
+    if "://" in lowered or "www." in lowered:
+        raise IdentityValidationError(code, f"{label} can't contain a web address.")
+    if not any(unicodedata.category(ch)[0] in ("L", "N") for ch in name):
+        raise IdentityValidationError(code, f"{label} must contain at least one letter or number.")
+
+
 def validate_person_name(raw: str | None) -> str:
-    """Collapse whitespace and require 1..PERSON_NAME_MAX_LENGTH characters."""
+    """Collapse whitespace and require 1..PERSON_NAME_MAX_LENGTH safe characters."""
     name = " ".join(unicodedata.normalize("NFKC", raw or "").split())
     if not name:
         raise IdentityValidationError("invalid_name", "Your name is required.")
@@ -84,6 +104,7 @@ def validate_person_name(raw: str | None) -> str:
         raise IdentityValidationError(
             "invalid_name", f"Name must be at most {PERSON_NAME_MAX_LENGTH} characters."
         )
+    check_display_name(name, "invalid_name", "Name")
     return name
 
 

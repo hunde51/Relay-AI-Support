@@ -8,7 +8,7 @@ import unicodedata
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.identity import IdentityValidationError
+from app.core.identity import IdentityValidationError, check_display_name
 from app.core.rbac import CompanyRole
 from app.models.org import OrganizationORM, UserORM
 
@@ -22,8 +22,13 @@ SLUG_SEQUENTIAL_ATTEMPTS = 5
 SLUG_MAX_ATTEMPTS = 8
 
 
+# Company names appear in emails RelayAI sends to outsiders (invitations), so a
+# company may not pass itself off as RelayAI ("RelayAI Security", "Relay-AI").
+RESERVED_NAME_FRAGMENTS = ("relayai",)
+
+
 def normalize_org_name(raw: str | None) -> str:
-    """NFKC, trim, collapse internal whitespace. Required, ≤ 100 characters."""
+    """NFKC, trim, collapse internal whitespace. Required, ≤ 100 safe characters."""
     name = " ".join(unicodedata.normalize("NFKC", raw or "").split())
     if not name:
         raise IdentityValidationError("invalid_organization_name", "Organization name is required.")
@@ -31,6 +36,12 @@ def normalize_org_name(raw: str | None) -> str:
         raise IdentityValidationError(
             "invalid_organization_name",
             f"Organization name must be at most {ORG_NAME_MAX_LENGTH} characters.",
+        )
+    check_display_name(name, "invalid_organization_name", "Organization name")
+    squashed = re.sub(r"[^a-z0-9]", "", slug_base(name))
+    if any(fragment in squashed for fragment in RESERVED_NAME_FRAGMENTS):
+        raise IdentityValidationError(
+            "invalid_organization_name", "Organization name can't include RelayAI."
         )
     return name
 
